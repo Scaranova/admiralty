@@ -38,6 +38,8 @@ fn tools() -> Value {
         {"name": "unlock_file", "description": "Release a file you reserved.", "inputSchema": s(json!({"path": {"type": "string"}}), &["path"])},
         {"name": "ask_admiral", "description": "Ask the Admiral a question with optional choices; the answer comes back later as a message. Use only when you are blocked on a decision that is theirs.",
          "inputSchema": s(json!({"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}), &["question"])},
+        {"name": "checkpoint", "description": "After each meaningful step you COMMITTED in your worktree: an escort reviews just the new commits (the delta since your last checkpoint) and sends you her findings. Keep steps small.",
+         "inputSchema": s(json!({"summary": {"type": "string"}}), &["summary"])},
         {"name": "approve", "description": "Permission prompt (called by Claude Code, not by you).",
          "inputSchema": s(json!({"tool_name": {"type": "string"}, "input": {"type": "object"}}), &["tool_name"])}
     ])

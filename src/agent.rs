@@ -24,7 +24,9 @@ their state and working directory), post_task / list_tasks / complete_task (the 
 unlock_file around edits of files another ship might touch, ask_admiral only when blocked on the Admiral's decision. \
 The flagship plans: for a non-trivial order she posts tasks, assigns them to suitable ships (by role) and reports \
 back; for a simple one she does it herself. Battleships and destroyers work in their own git worktree when the \
-operation is in a repository: commit there when done and tell the flagship the branch; the Admiral merges.";
+operation is in a repository: work in small steps, commit each one and call checkpoint so an escort reviews \
+the delta while you continue; fix what she reports; when done tell the flagship the branch; the Teitoku merges. \
+Your last message of a turn is forwarded to whoever gave you the order: no need to send_message it.";
 
 pub fn system_prompt(ship: &Ship, op_name: &str) -> String {
     format!("{RULES}\nYou are {} ({}), role: {}. Personality: {}\nCurrent operation: #{}.\n\
@@ -43,6 +45,10 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
     let line = json!({"type": "user", "message": {"role": "user",
         "content": [{"type": "text", "text": format!("[{from}] {text}")}]}});
     tx.send(line.to_string()).await?;
+    // A report is an answer, not an order: answering it back would start a ping-pong.
+    let reply_to = if text.starts_with("Hōkoku:") { String::new() } else { from.to_string() };
+    app.reply_to.lock().unwrap().insert((ship.id, op), reply_to);
+    app.turn.lock().unwrap().insert((ship.id, op), Default::default());
     app.state(ship.id, op, "thinking", "");
     Ok(())
 }
@@ -67,6 +73,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     cmd.current_dir(&dir)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let mut child = cmd.spawn()?;
+    if let Some(pid) = child.id() { app.pids.lock().unwrap().insert((ship.id, op), pid); }
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
     let (tx, mut rx) = mpsc::channel::<String>(32);
@@ -86,12 +93,13 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
         }
         let _ = child.wait().await;
         reader_app.procs.lock().await.remove(&(ship.id, op));
+        reader_app.pids.lock().unwrap().remove(&(ship.id, op));
         reader_app.state(ship.id, op, "docked", "");
     });
     Ok(tx)
 }
 
-async fn handle(app: &App, ship: &Ship, op: i64, v: &Value) {
+async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
     match v["type"].as_str() {
         Some("system") if v["subtype"] == "init" => {
             if let Some(sid) = v["session_id"].as_str() {
@@ -106,6 +114,7 @@ async fn handle(app: &App, ship: &Ship, op: i64, v: &Value) {
                         if !t.is_empty() {
                             app.post(op, &ship.id.to_string(), "text", t).await;
                             *app.last_text.lock().unwrap() = (ship.id, t.chars().take(160).collect());
+                            app.turn.lock().unwrap().entry((ship.id, op)).or_default().0 = t.to_string();
                         }
                     }
                     Some("thinking") => app.state(ship.id, op, "thinking", ""),
@@ -120,6 +129,20 @@ async fn handle(app: &App, ship: &Ship, op: i64, v: &Value) {
         }
         Some("result") => {
             app.state(ship.id, op, "standby", "");
+            if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
+            // A ship ordered by another ship reports back on her own: her last words of the
+            // turn go to whoever gave the order, unless she already wrote to her.
+            let from = app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
+            let (text, sent) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
+            if from != "Teitoku" && !from.is_empty() && !text.is_empty() && !sent.contains(&from) {
+                let to = app.db.lock().await.ships().ok().and_then(|v| v.into_iter().find(|x| x.name == from));
+                if let Some(to) = to {
+                    let report: String = text.chars().take(1500).collect();
+                    if app.allow_chatter(op).await {
+                        let _ = crate::deliver(app.clone(), to, op, &ship.name, &format!("Hōkoku: {report}")).await;
+                    }
+                }
+            }
             let last = app.last_text.lock().unwrap().clone();
             if ship.role == "flagship" && last.0 == ship.id { crate::notify(&ship.name, &last.1); }
             if v["is_error"] == true {

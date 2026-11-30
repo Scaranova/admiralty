@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 
 /// Ship-to-ship messages allowed per operation between two orders of the Admiral:
 /// a guard against ships bouncing messages forever.
-const CHATTER_LIMIT: u32 = 40;
+pub const CHATTER_LIMIT: u32 = 40;
 
 fn i(v: &Value, k: &str) -> i64 { v[k].as_i64().unwrap_or(0) }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
@@ -27,14 +27,10 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "send_message" => {
             let to = ship_by_name(&app, s(&b, "to")).await.ok_or_else(|| err("no such ship in the fleet"))?;
             if to.id == ship { return Ok(Json(json!({"error": "you cannot message yourself"}))); }
-            {
-                let mut c = app.chatter.lock().await;
-                let n = c.entry(op).or_default();
-                *n += 1;
-                if *n > CHATTER_LIMIT {
-                    return Ok(Json(json!({"error": "message limit reached for this operation; report to the Admiral and wait for orders"})));
-                }
+            if !app.allow_chatter(op).await {
+                return Ok(Json(json!({"error": "message or budget limit reached for this operation; report to the Teitoku and wait for orders"})));
             }
+            app.turn.lock().unwrap().entry((ship, op)).or_default().1.insert(to.name.clone());
             app.post(op, &ship.to_string(), "text", &format!("→ {} : {}", to.name, s(&b, "text"))).await;
             crate::deliver(app.clone(), to, op, &me.name, s(&b, "text")).await.map_err(err)?;
             json!({"ok": true})
@@ -88,6 +84,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             notify(&format!("{} — question au Teitoku", me.name), s(&b, "question"));
             json!({"ok": true, "note": "The Admiral's answer will arrive as a message. End your turn now."})
         }
+        "checkpoint" => return checkpoint(app, me, op, s(&b, "summary")).await,
         "approve" => return approve(app, me, op, b).await,
         _ => return Err(err("unknown tool")),
     };
@@ -155,4 +152,41 @@ pub async fn merge(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
     app.post(op, "system", "text", &if ok { format!("⚓ {} fusionnée dans la ligne principale. {tail}", branch) }
                                     else { format!("⚠ Fusion de {branch} refusée, rien n'a changé : {tail}") }).await;
     Ok(Json(json!({"ok": ok})))
+}
+
+async fn git(dir: &str, args: &[&str]) -> Option<String> {
+    let o = Command::new("git").arg("-C").arg(dir).args(args).output().await.ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+}
+
+/// Progressive review: an escort reads only what the ship committed since her last checkpoint.
+async fn checkpoint(app: Arc<App>, me: crate::db::Ship, op: i64, summary: &str) -> R {
+    let base = app.db.lock().await.operation(op).map_err(err)?.ok_or_else(|| err("no operation"))?.workdir;
+    let dir = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or(base.clone());
+    let head = git(&dir, &["rev-parse", "HEAD"]).await.ok_or_else(|| err("not a git repository"))?;
+    let from = match app.reviewed.lock().await.get(&(me.id, op)).cloned() {
+        Some(c) => c,
+        None => git(&base, &["rev-parse", "HEAD"]).await.unwrap_or_default(),
+    };
+    if from == head || from.is_empty() { return Ok(Json(json!({"ok": false, "note": "nothing new committed since the last checkpoint"}))); }
+    let range = format!("{from}..{head}");
+    let stat = git(&dir, &["diff", "--shortstat", &range]).await.unwrap_or_default();
+    let diff = git(&dir, &["diff", "-U2", &range]).await.unwrap_or_default();
+    const MAX_LINES: usize = 400;
+    let lines: Vec<&str> = diff.lines().collect();
+    let cut = if lines.len() > MAX_LINES { format!("\n… ({} more lines, read them in {dir} if needed)", lines.len() - MAX_LINES) } else { String::new() };
+    let body = lines.into_iter().take(MAX_LINES).collect::<Vec<_>>().join("\n");
+    let reviewer = {
+        let ships = app.db.lock().await.ships().map_err(err)?;
+        ships.iter().find(|x| x.role == "escort" && x.id != me.id).cloned()
+    }.ok_or_else(|| err("no escort in the fleet"))?;
+    app.reviewed.lock().await.insert((me.id, op), head.clone());
+    app.post(op, "system", "text", &format!("🔎 {} relit le delta de {} ({}) : {}", reviewer.name, me.name, stat.trim(), summary)).await;
+    let order = format!("Quick review of {}'s step \"{summary}\" ({range}, in {dir}):\n```diff\n{body}{cut}\n```\n\
+Reply in at most 5 short lines: only real problems (bugs, regressions, missing tests), with file:line; \
+or just \"RAS\" if none. Do not rewrite the code.", me.name);
+    if app.allow_chatter(op).await {
+        crate::deliver(app.clone(), reviewer, op, &me.name, &order).await.map_err(err)?;
+    }
+    Ok(Json(json!({"ok": true, "reviewer": "escort notified; her findings will arrive as a message. Continue meanwhile."})))
 }

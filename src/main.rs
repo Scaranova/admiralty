@@ -39,6 +39,14 @@ pub struct App {
     pub chatter: Mutex<HashMap<i64, u32>>,
     pub next_id: AtomicI64,
     pub last_text: std::sync::Mutex<(i64, String)>,
+    /// Who last gave each ship an order in each operation.
+    pub reply_to: std::sync::Mutex<HashMap<Key, String>>,
+    /// The current turn: its last text, and the ships it already messaged.
+    pub turn: std::sync::Mutex<HashMap<Key, (String, std::collections::HashSet<String>)>>,
+    pub costs: std::sync::Mutex<HashMap<Key, f64>>,
+    /// Last commit an escort reviewed, per working ship.
+    pub reviewed: Mutex<HashMap<Key, String>>,
+    pub pids: std::sync::Mutex<HashMap<Key, u32>>,
     pub home: String,
 }
 
@@ -64,6 +72,27 @@ impl App {
         self.emit(json!({"kind": "state", "ship": ship, "op": op, "state": state, "detail": detail}));
     }
 
+    /// Claude Code reports the session's running total: keep the latest per ship.
+    pub async fn add_cost(&self, ship: i64, op: i64, total_usd: f64) {
+        self.costs.lock().unwrap().insert((ship, op), total_usd);
+        self.emit(json!({"kind": "cost", "ship": ship, "op": op, "usd": total_usd}));
+    }
+
+    pub fn op_cost(&self, op: i64) -> f64 {
+        self.costs.lock().unwrap().iter().filter(|(k, _)| k.1 == op).map(|(_, v)| v).sum()
+    }
+
+    /// Ship-to-ship traffic guard: a message count per Admiral order and an optional budget.
+    pub async fn allow_chatter(&self, op: i64) -> bool {
+        let budget: f64 = std::env::var("ADMIRALTY_OP_BUDGET_USD").ok().and_then(|v| v.parse().ok()).unwrap_or(f64::MAX);
+        let n = { let mut c = self.chatter.lock().await; let n = c.entry(op).or_default(); *n += 1; *n };
+        let ok = n <= fleet::CHATTER_LIMIT && self.op_cost(op) < budget;
+        if !ok && n == fleet::CHATTER_LIMIT + 1 {
+            self.post(op, "system", "text", "⛔ Limite d'échanges ou de budget atteinte : la flotte attend les ordres du Teitoku.").await;
+        }
+        ok
+    }
+
     pub async fn post(&self, op: i64, author: &str, kind: &str, body: &str) {
         if let Ok(m) = self.db.lock().await.add_message(op, author, kind, body, now()) {
             self.emit(json!({"kind": "message", "message": m}));
@@ -72,16 +101,21 @@ impl App {
 }
 
 /// Hand a message to a ship in an operation; she joins it first if she is new there.
-pub async fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str) -> anyhow::Result<()> {
-    let joined = {
-        let db = app.db.lock().await;
-        db.session(to.id, op)?.is_some() || app.procs.lock().await.contains_key(&(to.id, op))
-            || db.operation(op)?.is_some_and(|o| o.flagship == to.id)
-    };
-    if !joined {
-        app.post(op, "system", "text", &format!("{} ({}) rejoint le sakusen.", to.name, to.class)).await;
-    }
-    agent::send(app, to, op, from, text).await
+/// Boxed and Send: ships deliver to ships from inside their own event loop (a cycle).
+pub fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str)
+    -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send>> {
+    let (from, text) = (from.to_string(), text.to_string());
+    Box::pin(async move {
+        let joined = {
+            let db = app.db.lock().await;
+            db.session(to.id, op)?.is_some() || app.procs.lock().await.contains_key(&(to.id, op))
+                || db.operation(op)?.is_some_and(|o| o.flagship == to.id)
+        };
+        if !joined {
+            app.post(op, "system", "text", &format!("{} ({}) rejoint le sakusen.", to.name, to.class)).await;
+        }
+        agent::send(app, to, op, &from, &text).await
+    })
 }
 
 pub type S = State<Arc<App>>;
@@ -96,8 +130,11 @@ async fn snapshot(State(app): S) -> R {
         .map(|((s, o), (st, d))| json!({"ship": s, "op": o, "state": st, "detail": d})).collect();
     let worktrees: Vec<Value> = app.worktrees.lock().unwrap().iter()
         .map(|((s, o), d)| json!({"ship": s, "op": o, "dir": d})).collect();
+    let costs: Vec<Value> = app.costs.lock().unwrap().iter()
+        .map(|((s, o), u)| json!({"ship": s, "op": o, "usd": u})).collect();
+    let service: HashMap<String, i64> = db.service().map_err(err)?.into_iter().collect();
     Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?,
-                   "states": states, "worktrees": worktrees, "home": app.home})))
+                   "states": states, "worktrees": worktrees, "costs": costs, "service": service, "home": app.home})))
 }
 
 async fn messages(State(app): S, Path(op): Path<i64>) -> R {
@@ -151,15 +188,26 @@ async fn say(State(app): S, Path(op): Path<i64>, Json(b): Json<Say>) -> R {
 async fn order(app: Arc<App>, op: i64, text: String) -> Result<(), (axum::http::StatusCode, String)> {
     app.chatter.lock().await.remove(&op);
     app.post(op, "admiral", "text", &text).await;
-    let target = {
+    let targets: Vec<Ship> = {
         let db = app.db.lock().await;
         let o = db.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
         let ships = db.ships().map_err(err)?;
         let lower = text.to_lowercase();
-        ships.iter().find(|s| lower.contains(&format!("@{}", s.name.to_lowercase()))).cloned()
-            .unwrap_or_else(|| ships.iter().find(|s| s.id == o.flagship).unwrap().clone())
+        let named: Vec<Ship> = ships.iter().filter(|s| lower.contains(&format!("@{}", s.name.to_lowercase()))).cloned().collect();
+        if named.is_empty() { vec![ships.iter().find(|s| s.id == o.flagship).unwrap().clone()] } else { named }
     };
-    deliver(app, target, op, "Teitoku", &text).await.map_err(err)
+    for t in targets { deliver(app.clone(), t, op, "Teitoku", &text).await.map_err(err)?; }
+    Ok(())
+}
+
+/// Recall a ship to port: stop her process now; her session resumes on the next order.
+async fn recall(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
+    let pid = app.pids.lock().unwrap().remove(&(ship, op));
+    if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
+    app.procs.lock().await.remove(&(ship, op));
+    let name = app.db.lock().await.ship(ship).map_err(err)?.map(|s| s.name).unwrap_or_default();
+    app.post(op, "system", "text", &format!("⚓ {name} rappelée au port (kikō 帰港) par le Teitoku.")).await;
+    Ok(Json(json!({"ok": pid.is_some()})))
 }
 
 async fn ws(State(app): S, up: WebSocketUpgrade) -> impl IntoResponse {
@@ -183,7 +231,8 @@ async fn serve() -> anyhow::Result<()> {
     let app = Arc::new(App {
         db: Mutex::new(Db::open(&data)?), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
-        pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(1), last_text: Default::default(), home,
+        pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(1), last_text: Default::default(), reply_to: Default::default(), turn: Default::default(),
+        costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), home,
     });
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))
@@ -192,6 +241,7 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations/{id}/tasks", get(tasks))
         .route("/api/operations/{id}/merge/{ship}", post(fleet::merge))
         .route("/api/permissions/{id}", post(fleet::decide))
+        .route("/api/operations/{id}/recall/{ship}", post(recall))
         .route("/api/hub/{tool}", post(fleet::hub))
         .route("/ws", get(ws))
         .fallback_service(ServeDir::new(ui))

@@ -176,4 +176,11 @@ impl Db {
         self.0.execute("UPDATE messages SET body=? WHERE id=?", params![body, id])?;
         Ok(())
     }
+
+    /// Orders completed per ship name: her service record, which sets her rank.
+    pub fn service(&self) -> Result<Vec<(String, i64)>> {
+        let mut s = self.0.prepare("SELECT assignee, COUNT(*) FROM tasks WHERE status='done' AND assignee<>'' GROUP BY assignee")?;
+        let v = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
 }

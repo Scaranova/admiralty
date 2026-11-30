@@ -44,6 +44,12 @@ form button{padding:0 16px}
 .dot{width:9px;height:9px;border-radius:50%;flex:none}
 .standby,.docked{background:#5b6782}.thinking{background:#a06bff}.working{background:#4f8cff}.waiting{background:#ffae42}.error{background:#ff5b5b}
 .pfp{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none;object-fit:cover}
+.bdg{display:inline-flex;align-items:center;gap:3px;font-size:10px;padding:0 5px;border-radius:4px;border:1px solid var(--line);color:var(--ink2);margin-left:5px;vertical-align:1px;white-space:nowrap}
+.bdg svg{width:12px;height:12px}.bdg.flag{border-color:var(--acc);color:#ff8f7f}.bdg.rank{border-color:#6b5a1e;color:var(--gold)}
+.cost{font-size:10px;color:var(--ink2);margin-left:4px}
+#mention{position:absolute;bottom:64px;left:16px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;display:none;min-width:220px;z-index:5}
+#mention div{padding:5px 10px;cursor:pointer;display:flex;gap:6px;align-items:center}#mention div.on,#mention div:hover{background:var(--panel)}
+main{position:relative}
 .task{font-size:12px;padding:4px 0;border-bottom:1px solid var(--line)}.task.done{opacity:.5;text-decoration:line-through}
 </style>
 </head>
@@ -53,12 +59,13 @@ form button{padding:0 16px}
   <div class="item" id="newop">＋ Nouveau sakusen 作戦</div>
   <h2>Sakusen 作戦</h2><div id="ops"></div>
   <h2>Liaison directe</h2><div id="dms"></div>
+  <p id="wg" hidden style="font-size:10px;color:var(--ink2);margin-top:20px">Class icons: World of Warships © Wargaming. This work is unofficial and is not endorsed by Wargaming.</p>
 </aside>
 <main>
   <header id="title">Chinjufu 鎮守府 — en attente d'ordres</header>
   <div id="stage"></div>
   <div id="log"><div class="sys">Teitoku, donnez votre premier meirei 命令 : le sakusen sera créé et le kikan 旗艦 prendra le commandement.</div></div>
-  <form id="f"><textarea id="t" placeholder="Meirei à la flotte… (@Nom pour un navire précis)"></textarea><button>Envoyer</button></form>
+  <div id="mention"></div><form id="f"><textarea id="t" placeholder="Meirei à la flotte… (@Nom pour un navire précis)"></textarea><button>Envoyer</button></form>
 </main>
 <aside class="right">
   <h2>Port d'attache (répertoire)</h2><input id="wd">
@@ -66,10 +73,37 @@ form button{padding:0 16px}
   <h2>Ordres du sakusen</h2><div id="tasks"></div>
 </aside>
 <script>
-const S={ships:[],ops:[],states:{},wt:{},cur:null,pendingDm:null,msgs:[]}
+const S={ships:[],ops:[],states:{},wt:{},costs:{},service:{},cur:null,pendingDm:null,msgs:[]}
 const $=id=>document.getElementById(id)
 const ship=id=>S.ships.find(s=>String(s.id)===String(id))
 const ST={standby:'Taiki 待機',docked:'Nyūkyo 入渠',thinking:'Kentō 検討',working:'Shutsugeki 出撃',waiting:'Meirei matsu 命令待ち',error:'Hason 損傷'}
+// Class pictograms: our own simple shapes, in the spirit of naval map symbols.
+const GLYPH={
+  destroyer:'<path d="M6 2 L11 10 H1 Z" fill="currentColor"/>',
+  escort:'<path d="M6 1 L11 6 L6 11 L1 6 Z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  battleship:'<path d="M6 1 L11 6 L6 11 L1 6 Z" fill="currentColor"/><path d="M2.5 6 H9.5" stroke="var(--panel)" stroke-width="1.4"/>',
+  flagship:'<path d="M6 1 L11 6 L6 11 L1 6 Z" fill="currentColor"/><path d="M2.5 6 H9.5" stroke="var(--panel)" stroke-width="1.4"/>',
+  carrier:'<rect x="1" y="3.5" width="10" height="5" rx="1" fill="currentColor"/><path d="M3 6 H9" stroke="var(--panel)" stroke-width="1" stroke-dasharray="1.2 1"/>'}
+// Optional class icons you provide in ui/icons/classes/ (kept out of git), e.g. from your own
+// World of Warships files for personal, non-commercial use: destroyer, cruiser, battleship, aircarrier (.png).
+const ICON_FILE={destroyer:'destroyer',escort:'cruiser',battleship:'battleship',flagship:'battleship',carrier:'aircarrier'}
+const icons={}
+Promise.all([...new Set(Object.values(ICON_FILE))].map(n=>fetch(`icons/classes/${n}.png`,{method:'HEAD'})
+  .then(r=>{if(r.ok&&(r.headers.get('content-type')||'').startsWith('image'))icons[n]=`icons/classes/${n}.png`}).catch(()=>{})))
+  .then(()=>{if(Object.keys(icons).length){$('wg').hidden=false;side();refresh&&S.cur&&refresh()}})
+const glyph=r=>icons[ICON_FILE[r]]?`<img src="${icons[ICON_FILE[r]]}" style="width:14px;height:14px;object-fit:contain">`
+  :`<svg viewBox="0 0 12 12">${GLYPH[r]||GLYPH.destroyer}</svg>`
+const KIND={destroyer:'DD',escort:'CA/CL',battleship:'BB',flagship:'BB',carrier:'CV'}
+// Imperial Navy ranks; a ship starts at her class's rank and rises with completed orders.
+const RANKS=['Shōi 少尉','Chūi 中尉','Taii 大尉','Shōsa 少佐','Chūsa 中佐','Taisa 大佐','Shōshō 少将','Chūshō 中将','Taishō 大将']
+const BASE={destroyer:3,escort:4,battleship:5,carrier:5,flagship:7}
+const rank=s=>RANKS[Math.min(RANKS.length-1,(BASE[s.role]??3)+Math.floor((S.service[s.name]||0)/5))]
+const badges=(s,full)=>!s.id?'':`<span class="bdg" title="${esc(s.class)}">${glyph(s.role)}${full?esc(s.class):KIND[s.role]||''}</span>`
+  +`<span class="bdg rank" title="Grade (ordres accomplis : ${S.service[s.name]||0})">${rank(s)}</span>`
+  +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?'<span class="bdg flag" title="Navire amiral">🎌 Kikan 旗艦</span>':'')
+const usd=v=>v>=0.01?`$${v.toFixed(2)}`:''
+const shipCost=(id,o)=>S.costs[`${id}:${o}`]||0
+const opCost=o=>Object.entries(S.costs).filter(([k])=>k.endsWith(':'+o)).reduce((a,[,v])=>a+v,0)
 const stOf=(s,op)=>S.states[`${s}:${op}`]||{state:'docked',detail:''}
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
 const api=(u,b)=>fetch(u,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json())
@@ -81,12 +115,12 @@ const pfp=(s,cls='pfp')=>s.id?img(s,'default',cls):`<div class="${cls}" style="b
 
 async function load(){const d=await api('/api/snapshot')
   S.ships=d.ships;S.ops=d.operations;S.states={};S.wt={}
-  d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
+  S.service=d.service||{};S.costs={};(d.costs||[]).forEach(x=>S.costs[`${x.ship}:${x.op}`]=x.usd);d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
   if(!$('wd').value)$('wd').value=d.home;side()}
 function side(){
-  $('ops').innerHTML=S.ops.filter(o=>o.kind==='op').map(o=>`<div class="item ${S.cur===o.id?'on':''}" data-op="${o.id}"># ${esc(o.name)}</div>`).join('')
+  $('ops').innerHTML=S.ops.filter(o=>o.kind==='op').map(o=>`<div class="item ${S.cur===o.id?'on':''}" data-op="${o.id}"># ${esc(o.name)}<span class="cost">${usd(opCost(o.id))}</span></div>`).join('')
   $('dms').innerHTML=S.ships.map(s=>{const o=S.ops.find(o=>o.kind==='dm'&&o.flagship===s.id)
-    return `<div class="item ${o&&S.cur===o.id?'on':''}" data-dm="${s.id}">${pfp(s)}${s.name}<span class="cls">${esc(s.class)}</span></div>`}).join('')
+    return `<div class="item ${o&&S.cur===o.id?'on':''}" data-dm="${s.id}">${pfp(s)}${s.name}${badges(s)}</div>`}).join('')
   document.querySelectorAll('[data-op]').forEach(e=>e.onclick=()=>open(+e.dataset.op))
   document.querySelectorAll('[data-dm]').forEach(e=>e.onclick=()=>{const id=+e.dataset.dm,o=S.ops.find(o=>o.kind==='dm'&&o.flagship===id)
     if(o)open(o.id);else{S.cur=null;S.pendingDm=id;$('title').textContent='Liaison directe — '+ship(id).name;$('log').innerHTML='';S.msgs=[];refresh()}})}
@@ -97,13 +131,15 @@ function present(){if(S.pendingDm)return[ship(S.pendingDm)];const o=op();if(!o)r
   return[...ids].map(ship).filter(Boolean)}
 function stage(){$('stage').className=(S.pendingDm||op()?.kind==='dm')?'dm':''
   $('stage').innerHTML=present().map(s=>{const st=stOf(s.id,S.cur);return `<div class="card ${st.state}" title="${esc(st.detail||'')}">
-    ${img(s,st.state,'bust')}<b>${s.name}</b><div class="st">${ST[st.state]||st.state}${st.detail?' · '+esc(st.detail):''}</div></div>`}).join('')}
+    ${img(s,st.state,'bust')}<b>${s.name}</b><div>${badges(s,true)}</div><div class="st">${ST[st.state]||st.state}${st.detail?' · '+esc(st.detail):''}</div></div>`}).join('')}
 function members(){const o=op()
   $('members').innerHTML=present().map(s=>{const st=stOf(s.id,S.cur).state,wt=S.wt[`${s.id}:${S.cur}`]
-    return `<div class="item">${pfp(s)}${s.name}${o?.flagship===s.id&&o?.kind==='op'?' 🎌':''}
-      ${wt?`<button class="ghost" data-merge="${s.id}" title="${esc(wt)}">Fusionner</button>`:''}
+    return `<div class="item">${pfp(s)}${s.name}${badges(s)}<span class="cost">${usd(shipCost(s.id,S.cur))}</span>
+      ${wt?`<button class="ghost" data-merge="${s.id}" title="Fusionner ${esc(wt)}">⤵</button>`:''}
+      ${['thinking','working','waiting'].includes(st)?`<button class="ghost" data-recall="${s.id}" title="Rappeler au port (arrêter)">⏹</button>`:''}
       <span class="dot ${st}" style="margin-left:auto" title="${ST[st]}"></span></div>`}).join('')
-  document.querySelectorAll('[data-merge]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/merge/${b.dataset.merge}`,{}))}
+  document.querySelectorAll('[data-merge]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/merge/${b.dataset.merge}`,{}))
+  document.querySelectorAll('[data-recall]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/recall/${b.dataset.recall}`,{}))}
 async function tasks(){if(!S.cur){$('tasks').innerHTML='';return}
   const t=await api(`/api/operations/${S.cur}/tasks`)
   $('tasks').innerHTML=t.map(x=>`<div class="task ${x.status}">${x.id}. ${esc(x.title)}${x.assignee?` → <b>${esc(x.assignee)}</b>`:''}</div>`).join('')||'<div class="task" style="opacity:.6">Aucun ordre.</div>'}
@@ -119,7 +155,7 @@ function render(m){
       :` — ${p.status==='allowed'?'✅ autorisé':'❌ refusé'}`}</div>`}
   if(m.kind==='question'){const q=JSON.parse(m.body)
     body=`<div class="box">❓ ${esc(q.question)}<div class="btns">${(q.options||[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`}
-  return `<div class="msg" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span><span class="when">${new Date(m.at).toLocaleTimeString()}</span>${body}</div></div>`}
+  return `<div class="msg" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span>${badges(s)}<span class="when">${new Date(m.at).toLocaleTimeString()}</span>${body}</div></div>`}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-perm],[data-answer]');if(!b)return
   if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
@@ -129,11 +165,24 @@ $('newop').onclick=()=>{S.cur=null;S.pendingDm=null;$('title').textContent='Nouv
 $('f').onsubmit=async e=>{e.preventDefault();const text=$('t').value.trim();if(!text)return;$('t').value=''
   if(S.cur)return api(`/api/operations/${S.cur}/messages`,{text})
   const r=await api('/api/operations',{text,workdir:$('wd').value,dm:S.pendingDm});await load();open(r.id)}
-$('t').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('f').requestSubmit()}}
+let menu=[],sel=0
+function mentionAt(){const t=$('t'),m=t.value.slice(0,t.selectionStart).match(/@(\w*)$/);return m?m[1].toLowerCase():null}
+function showMenu(){const q=mentionAt();menu=q===null?[]:S.ships.filter(s=>s.name.toLowerCase().startsWith(q));sel=0
+  $('mention').style.display=menu.length?'block':'none'
+  $('mention').innerHTML=menu.map((s,i)=>`<div class="${i===sel?'on':''}" data-pick="${i}">${pfp(s)}${s.name}${badges(s)}</div>`).join('')}
+function pick(i){const t=$('t'),pos=t.selectionStart,before=t.value.slice(0,pos).replace(/@\w*$/,'@'+menu[i].name+' ')
+  t.value=before+t.value.slice(pos);t.selectionStart=t.selectionEnd=before.length;menu=[];$('mention').style.display='none';t.focus()}
+$('mention').onmousedown=e=>{const d=e.target.closest('[data-pick]');if(d){e.preventDefault();pick(+d.dataset.pick)}}
+$('t').oninput=showMenu
+$('t').onkeydown=e=>{if(menu.length){if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();sel=(sel+(e.key==='ArrowDown'?1:menu.length-1))%menu.length
+    $('mention').querySelectorAll('div').forEach((d,i)=>d.classList.toggle('on',i===sel));return}
+  if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();return pick(sel)}if(e.key==='Escape'){menu=[];$('mention').style.display='none';return}}
+  if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('f').requestSubmit()}}
 function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
   ws.onclose=()=>setTimeout(connect,2000)
   ws.onmessage=e=>{const v=JSON.parse(e.data)
     if(v.kind==='operations')return load()
+    if(v.kind==='cost'){S.costs[`${v.ship}:${v.op}`]=v.usd;side();if(v.op===S.cur)members()}
     if(v.kind==='state'){S.states[`${v.ship}:${v.op}`]=v;if(v.op===S.cur){stage();members()}}
     if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){m.body=v.body;document.querySelector(`[data-id="${v.id}"]`).outerHTML=render(m)}}
     if(v.kind==='message'&&v.message.op===S.cur){S.msgs.push(v.message);$('log').insertAdjacentHTML('beforeend',render(v.message));$('log').scrollTop=1e9
