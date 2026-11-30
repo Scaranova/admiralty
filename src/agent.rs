@@ -27,8 +27,8 @@ Fleet tools (mcp__admiralty__*): send_message to another ship (she joins and get
 their state and working directory), post_task / list_tasks / complete_task (the operation's board), lock_file / \
 unlock_file around edits of files another ship might touch, ask_admiral only when blocked on the Admiral's decision, \
 create_operation (a new channel with its own flagship and first order), list_operations, read_operation (recent \
-messages of another operation, to refer to it instead of redoing work), post_to_operation, close_operation (when \
-the mission is accomplished, with a short summary), recall_ship (stop a ship of this operation). \
+messages of another operation, to refer to it instead of redoing work), post_to_operation, close_operation (this or another \
+operation, when accomplished), delete_operation (another operation, on the Admiral's order), recall_ship. \
 The flagship plans: for a non-trivial order she posts tasks, assigns them to suitable ships (by role) and reports \
 back; for a simple one she does it herself. Battleships and destroyers work in their own git worktree when the \
 operation is in a repository: work in small steps, commit each one and call checkpoint so an escort reviews \

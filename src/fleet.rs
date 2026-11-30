@@ -130,10 +130,20 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             json!({"ok": true})
         }
         "close_operation" => {
-            app.db.lock().await.set_operation_status(op, "done").map_err(err)?;
-            app.post(op, "system", "text", &format!("🏁 Mission accomplished — {}: {}", me.name, s(&b, "summary"))).await;
+            let target = if s(&b, "name").is_empty() { op } else {
+                find_op(&*app.db.lock().await, s(&b, "name")).filter(|o| o.kind == "op").ok_or_else(|| err("no such operation"))?.id
+            };
+            app.db.lock().await.set_operation_status(target, "done").map_err(err)?;
+            app.post(target, "system", "text", &format!("🏁 Mission accomplished — @{}: {}", me.name, s(&b, "summary"))).await;
             app.emit(json!({"kind": "operations"}));
             notify("Mission accomplished", s(&b, "summary"));
+            json!({"ok": true})
+        }
+        "delete_operation" => {
+            let o = find_op(&*app.db.lock().await, s(&b, "name")).filter(|o| o.kind == "op").ok_or_else(|| err("no such operation"))?;
+            if o.id == op { return Ok(Json(json!({"error": "you cannot delete the operation you are in"}))); }
+            crate::remove_operation(&app, o.id).await.map_err(err)?;
+            app.post(op, "system", "text", &format!("🗑 @{} deleted #{}.", me.name, o.name)).await;
             json!({"ok": true})
         }
         "recall_ship" => {

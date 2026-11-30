@@ -237,11 +237,16 @@ pub async fn order_from(app: Arc<App>, op: i64, text: String, from: &str) -> Res
 /// Delete: stop the operation's ships and remove it with its conversation.
 /// Worktrees and their branches are kept: committed work is never thrown away here.
 async fn delete(State(app): S, Path(op): Path<i64>) -> R {
-    stop_ships(&app, op).await.map_err(err)?;
-    app.db.lock().await.delete_operation(op).map_err(err)?;
+    remove_operation(&app, op).await.map_err(err)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+pub async fn remove_operation(app: &App, op: i64) -> anyhow::Result<()> {
+    stop_ships(app, op).await?;
+    app.db.lock().await.delete_operation(op)?;
     app.worktrees.lock().unwrap().retain(|k, _| k.1 != op);
     app.emit(json!({"kind": "operations"}));
-    Ok(Json(json!({"ok": true})))
+    Ok(())
 }
 
 async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {

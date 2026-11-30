@@ -13,6 +13,7 @@ aside.right{border-right:0;border-left:1px solid var(--line)}
 h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2);font-weight:400}
 h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);margin:16px 0 6px}
 .item{padding:5px 8px;border-radius:6px;cursor:pointer;color:var(--ink2);display:flex;gap:8px;align-items:center}
+.item.done{opacity:.5}
 .item:hover,.item.on{background:var(--panel2);color:var(--ink)}
 .cls{margin-left:auto;font-size:10px;opacity:.8}
 main{display:flex;flex-direction:column;min-width:0}
@@ -136,7 +137,8 @@ async function load(){const d=await api('/api/snapshot')
   S.service=d.service||{};d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
   if(!$('wd').value)$('wd').value=d.home;side()}
 function side(){
-  $('ops').innerHTML=S.ops.filter(o=>o.kind==='op').map(o=>`<div class="item ${S.cur===o.id?'on':''}" data-op="${o.id}"># ${esc(o.name)}</div>`).join('')
+  $('ops').innerHTML=S.ops.filter(o=>o.kind==='op').sort((a,b)=>(a.status==='done')-(b.status==='done'))
+    .map(o=>`<div class="item ${S.cur===o.id?'on':''} ${o.status==='done'?'done':''}" data-op="${o.id}"># ${esc(o.name)}${o.status==='done'?' <span class="cls">✓</span>':''}</div>`).join('')
   $('dms').innerHTML=S.ships.map(s=>{const o=S.ops.find(o=>o.kind==='dm'&&o.flagship===s.id)
     return `<div class="item ${o&&S.cur===o.id?'on':''}" data-dm="${s.id}">${pfp(s)}${s.name}<span style="margin-left:auto">${badges(s,false,true,true)}</span></div>`}).join('')
   document.querySelectorAll('[data-op]').forEach(e=>e.onclick=()=>open(+e.dataset.op))
