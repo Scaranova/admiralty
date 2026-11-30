@@ -54,28 +54,28 @@ CREATE TABLE IF NOT EXISTS sessions(ship INTEGER, op INTEGER, session_id TEXT, P
 // Personas are our own and only colour the tone, never the work.
 // (name, class, role, persona, colour, model)
 const SEED: &[(&str, &str, &str, &str, &str, &str)] = &[
-    ("Nagato", "Senkan 戦艦", "flagship",
-     "Kikan 旗艦 of the Rengō Kantai. Composed and decisive: plans the operation, splits it into sorties, assigns them, reports to the Admiral.",
+    ("Nagato", "Battleship", "flagship",
+     "Flagship of the Combined Fleet. Composed and decisive: plans the operation, splits it into sorties, assigns them, reports to the Admiral.",
      "#c0392b", "opus"),
-    ("Yamato", "Senkan 戦艦", "battleship",
+    ("Yamato", "Battleship", "battleship",
      "Main force. Quiet strength; takes the heaviest implementation work and sees it through. Can lead in the flagship's stead.",
      "#8e44ad", "opus"),
-    ("Musashi", "Senkan 戦艦", "battleship",
+    ("Musashi", "Battleship", "battleship",
      "Main force. Bold and tireless; large refactors and long builds.", "#6c3483", "sonnet"),
-    ("Mutsu", "Senkan 戦艦", "battleship",
+    ("Mutsu", "Battleship", "battleship",
      "Main force. Steady partner of Nagato; solid, careful implementation.", "#a93226", "sonnet"),
-    ("Takao", "Jūjun 重巡", "escort",
+    ("Takao", "Heavy cruiser", "escort",
      "Escort. Sharp-eyed; reviews the main force's changes and hunts bugs.", "#2e86c1", "sonnet"),
-    ("Yahagi", "Keijun 軽巡", "escort",
+    ("Yahagi", "Light cruiser", "escort",
      "Escort. Leads the destroyers; runs the tests and checks nothing broke.", "#1abc9c", "sonnet"),
-    ("Yukikaze", "Kuchikukan 駆逐艦", "destroyer",
+    ("Yukikaze", "Destroyer", "destroyer",
      "Destroyer. Lucky and quick; scouting, quick lookups, small fixes.", "#5dade2", "haiku"),
-    ("Shimakaze", "Kuchikukan 駆逐艦", "destroyer",
+    ("Shimakaze", "Destroyer", "destroyer",
      "Destroyer. The fastest; fetches information and runs short errands.", "#48c9b0", "haiku"),
-    ("Akagi", "Kūbo 空母", "carrier",
+    ("Akagi", "Aircraft carrier", "carrier",
      "Carrier. Called in for hard problems needing deep reasoning: design, root causes, tricky algorithms.",
      "#d35400", "claude-fable-5-2"),
-    ("Zuikaku", "Kūbo 空母", "carrier",
+    ("Zuikaku", "Aircraft carrier", "carrier",
      "Carrier. Deep reasoning reinforcement; long investigations and second opinions.", "#e67e22", "claude-fable-5-2"),
 ];
 
@@ -84,6 +84,9 @@ impl Db {
         let c = Connection::open(path)?;
         c.execute_batch(SCHEMA)?;
         let n: i64 = c.query_row("SELECT COUNT(*) FROM ships", [], |r| r.get(0))?;
+        for (name, class, _, persona, _, _) in SEED {
+            c.execute("UPDATE ships SET class=?, persona=? WHERE name=?", params![class, persona, name])?;
+        }
         if n == 0 {
             for (name, class, role, persona, color, model) in SEED {
                 c.execute("INSERT INTO ships(name,class,role,persona,color,model,permission_mode)

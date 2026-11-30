@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Rengō Kantai</title>
+<title>Combined Fleet</title>
 <style>
 :root{--bg:#0f1420;--panel:#161d2c;--panel2:#1c2538;--ink:#e6ebf5;--ink2:#93a0b8;--line:#263149;--acc:#c0392b;--gold:#c9a227}
 *{box-sizing:border-box}
@@ -55,28 +55,28 @@ main{position:relative}
 </head>
 <body>
 <aside>
-  <h1>⚓ Rengō Kantai <small>連合艦隊</small></h1>
-  <div class="item" id="newop">＋ New sakusen 作戦</div>
-  <h2>Sakusen 作戦</h2><div id="ops"></div>
+  <h1>⚓ Combined Fleet</h1>
+  <div class="item" id="newop">＋ New operation</div>
+  <h2>Operations</h2><div id="ops"></div>
   <h2>Direct line</h2><div id="dms"></div>
   <p id="wg" hidden style="font-size:10px;color:var(--ink2);margin-top:20px">Class icons: World of Warships © Wargaming. This work is unofficial and is not endorsed by Wargaming.</p>
 </aside>
 <main>
-  <header id="title">Chinjufu 鎮守府 — awaiting orders</header>
+  <header id="title">Naval base — awaiting orders</header>
   <div id="stage"></div>
-  <div id="log"><div class="sys">Teitoku, give your first meirei 命令: the sakusen will be created and the kikan 旗艦 will take command.</div></div>
-  <div id="mention"></div><form id="f"><textarea id="t" placeholder="Meirei to the fleet… (@Name for a specific ship)"></textarea><button>Send</button></form>
+  <div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div>
+  <div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship)"></textarea><button>Send</button></form>
 </main>
 <aside class="right">
   <h2>Home port (directory)</h2><input id="wd">
-  <h2>Kantai 艦隊 deployed</h2><div id="members"></div>
-  <h2>Sakusen orders</h2><div id="tasks"></div>
+  <h2>Fleet deployed</h2><div id="members"></div>
+  <h2>Operation orders</h2><div id="tasks"></div>
 </aside>
 <script>
 const S={ships:[],ops:[],states:{},wt:{},costs:{},service:{},cur:null,pendingDm:null,msgs:[]}
 const $=id=>document.getElementById(id)
 const ship=id=>S.ships.find(s=>String(s.id)===String(id))
-const ST={standby:'Taiki 待機',docked:'Nyūkyo 入渠',thinking:'Kentō 検討',working:'Shutsugeki 出撃',waiting:'Meirei matsu 命令待ち',error:'Hason 損傷'}
+const ST={standby:'Standby',docked:'Docked',thinking:'Thinking',working:'In action',waiting:'Awaiting orders',error:'Damaged'}
 // Class pictograms: our own simple shapes, in the spirit of naval map symbols.
 const GLYPH={
   destroyer:'<path d="M6 2 L11 10 H1 Z" fill="currentColor"/>',
@@ -95,12 +95,12 @@ const glyph=r=>icons[ICON_FILE[r]]?`<img src="${icons[ICON_FILE[r]]}" style="wid
   :`<svg viewBox="0 0 12 12">${GLYPH[r]||GLYPH.destroyer}</svg>`
 const KIND={destroyer:'DD',escort:'CA/CL',battleship:'BB',flagship:'BB',carrier:'CV'}
 // Imperial Navy ranks; a ship starts at her class's rank and rises with completed orders.
-const RANKS=['Shōi 少尉','Chūi 中尉','Taii 大尉','Shōsa 少佐','Chūsa 中佐','Taisa 大佐','Shōshō 少将','Chūshō 中将','Taishō 大将']
+const RANKS=['Ensign','Lieutenant (jg)','Lieutenant','Lt. Commander','Commander','Captain','Rear Admiral','Vice Admiral','Admiral']
 const BASE={destroyer:3,escort:4,battleship:5,carrier:5,flagship:7}
 const rank=s=>RANKS[Math.min(RANKS.length-1,(BASE[s.role]??3)+Math.floor((S.service[s.name]||0)/5))]
 const badges=(s,full)=>!s.id?'':`<span class="bdg" title="${esc(s.class)}">${glyph(s.role)}${full?esc(s.class):KIND[s.role]||''}</span>`
   +`<span class="bdg rank" title="Rank (orders completed: ${S.service[s.name]||0})">${rank(s)}</span>`
-  +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?'<span class="bdg flag" title="Flagship">🎌 Kikan 旗艦</span>':'')
+  +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?'<span class="bdg flag" title="Flagship">🎌 Flagship</span>':'')
 const usd=v=>v>=0.01?`$${v.toFixed(2)}`:''
 const shipCost=(id,o)=>S.costs[`${id}:${o}`]||0
 const opCost=o=>Object.entries(S.costs).filter(([k])=>k.endsWith(':'+o)).reduce((a,[,v])=>a+v,0)
@@ -147,7 +147,7 @@ function refresh(){stage();members();side();tasks()}
 function render(m){
   if(m.kind==='activity')return `<div class="act">${esc(ship(m.author)?.name||'')} ${esc(m.body)}</div>`
   if(m.author==='system')return `<div class="sys">${esc(m.body)}</div>`
-  const s=ship(m.author)||{name:'Teitoku 提督',color:'var(--gold)'}
+  const s=ship(m.author)||{name:'Admiral',color:'var(--gold)'}
   let body=`<div class="body">${esc(m.body)}</div>`
   if(m.kind==='permission'){const p=JSON.parse(m.body)
     body=`<div class="box">Permission request: <b>${esc(p.summary)}</b>${p.status==='pending'
@@ -161,7 +161,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-perm],[dat
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
 async function open(id){S.cur=id;S.pendingDm=null;const o=op();$('title').textContent=o.kind==='dm'?'Direct line — '+ship(o.flagship).name:'# '+o.name
   S.msgs=await api(`/api/operations/${id}/messages`);$('log').innerHTML=S.msgs.map(render).join('');$('log').scrollTop=1e9;refresh()}
-$('newop').onclick=()=>{S.cur=null;S.pendingDm=null;$('title').textContent='New sakusen 作戦';$('log').innerHTML='';S.msgs=[];refresh()}
+$('newop').onclick=()=>{S.cur=null;S.pendingDm=null;$('title').textContent='New operation';$('log').innerHTML='';S.msgs=[];refresh()}
 $('f').onsubmit=async e=>{e.preventDefault();const text=$('t').value.trim();if(!text)return;$('t').value=''
   if(S.cur)return api(`/api/operations/${S.cur}/messages`,{text})
   const r=await api('/api/operations',{text,workdir:$('wd').value,dm:S.pendingDm});await load();open(r.id)}

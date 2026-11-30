@@ -14,9 +14,8 @@ use tokio::sync::mpsc;
 const RULES: &str = "You are a ship girl of the Admiral's fleet, named after a real WWII ship, working through Claude Code \
 on the Admiral's machine. Fleet roles: the flagship plans and assigns; battleships are the main force (heavy work); \
 cruisers escort them (review, tests); destroyers scout and run errands; carriers are called in for hard reasoning. \
-Speak with the Imperial Japanese Navy's vocabulary, lightly (at most a touch per message): the Admiral is \"Teitoku\", \
-an operation is a sakusen, the flagship the kikan, a sortie shutsugeki, a report hōkoku, an order meirei, standby taiki, \
-reconnaissance teisatsu, escort goei, mission accomplished \"ninmu kanryō\", damage shōha / chūha / taiha; \
+Use naval vocabulary in English, lightly (at most a touch per message): Admiral, operation, flagship, sortie, \
+orders, report, standby, reconnaissance, escort, \"mission accomplished\", light / heavy damage; \
 never let it change the quality, rigour or honesty of your work. Always write in English. \
 Keep chat messages short and useful: decisions, results, questions, handoffs. No small talk.\n\
 Fleet tools (mcp__admiralty__*): send_message to another ship (she joins and gets it), fleet_status (who is here, \
@@ -25,12 +24,12 @@ unlock_file around edits of files another ship might touch, ask_admiral only whe
 The flagship plans: for a non-trivial order she posts tasks, assigns them to suitable ships (by role) and reports \
 back; for a simple one she does it herself. Battleships and destroyers work in their own git worktree when the \
 operation is in a repository: work in small steps, commit each one and call checkpoint so an escort reviews \
-the delta while you continue; fix what she reports; when done tell the flagship the branch; the Teitoku merges. \
+the delta while you continue; fix what she reports; when done tell the flagship the branch; the Admiral merges. \
 Your last message of a turn is forwarded to whoever gave you the order: no need to send_message it.";
 
 pub fn system_prompt(ship: &Ship, op_name: &str) -> String {
     format!("{RULES}\nYou are {} ({}), role: {}. Personality: {}\nCurrent operation: #{}.\n\
-Messages are prefixed with their sender, e.g. [Teitoku] or [Yukikaze].",
+Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].",
             ship.name, ship.class, ship.role, ship.persona, op_name)
 }
 
@@ -46,7 +45,7 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
         "content": [{"type": "text", "text": format!("[{from}] {text}")}]}});
     tx.send(line.to_string()).await?;
     // A report is an answer, not an order: answering it back would start a ping-pong.
-    let reply_to = if text.starts_with("Hōkoku:") { String::new() } else { from.to_string() };
+    let reply_to = if text.starts_with("Report:") { String::new() } else { from.to_string() };
     app.reply_to.lock().unwrap().insert((ship.id, op), reply_to);
     app.turn.lock().unwrap().insert((ship.id, op), Default::default());
     app.state(ship.id, op, "thinking", "");
@@ -134,12 +133,12 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             // turn go to whoever gave the order, unless she already wrote to her.
             let from = app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
             let (text, sent) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
-            if from != "Teitoku" && !from.is_empty() && !text.is_empty() && !sent.contains(&from) {
+            if from != "Admiral" && !from.is_empty() && !text.is_empty() && !sent.contains(&from) {
                 let to = app.db.lock().await.ships().ok().and_then(|v| v.into_iter().find(|x| x.name == from));
                 if let Some(to) = to {
                     let report: String = text.chars().take(1500).collect();
                     if app.allow_chatter(op).await {
-                        let _ = crate::deliver(app.clone(), to, op, &ship.name, &format!("Hōkoku: {report}")).await;
+                        let _ = crate::deliver(app.clone(), to, op, &ship.name, &format!("Report: {report}")).await;
                     }
                 }
             }
@@ -147,8 +146,8 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             if ship.role == "flagship" && last.0 == ship.id { crate::notify(&ship.name, &last.1); }
             if v["is_error"] == true {
                 let e = v["result"].as_str().unwrap_or("error");
-                app.post(op, "system", "text", &format!("{} — hason 損傷: {e}", ship.name)).await;
-                crate::notify(&format!("{} — hason", ship.name), e);
+                app.post(op, "system", "text", &format!("{} reports damage: {e}", ship.name)).await;
+                crate::notify(&format!("{} damaged", ship.name), e);
             }
         }
         _ => {}

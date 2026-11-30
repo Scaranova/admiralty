@@ -1,37 +1,37 @@
-# Admiralty — Rengō Kantai 連合艦隊
+# Admiralty — Combined Fleet
 
 Command a fleet of Claude Code agents from a Discord-like chat. Each agent is a ship girl named after a real
-Imperial Japanese Navy ship, in the role that ship held; each task is a sakusen (operation, a channel).
+Imperial Japanese Navy ship, in the role that ship held; each task is an operation (a channel).
 
 ## How it works
 - Every ship runs a real `claude` CLI process (stream-json) with your login, tools, MCP servers, skills, memory.
-- First meirei in a new sakusen: the kikan (flagship, Nagato) takes command; a cheap Haiku call names the channel.
+- First order in a new operation: the flagship (Nagato) takes command; a cheap Haiku call names the channel.
 - `@Name` (autocomplete, several allowed) reaches those ships; anything else goes to the flagship.
-- Liaison directe: private conversation with one ship.
+- Direct line: private conversation with one ship.
 - Hub MCP tools for the ships: send_message, fleet_status, task board, file locks, ask_admiral, checkpoint.
 - A ship ordered by another reports back automatically (one hop, no ping-pong).
 - checkpoint: after a committed step, an escort reviews only the new diff.
 - Permission requests appear in the chat with ✅/❌ and as desktop notifications.
 - Battleships and destroyers work in their own git worktree (~/.local/share/admiralty/worktrees); ⤵ merges.
 - ⏹ recalls a ship to port (stops her; she resumes on the next order).
-- Badges: class pictogram, IJN rank (rises with completed orders), kikan 旗艦. Cost per ship and per sakusen.
+- Badges: class pictogram, naval rank (rises with completed orders), flagship. Cost per ship and per operation.
 
 ## Fleet
 | Ship | Class | Role | Model |
 |---|---|---|---|
-| Nagato | Senkan 戦艦 | kikan (flagship) | opus |
-| Yamato | Senkan | main force | opus |
-| Musashi, Mutsu | Senkan | main force | sonnet |
-| Takao | Jūjun 重巡 | escort: review | sonnet |
-| Yahagi | Keijun 軽巡 | escort: tests | sonnet |
-| Yukikaze, Shimakaze | Kuchikukan 駆逐艦 | scouting, errands | haiku |
-| Akagi, Zuikaku | Kūbo 空母 | deep reasoning | fable |
+| Nagato | Battleship | flagship | opus |
+| Yamato | Battleship | main force | opus |
+| Musashi, Mutsu | Battleship | main force | sonnet |
+| Takao | Heavy cruiser | escort: review | sonnet |
+| Yahagi | Light cruiser | escort: tests | sonnet |
+| Yukikaze, Shimakaze | Destroyer | scouting, errands | haiku |
+| Akagi, Zuikaku | Aircraft carrier | deep reasoning | fable |
 
 ## Token economy
-Ships start only when addressed; each keeps one session (prompt cache) per sakusen; only targeted messages
+Ships start only when addressed; each keeps one session (prompt cache) per operation; only targeted messages
 reach a ship; tool activity is shown to you but never fed back to anyone; reviews read the delta only (≤400 lines);
-reports are forwarded once; ship-to-ship traffic is capped at 40 messages per Teitoku order, and
-`ADMIRALTY_OP_BUDGET_USD` caps a sakusen's spend. Cheap models for cheap roles.
+reports are forwarded once; ship-to-ship traffic is capped at 40 messages per Admiral order, and
+`ADMIRALTY_OP_BUDGET_USD` caps an operation's spend. Cheap models for cheap roles.
 
 ## Run
     mise use rust && cargo build --release

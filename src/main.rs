@@ -88,7 +88,7 @@ impl App {
         let n = { let mut c = self.chatter.lock().await; let n = c.entry(op).or_default(); *n += 1; *n };
         let ok = n <= fleet::CHATTER_LIMIT && self.op_cost(op) < budget;
         if !ok && n == fleet::CHATTER_LIMIT + 1 {
-            self.post(op, "system", "text", "⛔ Message or budget limit reached: the fleet awaits the Teitoku's orders.").await;
+            self.post(op, "system", "text", "⛔ Message or budget limit reached: the fleet awaits the Admiral's orders.").await;
         }
         ok
     }
@@ -112,7 +112,7 @@ pub fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str)
                 || db.operation(op)?.is_some_and(|o| o.flagship == to.id)
         };
         if !joined {
-            app.post(op, "system", "text", &format!("{} ({}) joins the sakusen.", to.name, to.class)).await;
+            app.post(op, "system", "text", &format!("{} ({}) joins the operation.", to.name, to.class)).await;
         }
         agent::send(app, to, op, &from, &text).await
     })
@@ -158,12 +158,12 @@ async fn new_operation(State(app): S, Json(b): Json<NewOp>) -> R {
             Some(s) => db.ship(s).map_err(err)?.ok_or_else(|| err("no such ship"))?,
             None => ships.iter().find(|s| s.role == "flagship").unwrap_or(&ships[0]).clone(),
         };
-        let (kind, name) = if b.dm.is_some() { ("dm", flag.name.to_lowercase()) } else { ("op", "shin-sakusen".into()) };
+        let (kind, name) = if b.dm.is_some() { ("dm", flag.name.to_lowercase()) } else { ("op", "new-operation".into()) };
         (db.create_operation(&name, kind, flag.id, &workdir).map_err(err)?, flag)
     };
     app.emit(json!({"kind": "operations"}));
     if b.dm.is_none() {
-        app.post(id, "system", "text", &format!("{} hoists the shōki 将旗: she commands the sakusen.", flagship.name)).await;
+        app.post(id, "system", "text", &format!("{} hoists her flag: she commands the operation.", flagship.name)).await;
         let (a, text) = (app.clone(), b.text.clone());
         tokio::spawn(async move {
             if let Some(n) = agent::name_operation(&text).await {
@@ -196,7 +196,7 @@ async fn order(app: Arc<App>, op: i64, text: String) -> Result<(), (axum::http::
         let named: Vec<Ship> = ships.iter().filter(|s| lower.contains(&format!("@{}", s.name.to_lowercase()))).cloned().collect();
         if named.is_empty() { vec![ships.iter().find(|s| s.id == o.flagship).unwrap().clone()] } else { named }
     };
-    for t in targets { deliver(app.clone(), t, op, "Teitoku", &text).await.map_err(err)?; }
+    for t in targets { deliver(app.clone(), t, op, "Admiral", &text).await.map_err(err)?; }
     Ok(())
 }
 
@@ -206,7 +206,7 @@ async fn recall(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
     let name = app.db.lock().await.ship(ship).map_err(err)?.map(|s| s.name).unwrap_or_default();
-    app.post(op, "system", "text", &format!("⚓ {name} recalled to port (kikō 帰港) by the Teitoku.")).await;
+    app.post(op, "system", "text", &format!("⚓ {name} recalled to port by the Admiral.")).await;
     Ok(Json(json!({"ok": pid.is_some()})))
 }
 

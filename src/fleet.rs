@@ -28,7 +28,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             let to = ship_by_name(&app, s(&b, "to")).await.ok_or_else(|| err("no such ship in the fleet"))?;
             if to.id == ship { return Ok(Json(json!({"error": "you cannot message yourself"}))); }
             if !app.allow_chatter(op).await {
-                return Ok(Json(json!({"error": "message or budget limit reached for this operation; report to the Teitoku and wait for orders"})));
+                return Ok(Json(json!({"error": "message or budget limit reached for this operation; report to the Admiral and wait for orders"})));
             }
             app.turn.lock().unwrap().entry((ship, op)).or_default().1.insert(to.name.clone());
             app.post(op, &ship.to_string(), "text", &format!("→ {} : {}", to.name, s(&b, "text"))).await;
@@ -49,7 +49,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "post_task" => {
             let assignee = s(&b, "assignee");
             let id = app.db.lock().await.add_task(op, s(&b, "title"), assignee, &me.name).map_err(err)?;
-            app.post(op, "system", "text", &format!("📋 Meirei {id}: {}{}", s(&b, "title"),
+            app.post(op, "system", "text", &format!("📋 Order {id}: {}{}", s(&b, "title"),
                 if assignee.is_empty() { String::new() } else { format!(" → {assignee}") })).await;
             if let Some(to) = ship_by_name(&app, assignee).await {
                 if to.id != ship {
@@ -61,7 +61,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "list_tasks" => json!(app.db.lock().await.tasks(op).map_err(err)?),
         "complete_task" => {
             let n = app.db.lock().await.complete_task(op, i(&b, "id"), s(&b, "note")).map_err(err)?;
-            if n > 0 { app.post(op, "system", "text", &format!("✅ Ninmu kanryō 任務完了 — meirei {} by {}. {}", i(&b, "id"), me.name, s(&b, "note"))).await; }
+            if n > 0 { app.post(op, "system", "text", &format!("✅ Mission accomplished — order {} by {}. {}", i(&b, "id"), me.name, s(&b, "note"))).await; }
             json!({"ok": n > 0})
         }
         "lock_file" => {
@@ -81,7 +81,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             let body = json!({"question": s(&b, "question"), "options": b["options"], "ship": me.name});
             app.post(op, &ship.to_string(), "question", &body.to_string()).await;
             app.state(ship, op, "waiting", "question to the Admiral");
-            notify(&format!("{} — question for the Teitoku", me.name), s(&b, "question"));
+            notify(&format!("{} — question for the Admiral", me.name), s(&b, "question"));
             json!({"ok": true, "note": "The Admiral's answer will arrive as a message. End your turn now."})
         }
         "checkpoint" => return checkpoint(app, me, op, s(&b, "summary")).await,
