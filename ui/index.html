@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Combined Fleet</title>
 <style>
-:root{--bg:#0f1420;--panel:#161d2c;--panel2:#1c2538;--ink:#e6ebf5;--ink2:#93a0b8;--line:#263149;--acc:#c0392b;--gold:#c9a227}
+:root{--waves:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='22'%3E%3Cpath d='M0 12 Q30 2 60 12 T120 12 T180 12 T240 12 V22 H0Z' fill='%23164a73' fill-opacity='.85'/%3E%3Cpath d='M0 16 Q30 8 60 16 T120 16 T180 16 T240 16 V22 H0Z' fill='%231d5f8f' fill-opacity='.6'/%3E%3C/svg%3E");--bg:#0f1420;--panel:#161d2c;--panel2:#1c2538;--ink:#e6ebf5;--ink2:#93a0b8;--line:#263149;--acc:#c0392b;--gold:#c9a227}
 *{box-sizing:border-box}
-body{margin:0;height:100vh;display:grid;grid-template-columns:250px 1fr 260px;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
-aside{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:12px}
+body{margin:0;height:100vh;display:grid;grid-template-columns:250px 1fr 260px;background:radial-gradient(ellipse at 50% 120%,#123a5c 0%,#0c1e33 45%,#0a1220 100%);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
+aside{background:rgba(22,29,44,.92);border-right:1px solid var(--line);overflow:auto;padding:12px}
 aside.right{border-right:0;border-left:1px solid var(--line)}
 h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2);font-weight:400}
 h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);margin:16px 0 6px}
@@ -17,16 +17,22 @@ h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2
 .cls{margin-left:auto;font-size:10px;opacity:.8}
 main{display:flex;flex-direction:column;min-width:0}
 header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
-#stage{display:flex;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);background:linear-gradient(#1a2033,#121a2b);overflow-x:auto;min-height:130px}
-.card{width:120px;height:120px;border-radius:10px;background:var(--panel2);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:8px;flex:none;overflow:hidden}
-#stage.dm .card{width:260px;height:240px}
-.bust{width:62%;aspect-ratio:1;border-radius:50% 50% 12px 12px;margin-bottom:6px;object-fit:cover;object-position:top;transition:transform .3s}
+#stage{display:flex;gap:12px;padding:12px 16px 26px;border-bottom:1px solid var(--line);position:relative;background:var(--waves) repeat-x left bottom/240px 22px,linear-gradient(#24365a 0%,#1a2b48 55%,#0f3150 56%,#0b2540 100%);overflow-x:auto;min-height:130px}
+.card{width:132px;height:188px;border-radius:10px;background:var(--panel2);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:8px;flex:none;overflow:hidden}
+#stage.dm .card{width:280px;height:300px}
+.bust{width:70%;aspect-ratio:1;border-radius:50% 50% 12px 12px;margin-bottom:6px;object-fit:cover;object-position:top;transition:transform .3s}
 #stage.dm .bust{width:60%}
 .card .st{font-size:11px;color:var(--ink2);text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card.thinking .bust{animation:bob 1.4s ease-in-out infinite}.card.working .bust{animation:bob .6s ease-in-out infinite}
 .card.waiting{outline:2px solid #ffae42}.card.error{outline:2px solid #ff5b5b}
 @keyframes bob{50%{transform:translateY(-4px)}}
-#log{flex:1;overflow:auto;padding:12px 16px}
+@keyframes swell{to{background-position:240px bottom,0 0}}
+#stage{animation:swell 14s linear infinite}
+.kiku{width:22px;height:22px;vertical-align:-5px;margin-right:6px}
+.ensign{width:18px;height:12px;vertical-align:-1px;border:1px solid #888;border-radius:1px}
+#log::before{content:"";position:fixed;inset:auto 260px 0 250px;height:140px;pointer-events:none;opacity:.12;
+  background:var(--waves) repeat-x left bottom/360px 40px}
+#log{flex:1;overflow:auto;padding:12px 16px;background:linear-gradient(rgba(10,18,32,.55),rgba(10,18,32,.35))}
 .msg{display:flex;gap:10px;margin:10px 0}
 .av{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;color:#fff;object-fit:cover}
 .who{font-weight:600}.when{color:var(--ink2);font-size:11px;margin-left:6px}
@@ -55,7 +61,7 @@ main{position:relative}
 </head>
 <body>
 <aside>
-  <h1>⚓ Combined Fleet</h1>
+  <h1 id="logo">Combined Fleet</h1>
   <div class="item" id="newop">＋ New operation</div>
   <h2>Operations</h2><div id="ops"></div>
   <h2>Direct line</h2><div id="dms"></div>
@@ -78,6 +84,10 @@ const $=id=>document.getElementById(id)
 const ship=id=>S.ships.find(s=>String(s.id)===String(id))
 const ST={standby:'Standby',docked:'Docked',thinking:'Thinking',working:'In action',waiting:'Awaiting orders',error:'Damaged'}
 // Class pictograms: our own simple shapes, in the spirit of naval map symbols.
+const KIKU=`<svg class="kiku" viewBox="-50 -50 100 100"><g fill="#d4af37" stroke="#8a6d1d" stroke-width="1.5">${[...Array(16)].map((_,i)=>`<ellipse cx="0" cy="-30" rx="9" ry="19" transform="rotate(${i*22.5})"/>`).join('')}</g><circle r="13" fill="#d4af37" stroke="#8a6d1d" stroke-width="2"/></svg>`
+// Naval ensign: red disc offset towards the hoist, sixteen rays.
+const ENSIGN=`<svg class="ensign" viewBox="0 0 150 100"><rect width="150" height="100" fill="#fff"/><g fill="#bc002d">${[...Array(16)].map((_,i)=>{const a=i*22.5*Math.PI/180,b=(i*22.5+11.25)*Math.PI/180,R=200;
+  return `<path d="M64 50 L${64+R*Math.cos(a)} ${50+R*Math.sin(a)} L${64+R*Math.cos(b)} ${50+R*Math.sin(b)}Z"/>`}).join('')}</g><circle cx="64" cy="50" r="22" fill="#bc002d"/></svg>`
 const GLYPH={
   destroyer:'<path d="M6 2 L11 10 H1 Z" fill="currentColor"/>',
   escort:'<path d="M6 1 L11 6 L6 11 L1 6 Z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
@@ -98,9 +108,9 @@ const KIND={destroyer:'DD',escort:'CA/CL',battleship:'BB',flagship:'BB',carrier:
 const RANKS=['Ensign','Lieutenant (jg)','Lieutenant','Lt. Commander','Commander','Captain','Rear Admiral','Vice Admiral','Admiral']
 const BASE={destroyer:3,escort:4,battleship:5,carrier:5,flagship:7}
 const rank=s=>RANKS[Math.min(RANKS.length-1,(BASE[s.role]??3)+Math.floor((S.service[s.name]||0)/5))]
-const badges=(s,full)=>!s.id?'':`<span class="bdg" title="${esc(s.class)}">${glyph(s.role)}${full?esc(s.class):KIND[s.role]||''}</span>`
-  +`<span class="bdg rank" title="Rank (orders completed: ${S.service[s.name]||0})">${rank(s)}</span>`
-  +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?'<span class="bdg flag" title="Flagship">🎌 Flagship</span>':'')
+const badges=(s,full,compact)=>!s.id?'':`<span class="bdg" title="${esc(s.class)}">${glyph(s.role)}${full?esc(s.class):KIND[s.role]||''}</span>`
+  +(compact?'':`<span class="bdg rank" title="Rank (orders completed: ${S.service[s.name]||0})">${rank(s)}</span>`)
+  +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?`<span class="bdg flag" title="Flagship">${ENSIGN} Flagship</span>`:'')
 const usd=v=>v>=0.01?`$${v.toFixed(2)}`:''
 const shipCost=(id,o)=>S.costs[`${id}:${o}`]||0
 const opCost=o=>Object.entries(S.costs).filter(([k])=>k.endsWith(':'+o)).reduce((a,[,v])=>a+v,0)
@@ -110,7 +120,7 @@ const api=(u,b)=>fetch(u,b?{method:'POST',headers:{'content-type':'application/j
 // Portraits: ui/portraits/<name>/<state>.png, then default.png, then a coloured silhouette.
 function img(s,state,cls){const n=s.name.toLowerCase()
   return `<img class="${cls}" src="portraits/${n}/${state}.png" style="background:${s.color}"
-    onerror="if(!this.dataset.f){this.dataset.f=1;this.src='portraits/${n}/default.png'}else{this.onerror=null;this.removeAttribute('src')}" alt="">`}
+    onerror="if(!this.dataset.f){this.dataset.f=1;this.src='portraits/${n}/default.png'}else{this.onerror=null;this.src='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEAAAAALAAAAAABAAEAAAIBRAA7'}" alt="">`}
 const pfp=(s,cls='pfp')=>s.id?img(s,'default',cls):`<div class="${cls}" style="background:${s.color}">${s.name[0]}</div>`
 
 async function load(){const d=await api('/api/snapshot')
@@ -120,7 +130,7 @@ async function load(){const d=await api('/api/snapshot')
 function side(){
   $('ops').innerHTML=S.ops.filter(o=>o.kind==='op').map(o=>`<div class="item ${S.cur===o.id?'on':''}" data-op="${o.id}"># ${esc(o.name)}<span class="cost">${usd(opCost(o.id))}</span></div>`).join('')
   $('dms').innerHTML=S.ships.map(s=>{const o=S.ops.find(o=>o.kind==='dm'&&o.flagship===s.id)
-    return `<div class="item ${o&&S.cur===o.id?'on':''}" data-dm="${s.id}">${pfp(s)}${s.name}${badges(s)}</div>`}).join('')
+    return `<div class="item ${o&&S.cur===o.id?'on':''}" data-dm="${s.id}">${pfp(s)}${s.name}${badges(s,false,true)}</div>`}).join('')
   document.querySelectorAll('[data-op]').forEach(e=>e.onclick=()=>open(+e.dataset.op))
   document.querySelectorAll('[data-dm]').forEach(e=>e.onclick=()=>{const id=+e.dataset.dm,o=S.ops.find(o=>o.kind==='dm'&&o.flagship===id)
     if(o)open(o.id);else{S.cur=null;S.pendingDm=id;$('title').textContent='Direct line — '+ship(id).name;$('log').innerHTML='';S.msgs=[];refresh()}})}
@@ -134,7 +144,7 @@ function stage(){$('stage').className=(S.pendingDm||op()?.kind==='dm')?'dm':''
     ${img(s,st.state,'bust')}<b>${s.name}</b><div>${badges(s,true)}</div><div class="st">${ST[st.state]||st.state}${st.detail?' · '+esc(st.detail):''}</div></div>`}).join('')}
 function members(){const o=op()
   $('members').innerHTML=present().map(s=>{const st=stOf(s.id,S.cur).state,wt=S.wt[`${s.id}:${S.cur}`]
-    return `<div class="item">${pfp(s)}${s.name}${badges(s)}<span class="cost">${usd(shipCost(s.id,S.cur))}</span>
+    return `<div class="item">${pfp(s)}${s.name}${badges(s,false,true)}<span class="cost">${usd(shipCost(s.id,S.cur))}</span>
       ${wt?`<button class="ghost" data-merge="${s.id}" title="Merge ${esc(wt)}">⤵</button>`:''}
       ${['thinking','working','waiting'].includes(st)?`<button class="ghost" data-recall="${s.id}" title="Recall to port (stop)">⏹</button>`:''}
       <span class="dot ${st}" style="margin-left:auto" title="${ST[st]}"></span></div>`}).join('')
@@ -187,6 +197,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
     if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){m.body=v.body;document.querySelector(`[data-id="${v.id}"]`).outerHTML=render(m)}}
     if(v.kind==='message'&&v.message.op===S.cur){S.msgs.push(v.message);$('log').insertAdjacentHTML('beforeend',render(v.message));$('log').scrollTop=1e9
       stage();members();if(v.message.author==='system')tasks()}}}
+document.getElementById('logo').insertAdjacentHTML('afterbegin',KIKU)
 connect();load()
 </script>
 </body>
