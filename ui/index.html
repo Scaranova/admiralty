@@ -91,7 +91,7 @@ const icons={}
 Promise.all([...new Set(Object.values(ICON_FILE))].map(n=>fetch(`icons/classes/${n}.png`,{method:'HEAD'})
   .then(r=>{if(r.ok&&(r.headers.get('content-type')||'').startsWith('image'))icons[n]=`icons/classes/${n}.png`}).catch(()=>{})))
   .then(()=>{if(Object.keys(icons).length){$('wg').hidden=false;side();refresh&&S.cur&&refresh()}})
-const glyph=r=>icons[ICON_FILE[r]]?`<img src="${icons[ICON_FILE[r]]}" style="width:14px;height:14px;object-fit:contain">`
+const glyph=r=>icons[ICON_FILE[r]]?`<img src="${icons[ICON_FILE[r]]}" style="height:10px;width:auto">`
   :`<svg viewBox="0 0 12 12">${GLYPH[r]||GLYPH.destroyer}</svg>`
 const KIND={destroyer:'DD',escort:'CA/CL',battleship:'BB',flagship:'BB',carrier:'CV'}
 // Imperial Navy ranks; a ship starts at her class's rank and rises with completed orders.
