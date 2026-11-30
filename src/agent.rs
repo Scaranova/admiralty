@@ -188,7 +188,8 @@ pub fn activity(tool: &str, i: &Value) -> String {
         "WebFetch" | "WebSearch" => format!("🌐 {}", if i["url"].is_string() { s("url") } else { s("query") }),
         "Task" | "Agent" => format!("📡 dispatches a scout: {}", s("description")),
         "TodoWrite" => "🗒 updates her mission log".into(),
-        other => format!("⚙ {other}"),
+        "ToolSearch" => "🔎 loads tools".into(),
+        other => match other.strip_prefix("mcp__admiralty__") { Some(t) => format!("📡 {t}"), None => format!("⚙ {other}") },
     }
 }
 

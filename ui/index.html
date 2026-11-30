@@ -42,7 +42,10 @@ header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
 .av{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;color:#fff;object-fit:cover}
 .who{font-weight:600}.when{color:var(--ink2);font-size:11px;margin-left:6px}
 .body{white-space:pre-wrap;word-wrap:break-word}
-.act{color:var(--ink2);font-size:12px;margin:2px 0 2px 46px}
+.acts{margin:2px 0 2px 46px;font-size:12px;color:var(--ink2)}
+.acts summary{cursor:pointer;list-style:none;opacity:.75}.acts summary::-webkit-details-marker{display:none}
+.acts summary::before{content:'▸ ';}.acts[open] summary::before{content:'▾ '}
+.acts .act{margin:2px 0 2px 14px}
 .sys{color:var(--ink2);font-style:italic;font-size:12px;margin:8px 0;text-align:center}
 .box{border:1px solid var(--line);background:var(--panel2);border-radius:8px;padding:8px 10px;margin-top:4px}
 .box .btns{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
@@ -152,8 +155,18 @@ async function tasks(){if(!S.cur){$('tasks').innerHTML='';return}
   const t=await api(`/api/operations/${S.cur}/tasks`)
   $('tasks').innerHTML=t.map(x=>`<div class="task ${x.status}">${x.id}. ${esc(x.title)}${x.assignee?` → <b>${esc(x.assignee)}</b>`:''}</div>`).join('')||'<div class="task" style="opacity:.6">No orders.</div>'}
 function refresh(){stage();members();side();tasks();$('tools').hidden=!S.cur}
+// Tool activity folds into one collapsed line per run of actions by a ship.
+const actSummary=(g,last)=>{const n=g.querySelectorAll('.act').length
+  return `⚙ ${esc(ship(g.dataset.ship)?.name||'')} · ${n} action${n>1?'s':''} · ${esc(last)}`}
+function addToLog(m,box){
+  if(m.kind!=='activity'){box.insertAdjacentHTML('beforeend',render(m));return}
+  let g=box.lastElementChild
+  if(!(g&&g.matches('details.acts')&&g.dataset.ship===String(m.author))){
+    box.insertAdjacentHTML('beforeend',`<details class="acts" data-ship="${m.author}"><summary></summary></details>`);g=box.lastElementChild}
+  g.insertAdjacentHTML('beforeend',render(m))
+  g.querySelector('summary').innerHTML=actSummary(g,m.body.length>60?m.body.slice(0,60)+'…':m.body)}
 function render(m){
-  if(m.kind==='activity')return `<div class="act">${esc(ship(m.author)?.name||'')} ${esc(m.body)}</div>`
+  if(m.kind==='activity')return `<div class="act">${esc(m.body)}</div>`
   if(m.author==='system')return `<div class="sys">${esc(m.body)}</div>`
   const s=ship(m.author)||{name:'Admiral',color:'var(--gold)'}
   let body=`<div class="body">${esc(m.body)}</div>`
@@ -168,7 +181,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-perm],[dat
   if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
 async function open(id){S.cur=id;S.pendingDm=null;const o=op();$('title').textContent=o.kind==='dm'?'Direct line — '+ship(o.flagship).name:'# '+o.name
-  S.msgs=await api(`/api/operations/${id}/messages`);$('log').innerHTML=S.msgs.map(render).join('');$('log').scrollTop=1e9;refresh()}
+  S.msgs=await api(`/api/operations/${id}/messages`);$('log').innerHTML='';S.msgs.forEach(m=>addToLog(m,$('log')));$('log').scrollTop=1e9;refresh()}
 $('newop').onclick=()=>{S.cur=null;S.pendingDm=null;$('title').textContent='New operation';$('log').innerHTML='';S.msgs=[];refresh()}
 $('f').onsubmit=async e=>{e.preventDefault();const text=$('t').value.trim();if(!text)return;$('t').value=''
   if(S.cur)return api(`/api/operations/${S.cur}/messages`,{text})
@@ -195,7 +208,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
     if(v.kind==='reload'&&v.op===S.cur)return open(S.cur)
     if(v.kind==='state'){S.states[`${v.ship}:${v.op}`]=v;if(v.op===S.cur){stage();members()}}
     if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){m.body=v.body;document.querySelector(`[data-id="${v.id}"]`).outerHTML=render(m)}}
-    if(v.kind==='message'&&v.message.op===S.cur){S.msgs.push(v.message);$('log').insertAdjacentHTML('beforeend',render(v.message));$('log').scrollTop=1e9
+    if(v.kind==='message'&&v.message.op===S.cur){S.msgs.push(v.message);addToLog(v.message,$('log'));$('log').scrollTop=1e9
       stage();members();if(v.message.author==='system')tasks()}}}
 document.getElementById('logo').insertAdjacentHTML('afterbegin',KIKU)
 connect();load()
