@@ -42,6 +42,16 @@ Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].",
 }
 
 /// Send a line to the ship's process in this operation, starting it if needed.
+/// A raw slash command (e.g. /compact) to a ship's session, starting it if needed.
+pub async fn command(app: Arc<App>, ship: Ship, op: i64, cmd: &str) -> anyhow::Result<()> {
+    let existing = app.procs.lock().await.get(&(ship.id, op)).cloned();
+    let tx = match existing { Some(tx) if !tx.is_closed() => tx, _ => spawn(app.clone(), ship.clone(), op).await? };
+    let line = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": cmd}]}});
+    tx.send(line.to_string()).await?;
+    app.state(ship.id, op, "thinking", cmd);
+    Ok(())
+}
+
 pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) -> anyhow::Result<()> {
     let key = (ship.id, op);
     let existing = app.procs.lock().await.get(&key).cloned();

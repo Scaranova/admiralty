@@ -73,7 +73,7 @@ main{position:relative}
   <p id="wg" hidden style="font-size:10px;color:var(--ink2);margin-top:20px">Class icons: World of Warships © Wargaming. This work is unofficial and is not endorsed by Wargaming.</p>
 </aside>
 <main>
-  <header id="title">Naval base — awaiting orders</header>
+  <header><span id="title">Naval base — awaiting orders</span><span id="tools" hidden style="float:right;display:flex;gap:6px"><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays">🗜 Compact</button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context">🧹 Clear</button></span></header>
   <div id="stage"></div>
   <div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div>
   <div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship)"></textarea><button>Send</button></form>
@@ -155,7 +155,7 @@ function members(){const o=op()
 async function tasks(){if(!S.cur){$('tasks').innerHTML='';return}
   const t=await api(`/api/operations/${S.cur}/tasks`)
   $('tasks').innerHTML=t.map(x=>`<div class="task ${x.status}">${x.id}. ${esc(x.title)}${x.assignee?` → <b>${esc(x.assignee)}</b>`:''}</div>`).join('')||'<div class="task" style="opacity:.6">No orders.</div>'}
-function refresh(){stage();members();side();tasks()}
+function refresh(){stage();members();side();tasks();$('tools').hidden=!S.cur}
 function render(m){
   if(m.kind==='activity')return `<div class="act">${esc(ship(m.author)?.name||'')} ${esc(m.body)}</div>`
   if(m.author==='system')return `<div class="sys">${esc(m.body)}</div>`
@@ -179,13 +179,15 @@ $('f').onsubmit=async e=>{e.preventDefault();const text=$('t').value.trim();if(!
   const r=await api('/api/operations',{text,workdir:$('wd').value,dm:S.pendingDm});await load();open(r.id)}
 let menu=[],sel=0
 function mentionAt(){const t=$('t'),m=t.value.slice(0,t.selectionStart).match(/@(\w*)$/);return m?m[1].toLowerCase():null}
-function showMenu(){const q=mentionAt();menu=q===null?[]:S.ships.filter(s=>s.name.toLowerCase().startsWith(q));sel=0
+function showMenu(){const q=(S.pendingDm||op()?.kind==='dm')?null:mentionAt();menu=q===null?[]:S.ships.filter(s=>s.name.toLowerCase().startsWith(q));sel=0
   $('mention').style.display=menu.length?'block':'none'
   $('mention').innerHTML=menu.map((s,i)=>`<div class="${i===sel?'on':''}" data-pick="${i}">${pfp(s)}${s.name}${badges(s)}</div>`).join('')}
 function pick(i){const t=$('t'),pos=t.selectionStart,before=t.value.slice(0,pos).replace(/@\w*$/,'@'+menu[i].name+' ')
   t.value=before+t.value.slice(pos);t.selectionStart=t.selectionEnd=before.length;menu=[];$('mention').style.display='none';t.focus()}
 $('mention').onmousedown=e=>{const d=e.target.closest('[data-pick]');if(d){e.preventDefault();pick(+d.dataset.pick)}}
 $('t').oninput=showMenu
+$('compact').onclick=()=>S.cur&&api(`/api/operations/${S.cur}/compact`,{})
+$('clear').onclick=()=>{if(S.cur&&confirm('Clear this conversation? Messages, orders and the ships\' context are forgotten.'))api(`/api/operations/${S.cur}/clear`,{})}
 $('t').onkeydown=e=>{if(menu.length){if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();sel=(sel+(e.key==='ArrowDown'?1:menu.length-1))%menu.length
     $('mention').querySelectorAll('div').forEach((d,i)=>d.classList.toggle('on',i===sel));return}
   if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();return pick(sel)}if(e.key==='Escape'){menu=[];$('mention').style.display='none';return}}
@@ -194,6 +196,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
   ws.onclose=()=>setTimeout(connect,2000)
   ws.onmessage=e=>{const v=JSON.parse(e.data)
     if(v.kind==='operations')return load()
+    if(v.kind==='reload'&&v.op===S.cur)return open(S.cur)
     if(v.kind==='cost'){S.costs[`${v.ship}:${v.op}`]=v.usd;side();if(v.op===S.cur)members()}
     if(v.kind==='state'){S.states[`${v.ship}:${v.op}`]=v;if(v.op===S.cur){stage();members()}}
     if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){m.body=v.body;document.querySelector(`[data-id="${v.id}"]`).outerHTML=render(m)}}

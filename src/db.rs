@@ -127,6 +127,21 @@ impl Db {
         Ok(self.0.last_insert_rowid())
     }
 
+    /// The ships with a session in an operation.
+    pub fn session_ships(&self, op: i64) -> Result<Vec<i64>> {
+        let mut s = self.0.prepare("SELECT ship FROM sessions WHERE op=?")?;
+        let v = s.query_map([op], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    /// Forget an operation's conversation: messages, tasks and the ships' sessions.
+    pub fn clear_operation(&self, op: i64) -> Result<()> {
+        for t in ["messages", "tasks", "sessions"] {
+            self.0.execute(&format!("DELETE FROM {t} WHERE op=?"), [op])?;
+        }
+        Ok(())
+    }
+
     pub fn set_operation_status(&self, id: i64, status: &str) -> Result<()> {
         self.0.execute("UPDATE operations SET status=? WHERE id=?", params![status, id])?;
         Ok(())

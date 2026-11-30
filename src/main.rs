@@ -106,13 +106,17 @@ pub fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str)
     -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send>> {
     let (from, text) = (from.to_string(), text.to_string());
     Box::pin(async move {
-        let joined = {
+        let (joined, caller) = {
             let db = app.db.lock().await;
-            db.session(to.id, op)?.is_some() || app.procs.lock().await.contains_key(&(to.id, op))
-                || db.operation(op)?.is_some_and(|o| o.flagship == to.id)
+            let o = db.operation(op)?.ok_or_else(|| anyhow::anyhow!("no such operation"))?;
+            if o.kind == "dm" && o.flagship != to.id { anyhow::bail!("a direct line admits no other ship"); }
+            let joined = db.session(to.id, op)?.is_some() || app.procs.lock().await.contains_key(&(to.id, op))
+                || o.flagship == to.id;
+            let flag = db.ship(o.flagship)?.map(|s| s.name).unwrap_or_default();
+            (joined, if from == "Admiral" { flag } else { from.clone() })
         };
         if !joined {
-            app.post(op, "system", "text", &format!("{} ({}) joins the operation.", to.name, to.class)).await;
+            app.post(op, "system", "text", &format!("{caller} calls in {} ({}) as reinforcement.", to.name, to.class.to_lowercase())).await;
         }
         agent::send(app, to, op, &from, &text).await
     })
@@ -221,11 +225,45 @@ pub async fn order_from(app: Arc<App>, op: i64, text: String, from: &str) -> Res
         let o = db.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
         let ships = db.ships().map_err(err)?;
         let lower = text.to_lowercase();
-        let named: Vec<Ship> = ships.iter().filter(|s| lower.contains(&format!("@{}", s.name.to_lowercase()))).cloned().collect();
+        // On a direct line the @ calls nobody: the line is the Admiral's and one ship's.
+        let named: Vec<Ship> = if o.kind == "dm" { vec![] } else {
+            ships.iter().filter(|s| lower.contains(&format!("@{}", s.name.to_lowercase()))).cloned().collect() };
         if named.is_empty() { vec![ships.iter().find(|s| s.id == o.flagship).unwrap().clone()] } else { named }
     };
     for t in targets { deliver(app.clone(), t, op, from, &text).await.map_err(err)?; }
     Ok(())
+}
+
+/// Clear: stop the operation's ships and forget its conversation (messages, orders, sessions).
+async fn clear(State(app): S, Path(op): Path<i64>) -> R {
+    let ships = app.db.lock().await.session_ships(op).map_err(err)?;
+    for s in ships {
+        let pid = app.pids.lock().unwrap().remove(&(s, op));
+        if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
+        app.procs.lock().await.remove(&(s, op));
+        app.states.lock().unwrap().remove(&(s, op));
+        app.costs.lock().unwrap().remove(&(s, op));
+    }
+    app.db.lock().await.clear_operation(op).map_err(err)?;
+    app.chatter.lock().await.remove(&op);
+    app.post(op, "system", "text", "🧹 Log cleared: the ships start this operation afresh.").await;
+    app.emit(json!({"kind": "reload", "op": op}));
+    Ok(Json(json!({"ok": true})))
+}
+
+/// Compact: each ship of the operation summarises her own context (Claude Code's /compact),
+/// keeping the thread but shrinking what every later turn costs.
+async fn compact(State(app): S, Path(op): Path<i64>) -> R {
+    let ships: Vec<Ship> = {
+        let db = app.db.lock().await;
+        let ids = db.session_ships(op).map_err(err)?;
+        db.ships().map_err(err)?.into_iter().filter(|s| ids.contains(&s.id)).collect()
+    };
+    if ships.is_empty() { return Ok(Json(json!({"ok": false, "note": "nothing to compact"}))); }
+    let names: Vec<String> = ships.iter().map(|s| s.name.clone()).collect();
+    app.post(op, "system", "text", &format!("🗜 Compacting the context of {}.", names.join(", "))).await;
+    for s in ships { agent::command(app.clone(), s, op, "/compact").await.map_err(err)?; }
+    Ok(Json(json!({"ok": true})))
 }
 
 /// Recall a ship to port: stop her process now; her session resumes on the next order.
@@ -274,6 +312,8 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations/{id}/merge/{ship}", post(fleet::merge))
         .route("/api/permissions/{id}", post(fleet::decide))
         .route("/api/operations/{id}/recall/{ship}", post(recall))
+        .route("/api/operations/{id}/clear", post(clear))
+        .route("/api/operations/{id}/compact", post(compact))
         .route("/api/hub/{tool}", post(fleet::hub))
         .route("/ws", get(ws))
         .fallback_service(ServeDir::new(ui))
