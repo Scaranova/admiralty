@@ -43,7 +43,11 @@ header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
 .msg{display:flex;gap:10px;margin:10px 0}
 .av{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;color:#fff;object-fit:cover}
 .who{font-weight:600}.when{color:var(--ink2);font-size:11px;margin-left:6px}
-.body{white-space:pre-wrap;word-wrap:break-word}
+.body{word-wrap:break-word}
+.md ul,.md ol{margin:2px 0;padding-left:20px}.md li{margin:1px 0}.md .gap{height:6px}.md .h{font-weight:700;margin-top:4px}
+.md code{background:var(--panel2);border-radius:4px;padding:0 4px;font-size:.92em}
+.md pre{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:8px;overflow:auto;font-size:12px;margin:4px 0;white-space:pre}
+.md a{color:#7fb2ff}
 .acts{margin:2px 0 2px 46px;font-size:12px;color:var(--ink2)}
 .acts summary{cursor:pointer;list-style:none;opacity:.75}.acts summary::-webkit-details-marker{display:none}
 .acts summary::before{content:'▸ ';}.acts[open] summary::before{content:'▾ '}
@@ -167,11 +171,27 @@ function addToLog(m,box){
     box.insertAdjacentHTML('beforeend',`<details class="acts" data-ship="${m.author}"><summary></summary></details>`);g=box.lastElementChild}
   g.insertAdjacentHTML('beforeend',render(m))
   g.querySelector('summary').innerHTML=actSummary(g,m.body.length>60?m.body.slice(0,60)+'…':m.body)}
+// Small markdown renderer: the text is escaped first, so only these constructs become HTML.
+function md(src){
+  const blocks=[],inline=t=>t
+    .replace(/`([^`]+)`/g,(_,c)=>`<code>${c}</code>`)
+    .replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/(^|[^*\w])\*([^*\n]+)\*(?=[^*\w]|$)/g,'$1<i>$2</i>')
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>')
+  let t=esc(src).replace(/```[\w-]*\n?([\s\S]*?)```/g,(_,c)=>{blocks.push(`<pre>${c.replace(/\n$/,'')}</pre>`);return `\u0000${blocks.length-1}\u0000`})
+  const out=[];let list=null
+  for(const line of t.split('\n')){
+    const li=line.match(/^\s*(?:[-*]|(\d+)\.)\s+(.*)$/),h=line.match(/^(#{1,4})\s+(.*)$/)
+    if(li){const tag=li[1]?'ol':'ul';if(list!==tag){if(list)out.push(`</${list}>`);out.push(`<${tag}>`);list=tag}out.push(`<li>${inline(li[2])}</li>`);continue}
+    if(list){out.push(`</${list}>`);list=null}
+    if(h)out.push(`<div class="h">${inline(h[2])}</div>`)
+    else out.push(line.trim()?`<div>${inline(line)}</div>`:'<div class="gap"></div>')}
+  if(list)out.push(`</${list}>`)
+  return out.join('').replace(/\u0000(\d+)\u0000/g,(_,i)=>blocks[i])}
 function render(m){
   if(m.kind==='activity')return `<div class="act">${esc(m.body)}</div>`
   if(m.author==='system')return `<div class="sys">${esc(m.body)}</div>`
   const s=ship(m.author)||{name:'Admiral',color:'var(--gold)'}
-  let body=`<div class="body">${esc(m.body)}</div>`
+  let body=`<div class="body md">${md(m.body)}</div>`
   if(m.kind==='permission'){const p=JSON.parse(m.body)
     body=`<div class="box">Permission request: <b>${esc(p.summary)}</b>${p.status==='pending'
       ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">✅ Allow</button><button class="ghost" data-perm="${p.id}" data-allow="0">❌ Deny</button></div>`
