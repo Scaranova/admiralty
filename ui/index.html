@@ -29,7 +29,7 @@ header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
 @keyframes swell{to{background-position:240px bottom,0 0}}
 #stage{animation:swell 14s linear infinite}
 .kiku{width:22px;height:22px;vertical-align:-5px;margin-right:6px}
-.ensign{width:18px;height:12px;vertical-align:-1px;border:1px solid #888;border-radius:1px}
+.kiku-s{width:13px;height:13px;vertical-align:-2px}
 #log::before{content:"";position:fixed;inset:auto 260px 0 250px;height:140px;pointer-events:none;opacity:.12;
   background:var(--waves) repeat-x left bottom/360px 40px}
 #log{flex:1;overflow:auto;padding:12px 16px;background:linear-gradient(rgba(10,18,32,.55),rgba(10,18,32,.35))}
@@ -85,9 +85,6 @@ const ship=id=>S.ships.find(s=>String(s.id)===String(id))
 const ST={standby:'Standby',docked:'Docked',thinking:'Thinking',working:'In action',waiting:'Awaiting orders',error:'Damaged'}
 // Class pictograms: our own simple shapes, in the spirit of naval map symbols.
 const KIKU=`<svg class="kiku" viewBox="-50 -50 100 100"><g fill="#d4af37" stroke="#8a6d1d" stroke-width="1.5">${[...Array(16)].map((_,i)=>`<ellipse cx="0" cy="-30" rx="9" ry="19" transform="rotate(${i*22.5})"/>`).join('')}</g><circle r="13" fill="#d4af37" stroke="#8a6d1d" stroke-width="2"/></svg>`
-// Naval ensign: red disc offset towards the hoist, sixteen rays.
-const ENSIGN=`<svg class="ensign" viewBox="0 0 150 100"><rect width="150" height="100" fill="#fff"/><g fill="#bc002d">${[...Array(16)].map((_,i)=>{const a=i*22.5*Math.PI/180,b=(i*22.5+11.25)*Math.PI/180,R=200;
-  return `<path d="M64 50 L${64+R*Math.cos(a)} ${50+R*Math.sin(a)} L${64+R*Math.cos(b)} ${50+R*Math.sin(b)}Z"/>`}).join('')}</g><circle cx="64" cy="50" r="22" fill="#bc002d"/></svg>`
 const GLYPH={
   destroyer:'<path d="M6 2 L11 10 H1 Z" fill="currentColor"/>',
   escort:'<path d="M6 1 L11 6 L6 11 L1 6 Z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
@@ -110,7 +107,7 @@ const BASE={destroyer:3,escort:4,battleship:5,carrier:5,flagship:7}
 const rank=s=>RANKS[Math.min(RANKS.length-1,(BASE[s.role]??3)+Math.floor((S.service[s.name]||0)/5))]
 const badges=(s,full,compact)=>!s.id?'':`<span class="bdg" title="${esc(s.class)}">${glyph(s.role)}${full?esc(s.class):KIND[s.role]||''}</span>`
   +(compact?'':`<span class="bdg rank" title="Rank (orders completed: ${S.service[s.name]||0})">${rank(s)}</span>`)
-  +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?`<span class="bdg flag" title="Flagship">${ENSIGN} Flagship</span>`:'')
+  +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?`<span class="bdg flag" title="Flagship">${KIKU.replace('class="kiku"','class="kiku-s"')} Flagship</span>`:'')
 const usd=v=>v>=0.01?`$${v.toFixed(2)}`:''
 const shipCost=(id,o)=>S.costs[`${id}:${o}`]||0
 const opCost=o=>Object.entries(S.costs).filter(([k])=>k.endsWith(':'+o)).reduce((a,[,v])=>a+v,0)
