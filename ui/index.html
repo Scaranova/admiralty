@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -56,21 +56,21 @@ main{position:relative}
 <body>
 <aside>
   <h1>⚓ Rengō Kantai <small>連合艦隊</small></h1>
-  <div class="item" id="newop">＋ Nouveau sakusen 作戦</div>
+  <div class="item" id="newop">＋ New sakusen 作戦</div>
   <h2>Sakusen 作戦</h2><div id="ops"></div>
-  <h2>Liaison directe</h2><div id="dms"></div>
+  <h2>Direct line</h2><div id="dms"></div>
   <p id="wg" hidden style="font-size:10px;color:var(--ink2);margin-top:20px">Class icons: World of Warships © Wargaming. This work is unofficial and is not endorsed by Wargaming.</p>
 </aside>
 <main>
-  <header id="title">Chinjufu 鎮守府 — en attente d'ordres</header>
+  <header id="title">Chinjufu 鎮守府 — awaiting orders</header>
   <div id="stage"></div>
-  <div id="log"><div class="sys">Teitoku, donnez votre premier meirei 命令 : le sakusen sera créé et le kikan 旗艦 prendra le commandement.</div></div>
-  <div id="mention"></div><form id="f"><textarea id="t" placeholder="Meirei à la flotte… (@Nom pour un navire précis)"></textarea><button>Envoyer</button></form>
+  <div id="log"><div class="sys">Teitoku, give your first meirei 命令: the sakusen will be created and the kikan 旗艦 will take command.</div></div>
+  <div id="mention"></div><form id="f"><textarea id="t" placeholder="Meirei to the fleet… (@Name for a specific ship)"></textarea><button>Send</button></form>
 </main>
 <aside class="right">
-  <h2>Port d'attache (répertoire)</h2><input id="wd">
-  <h2>Kantai 艦隊 engagé</h2><div id="members"></div>
-  <h2>Ordres du sakusen</h2><div id="tasks"></div>
+  <h2>Home port (directory)</h2><input id="wd">
+  <h2>Kantai 艦隊 deployed</h2><div id="members"></div>
+  <h2>Sakusen orders</h2><div id="tasks"></div>
 </aside>
 <script>
 const S={ships:[],ops:[],states:{},wt:{},costs:{},service:{},cur:null,pendingDm:null,msgs:[]}
@@ -99,8 +99,8 @@ const RANKS=['Shōi 少尉','Chūi 中尉','Taii 大尉','Shōsa 少佐','Chūsa
 const BASE={destroyer:3,escort:4,battleship:5,carrier:5,flagship:7}
 const rank=s=>RANKS[Math.min(RANKS.length-1,(BASE[s.role]??3)+Math.floor((S.service[s.name]||0)/5))]
 const badges=(s,full)=>!s.id?'':`<span class="bdg" title="${esc(s.class)}">${glyph(s.role)}${full?esc(s.class):KIND[s.role]||''}</span>`
-  +`<span class="bdg rank" title="Grade (ordres accomplis : ${S.service[s.name]||0})">${rank(s)}</span>`
-  +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?'<span class="bdg flag" title="Navire amiral">🎌 Kikan 旗艦</span>':'')
+  +`<span class="bdg rank" title="Rank (orders completed: ${S.service[s.name]||0})">${rank(s)}</span>`
+  +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?'<span class="bdg flag" title="Flagship">🎌 Kikan 旗艦</span>':'')
 const usd=v=>v>=0.01?`$${v.toFixed(2)}`:''
 const shipCost=(id,o)=>S.costs[`${id}:${o}`]||0
 const opCost=o=>Object.entries(S.costs).filter(([k])=>k.endsWith(':'+o)).reduce((a,[,v])=>a+v,0)
@@ -123,7 +123,7 @@ function side(){
     return `<div class="item ${o&&S.cur===o.id?'on':''}" data-dm="${s.id}">${pfp(s)}${s.name}${badges(s)}</div>`}).join('')
   document.querySelectorAll('[data-op]').forEach(e=>e.onclick=()=>open(+e.dataset.op))
   document.querySelectorAll('[data-dm]').forEach(e=>e.onclick=()=>{const id=+e.dataset.dm,o=S.ops.find(o=>o.kind==='dm'&&o.flagship===id)
-    if(o)open(o.id);else{S.cur=null;S.pendingDm=id;$('title').textContent='Liaison directe — '+ship(id).name;$('log').innerHTML='';S.msgs=[];refresh()}})}
+    if(o)open(o.id);else{S.cur=null;S.pendingDm=id;$('title').textContent='Direct line — '+ship(id).name;$('log').innerHTML='';S.msgs=[];refresh()}})}
 const op=()=>S.ops.find(o=>o.id===S.cur)
 function present(){if(S.pendingDm)return[ship(S.pendingDm)];const o=op();if(!o)return[]
   const ids=new Set([String(o.flagship)]);S.msgs.forEach(m=>{if(ship(m.author))ids.add(String(m.author))})
@@ -135,14 +135,14 @@ function stage(){$('stage').className=(S.pendingDm||op()?.kind==='dm')?'dm':''
 function members(){const o=op()
   $('members').innerHTML=present().map(s=>{const st=stOf(s.id,S.cur).state,wt=S.wt[`${s.id}:${S.cur}`]
     return `<div class="item">${pfp(s)}${s.name}${badges(s)}<span class="cost">${usd(shipCost(s.id,S.cur))}</span>
-      ${wt?`<button class="ghost" data-merge="${s.id}" title="Fusionner ${esc(wt)}">⤵</button>`:''}
-      ${['thinking','working','waiting'].includes(st)?`<button class="ghost" data-recall="${s.id}" title="Rappeler au port (arrêter)">⏹</button>`:''}
+      ${wt?`<button class="ghost" data-merge="${s.id}" title="Merge ${esc(wt)}">⤵</button>`:''}
+      ${['thinking','working','waiting'].includes(st)?`<button class="ghost" data-recall="${s.id}" title="Recall to port (stop)">⏹</button>`:''}
       <span class="dot ${st}" style="margin-left:auto" title="${ST[st]}"></span></div>`}).join('')
   document.querySelectorAll('[data-merge]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/merge/${b.dataset.merge}`,{}))
   document.querySelectorAll('[data-recall]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/recall/${b.dataset.recall}`,{}))}
 async function tasks(){if(!S.cur){$('tasks').innerHTML='';return}
   const t=await api(`/api/operations/${S.cur}/tasks`)
-  $('tasks').innerHTML=t.map(x=>`<div class="task ${x.status}">${x.id}. ${esc(x.title)}${x.assignee?` → <b>${esc(x.assignee)}</b>`:''}</div>`).join('')||'<div class="task" style="opacity:.6">Aucun ordre.</div>'}
+  $('tasks').innerHTML=t.map(x=>`<div class="task ${x.status}">${x.id}. ${esc(x.title)}${x.assignee?` → <b>${esc(x.assignee)}</b>`:''}</div>`).join('')||'<div class="task" style="opacity:.6">No orders.</div>'}
 function refresh(){stage();members();side();tasks()}
 function render(m){
   if(m.kind==='activity')return `<div class="act">${esc(ship(m.author)?.name||'')} ${esc(m.body)}</div>`
@@ -150,18 +150,18 @@ function render(m){
   const s=ship(m.author)||{name:'Teitoku 提督',color:'var(--gold)'}
   let body=`<div class="body">${esc(m.body)}</div>`
   if(m.kind==='permission'){const p=JSON.parse(m.body)
-    body=`<div class="box">Demande d'autorisation : <b>${esc(p.summary)}</b>${p.status==='pending'
-      ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">✅ Autoriser</button><button class="ghost" data-perm="${p.id}" data-allow="0">❌ Refuser</button></div>`
-      :` — ${p.status==='allowed'?'✅ autorisé':'❌ refusé'}`}</div>`}
+    body=`<div class="box">Permission request: <b>${esc(p.summary)}</b>${p.status==='pending'
+      ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">✅ Allow</button><button class="ghost" data-perm="${p.id}" data-allow="0">❌ Deny</button></div>`
+      :` — ${p.status==='allowed'?'✅ allowed':'❌ denied'}`}</div>`}
   if(m.kind==='question'){const q=JSON.parse(m.body)
     body=`<div class="box">❓ ${esc(q.question)}<div class="btns">${(q.options||[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`}
   return `<div class="msg" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span>${badges(s)}<span class="when">${new Date(m.at).toLocaleTimeString()}</span>${body}</div></div>`}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-perm],[data-answer]');if(!b)return
   if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
-async function open(id){S.cur=id;S.pendingDm=null;const o=op();$('title').textContent=o.kind==='dm'?'Liaison directe — '+ship(o.flagship).name:'# '+o.name
+async function open(id){S.cur=id;S.pendingDm=null;const o=op();$('title').textContent=o.kind==='dm'?'Direct line — '+ship(o.flagship).name:'# '+o.name
   S.msgs=await api(`/api/operations/${id}/messages`);$('log').innerHTML=S.msgs.map(render).join('');$('log').scrollTop=1e9;refresh()}
-$('newop').onclick=()=>{S.cur=null;S.pendingDm=null;$('title').textContent='Nouveau sakusen 作戦';$('log').innerHTML='';S.msgs=[];refresh()}
+$('newop').onclick=()=>{S.cur=null;S.pendingDm=null;$('title').textContent='New sakusen 作戦';$('log').innerHTML='';S.msgs=[];refresh()}
 $('f').onsubmit=async e=>{e.preventDefault();const text=$('t').value.trim();if(!text)return;$('t').value=''
   if(S.cur)return api(`/api/operations/${S.cur}/messages`,{text})
   const r=await api('/api/operations',{text,workdir:$('wd').value,dm:S.pendingDm});await load();open(r.id)}

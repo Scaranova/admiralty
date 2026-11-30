@@ -49,7 +49,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "post_task" => {
             let assignee = s(&b, "assignee");
             let id = app.db.lock().await.add_task(op, s(&b, "title"), assignee, &me.name).map_err(err)?;
-            app.post(op, "system", "text", &format!("📋 Meirei {id} : {}{}", s(&b, "title"),
+            app.post(op, "system", "text", &format!("📋 Meirei {id}: {}{}", s(&b, "title"),
                 if assignee.is_empty() { String::new() } else { format!(" → {assignee}") })).await;
             if let Some(to) = ship_by_name(&app, assignee).await {
                 if to.id != ship {
@@ -61,7 +61,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "list_tasks" => json!(app.db.lock().await.tasks(op).map_err(err)?),
         "complete_task" => {
             let n = app.db.lock().await.complete_task(op, i(&b, "id"), s(&b, "note")).map_err(err)?;
-            if n > 0 { app.post(op, "system", "text", &format!("✅ Ninmu kanryō 任務完了 — meirei {} par {}. {}", i(&b, "id"), me.name, s(&b, "note"))).await; }
+            if n > 0 { app.post(op, "system", "text", &format!("✅ Ninmu kanryō 任務完了 — meirei {} by {}. {}", i(&b, "id"), me.name, s(&b, "note"))).await; }
             json!({"ok": n > 0})
         }
         "lock_file" => {
@@ -81,7 +81,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             let body = json!({"question": s(&b, "question"), "options": b["options"], "ship": me.name});
             app.post(op, &ship.to_string(), "question", &body.to_string()).await;
             app.state(ship, op, "waiting", "question to the Admiral");
-            notify(&format!("{} — question au Teitoku", me.name), s(&b, "question"));
+            notify(&format!("{} — question for the Teitoku", me.name), s(&b, "question"));
             json!({"ok": true, "note": "The Admiral's answer will arrive as a message. End your turn now."})
         }
         "checkpoint" => return checkpoint(app, me, op, s(&b, "summary")).await,
@@ -101,7 +101,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     let msg = app.db.lock().await.add_message(op, &me.id.to_string(), "permission", &body.to_string(), crate::now()).map_err(err)?;
     app.emit(json!({"kind": "message", "message": msg}));
     app.state(me.id, op, "waiting", &format!("asks: {summary}"));
-    notify(&format!("{} demande l'autorisation", me.name), &summary);
+    notify(&format!("{} requests permission", me.name), &summary);
     let allow = rx.await.unwrap_or(false);
     let done = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": if allow { "allowed" } else { "denied" }});
     let _ = app.db.lock().await.update_message(msg.id, &done.to_string());
@@ -149,8 +149,8 @@ pub async fn merge(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
     let ok = out.status.success();
     if !ok { let _ = Command::new("git").args(["-C", &o.workdir, "merge", "--abort"]).output().await; }
     let tail = String::from_utf8_lossy(if ok { &out.stdout } else { &out.stderr }).lines().last().unwrap_or("").to_string();
-    app.post(op, "system", "text", &if ok { format!("⚓ {} fusionnée dans la ligne principale. {tail}", branch) }
-                                    else { format!("⚠ Fusion de {branch} refusée, rien n'a changé : {tail}") }).await;
+    app.post(op, "system", "text", &if ok { format!("⚓ {} merged into the main line. {tail}", branch) }
+                                    else { format!("⚠ Merge of {branch} refused, nothing changed: {tail}") }).await;
     Ok(Json(json!({"ok": ok})))
 }
 
@@ -181,7 +181,7 @@ async fn checkpoint(app: Arc<App>, me: crate::db::Ship, op: i64, summary: &str) 
         ships.iter().find(|x| x.role == "escort" && x.id != me.id).cloned()
     }.ok_or_else(|| err("no escort in the fleet"))?;
     app.reviewed.lock().await.insert((me.id, op), head.clone());
-    app.post(op, "system", "text", &format!("🔎 {} relit le delta de {} ({}) : {}", reviewer.name, me.name, stat.trim(), summary)).await;
+    app.post(op, "system", "text", &format!("🔎 {} reviews {}'s delta ({}): {}", reviewer.name, me.name, stat.trim(), summary)).await;
     let order = format!("Quick review of {}'s step \"{summary}\" ({range}, in {dir}):\n```diff\n{body}{cut}\n```\n\
 Reply in at most 5 short lines: only real problems (bugs, regressions, missing tests), with file:line; \
 or just \"RAS\" if none. Do not rewrite the code.", me.name);
