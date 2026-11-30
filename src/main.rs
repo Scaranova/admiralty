@@ -35,7 +35,8 @@ pub struct App {
     pub states: std::sync::Mutex<HashMap<Key, (String, String)>>,
     pub worktrees: std::sync::Mutex<HashMap<Key, String>>,
     pub locks: Mutex<HashMap<String, (String, i64)>>,
-    pub pending: Mutex<HashMap<i64, oneshot::Sender<bool>>>,
+    /// Permission requests held for the Admiral: (answer, operation, ship, tool).
+    pub pending: Mutex<HashMap<i64, (oneshot::Sender<bool>, i64, i64, String)>>,
     pub chatter: Mutex<HashMap<i64, u32>>,
     pub next_id: AtomicI64,
     pub last_text: std::sync::Mutex<(i64, String)>,
@@ -115,8 +116,12 @@ pub fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str)
             let flag = db.ship(o.flagship)?.map(|s| s.name).unwrap_or_default();
             (joined, if from == "Admiral" { flag } else { from.clone() })
         };
+        let mut text = text;
         if !joined {
             app.post(op, "system", "text", &format!("@{caller} calls in @{} ({}) as reinforcement.", to.name, to.class.to_lowercase())).await;
+            // A newcomer gets the operation's brief instead of the whole history.
+            let brief = app.db.lock().await.brief(op).unwrap_or_default();
+            if !brief.is_empty() { text = format!("(Operation brief: {brief})\n{text}"); }
         }
         agent::send(app, to, op, &from, &text).await
     })
@@ -137,7 +142,9 @@ async fn snapshot(State(app): S) -> R {
     let costs: Vec<Value> = app.costs.lock().unwrap().iter()
         .map(|((s, o), u)| json!({"ship": s, "op": o, "usd": u})).collect();
     let service: HashMap<String, i64> = db.service().map_err(err)?.into_iter().collect();
-    Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?,
+    let briefs: HashMap<String, String> = db.operations().map_err(err)?.into_iter()
+        .filter_map(|o| db.brief(o.id).ok().filter(|b| !b.is_empty()).map(|b| (o.id.to_string(), b))).collect();
+    Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?, "briefs": briefs,
                    "states": states, "worktrees": worktrees, "costs": costs, "service": service, "home": app.home})))
 }
 

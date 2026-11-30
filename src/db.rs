@@ -83,6 +83,12 @@ impl Db {
     pub fn open(path: &str) -> Result<Self> {
         let c = Connection::open(path)?;
         c.execute_batch(SCHEMA)?;
+        // Later columns: added once, ignored when present.
+        for sql in ["ALTER TABLE operations ADD COLUMN brief TEXT DEFAULT ''",
+                    "ALTER TABLE tasks ADD COLUMN after TEXT DEFAULT ''",
+                    "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))"] {
+            let _ = c.execute(sql, []);
+        }
         let n: i64 = c.query_row("SELECT COUNT(*) FROM ships", [], |r| r.get(0))?;
         for (name, class, _, persona, _, _) in SEED {
             c.execute("UPDATE ships SET class=?, persona=? WHERE name=?", params![class, persona, name])?;
@@ -183,18 +189,46 @@ impl Db {
         Ok(())
     }
 
-    pub fn add_task(&self, op: i64, title: &str, assignee: &str, author: &str) -> Result<i64> {
-        self.0.execute("INSERT INTO tasks(op,title,assignee,status,note,author) VALUES(?,?,?,'open','',?)",
-                       params![op, title, assignee, author])?;
+    pub fn add_task(&self, op: i64, title: &str, assignee: &str, author: &str, after: &str) -> Result<i64> {
+        let status = if after.is_empty() { "open" } else { "waiting" };
+        self.0.execute("INSERT INTO tasks(op,title,assignee,status,note,author,after) VALUES(?,?,?,?,'',?,?)",
+                       params![op, title, assignee, status, author, after])?;
         Ok(self.0.last_insert_rowid())
     }
 
     pub fn tasks(&self, op: i64) -> Result<Vec<serde_json::Value>> {
-        let mut s = self.0.prepare("SELECT id,title,assignee,status,note,author FROM tasks WHERE op=? ORDER BY id")?;
+        let mut s = self.0.prepare("SELECT id,title,assignee,status,note,author,COALESCE(after,'') FROM tasks WHERE op=? ORDER BY id")?;
         let v = s.query_map([op], |r| Ok(serde_json::json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?,
             "assignee": r.get::<_, String>(2)?, "status": r.get::<_, String>(3)?, "note": r.get::<_, String>(4)?,
-            "author": r.get::<_, String>(5)?})))?.collect::<rusqlite::Result<_>>()?;
+            "author": r.get::<_, String>(5)?, "after": r.get::<_, String>(6)?})))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
+    }
+
+    pub fn reassign_task(&self, op: i64, id: i64, assignee: &str) -> Result<usize> {
+        Ok(self.0.execute("UPDATE tasks SET assignee=? WHERE id=? AND op=? AND status<>'done'", params![assignee, id, op])?)
+    }
+
+    pub fn set_task_status(&self, op: i64, id: i64, status: &str) -> Result<()> {
+        self.0.execute("UPDATE tasks SET status=? WHERE id=? AND op=?", params![status, id, op])?;
+        Ok(())
+    }
+
+    pub fn brief(&self, op: i64) -> Result<String> {
+        Ok(self.0.query_row("SELECT COALESCE(brief,'') FROM operations WHERE id=?", [op], |r| r.get(0)).optional()?.unwrap_or_default())
+    }
+
+    pub fn set_brief(&self, op: i64, text: &str) -> Result<()> {
+        self.0.execute("UPDATE operations SET brief=? WHERE id=?", params![text, op])?;
+        Ok(())
+    }
+
+    pub fn approved(&self, op: i64, ship: i64, tool: &str) -> Result<bool> {
+        Ok(self.0.query_row("SELECT 1 FROM approvals WHERE op=? AND ship=? AND tool=?", params![op, ship, tool], |_| Ok(())).optional()?.is_some())
+    }
+
+    pub fn approve_always(&self, op: i64, ship: i64, tool: &str) -> Result<()> {
+        self.0.execute("INSERT OR IGNORE INTO approvals(op,ship,tool) VALUES(?,?,?)", params![op, ship, tool])?;
+        Ok(())
     }
 
     pub fn complete_task(&self, op: i64, id: i64, note: &str) -> Result<usize> {

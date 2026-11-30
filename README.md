@@ -16,6 +16,16 @@ Imperial Japanese Navy ship, in the role that ship held; each task is an operati
 - ⏹ recalls a ship to port (stops her; she resumes on the next order).
 - Badges: class icon, naval rank (rises with completed orders), flagship chrysanthemum.
 
+## Workflow
+- Unread channels and direct lines show a white dot; `#operation` names in messages are links.
+- Operation brief (set_brief): objective and decisions; ships joining later receive it instead of the history.
+- Dependent orders: post_task with `after` waits and is handed over automatically when its prerequisites are done.
+- reassign_task, broadcast (all ships or one role), recall_ship, close/delete_operation: command tools reserved
+  to the flagship and battleships.
+- fleet_status shows each ship's state, current action and last message without waking her.
+- Operations: create, list, read and post across operations.
+- Permissions: Allow, Always (this tool, this ship, this channel), Deny.
+
 ## Fleet
 | Ship | Class | Role | Model |
 |---|---|---|---|

@@ -20,6 +20,24 @@ async fn ship_by_name(app: &App, name: &str) -> Option<crate::db::Ship> {
     app.db.lock().await.ships().ok()?.into_iter().find(|x| x.name.to_lowercase() == n)
 }
 
+/// Orders waiting on others are handed over once every prerequisite is done.
+async fn release_waiting(app: &Arc<App>, op: i64) {
+    let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
+    let done: Vec<String> = tasks.iter().filter(|t| t["status"] == "done").map(|t| t["id"].to_string()).collect();
+    for t in tasks.iter().filter(|t| t["status"] == "waiting") {
+        let ready = t["after"].as_str().unwrap_or("").split(',').filter(|x| !x.is_empty()).all(|x| done.iter().any(|d| d == x));
+        if !ready { continue; }
+        let id = t["id"].as_i64().unwrap_or(0);
+        let _ = app.db.lock().await.set_task_status(op, id, "open");
+        let title = t["title"].as_str().unwrap_or("");
+        app.post(op, "system", "text", &format!("▶ Order {id} released: {title}")).await;
+        if let Some(to) = ship_by_name(app, t["assignee"].as_str().unwrap_or("")).await {
+            let from = t["author"].as_str().unwrap_or("Admiral").to_string();
+            let _ = crate::deliver(app.clone(), to, op, &from, &format!("Order {id} assigned to you (its prerequisites are done): {title}")).await;
+        }
+    }
+}
+
 async fn is_direct_line(app: &App, op: i64) -> bool {
     app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.kind == "dm")
 }
@@ -32,6 +50,13 @@ fn find_op(db: &crate::db::Db, name: &str) -> Option<crate::db::Operation> {
 pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) -> R {
     let (ship, op) = (i(&b, "ship"), i(&b, "op"));
     let me = app.db.lock().await.ship(ship).map_err(err)?.ok_or_else(|| err("unknown ship"))?;
+    // Command tools belong to the ranks that command: the flagship (of the fleet or of this
+    // operation) and the battleships. Escorts, destroyers and carriers report to them.
+    const COMMAND: &[&str] = &["reassign_task", "broadcast", "set_brief", "recall_ship", "close_operation", "delete_operation"];
+    if COMMAND.contains(&tool.as_str()) && !matches!(me.role.as_str(), "flagship" | "battleship")
+        && !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == ship) {
+        return Ok(Json(json!({"error": "a command tool: ask your flagship or a battleship to do it"})));
+    }
     let r = match tool.as_str() {
         "send_message" | "post_task" if is_direct_line(&app, op).await
             && (tool == "send_message" || !s(&b, "assignee").is_empty() && !s(&b, "assignee").eq_ignore_ascii_case(&me.name)) => {
@@ -52,18 +77,27 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             let db = app.db.lock().await;
             let states = app.states.lock().unwrap().clone();
             let wt = app.worktrees.lock().unwrap().clone();
+            let msgs = db.messages(op).map_err(err)?;
             let roster: Vec<Value> = db.ships().map_err(err)?.into_iter().map(|x| {
-                let st = states.get(&(x.id, op)).map(|v| v.0.clone());
-                json!({"name": x.name, "class": x.class, "role": x.role, "model": x.model,
-                       "in_operation": st.is_some(), "state": st, "workdir": wt.get(&(x.id, op))})
+                let st = states.get(&(x.id, op));
+                // Her last words here: read without waking her (no tokens spent on her side).
+                let last = msgs.iter().rev().find(|m| m.kind == "text" && m.author == x.id.to_string())
+                    .map(|m| m.body.chars().take(300).collect::<String>());
+                json!({"name": x.name, "class": x.class, "role": x.role, "in_operation": st.is_some(),
+                       "state": st.map(|v| &v.0), "doing": st.map(|v| &v.1).filter(|d| !d.is_empty()),
+                       "last_message": last, "workdir": wt.get(&(x.id, op))})
             }).collect();
             json!({"operation": db.operation(op).map_err(err)?, "fleet": roster})
         }
         "post_task" => {
             let assignee = s(&b, "assignee");
-            let id = app.db.lock().await.add_task(op, s(&b, "title"), assignee, &me.name).map_err(err)?;
-            app.post(op, "system", "text", &format!("📋 Order {id}: {}{}", s(&b, "title"),
-                if assignee.is_empty() { String::new() } else { format!(" → {assignee}") })).await;
+            let after: Vec<String> = b["after"].as_array().into_iter().flatten().filter_map(|v| v.as_i64()).map(|v| v.to_string()).collect();
+            let after = after.join(",");
+            let id = app.db.lock().await.add_task(op, s(&b, "title"), assignee, &me.name, &after).map_err(err)?;
+            app.post(op, "system", "text", &format!("📋 Order {id}: {}{}{}", s(&b, "title"),
+                if assignee.is_empty() { String::new() } else { format!(" → @{assignee}") },
+                if after.is_empty() { String::new() } else { format!(" (after {after})") })).await;
+            if !after.is_empty() { return Ok(Json(json!({"id": id, "note": "waiting: it is handed over when its prerequisites are done"}))); }
             if let Some(to) = ship_by_name(&app, assignee).await {
                 if to.id != ship {
                     crate::deliver(app.clone(), to, op, &me.name, &format!("Task {id} assigned to you: {}", s(&b, "title"))).await.map_err(err)?;
@@ -71,10 +105,38 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             }
             json!({"id": id})
         }
+        "reassign_task" => {
+            let to = ship_by_name(&app, s(&b, "assignee")).await.ok_or_else(|| err("no such ship"))?;
+            let n = app.db.lock().await.reassign_task(op, i(&b, "id"), &to.name).map_err(err)?;
+            if n == 0 { return Ok(Json(json!({"error": "no open order with that id"}))); }
+            app.post(op, "system", "text", &format!("🔁 Order {} reassigned to @{} by @{}.", i(&b, "id"), to.name, me.name)).await;
+            crate::deliver(app.clone(), to, op, &me.name, &format!("Order {} is now yours (reassigned). Check list_tasks.", i(&b, "id"))).await.map_err(err)?;
+            json!({"ok": true})
+        }
+        "broadcast" => {
+            let role = s(&b, "role").to_lowercase();
+            let ids = app.db.lock().await.session_ships(op).map_err(err)?;
+            let ships: Vec<_> = app.db.lock().await.ships().map_err(err)?.into_iter()
+                .filter(|x| ids.contains(&x.id) && x.id != ship && (role.is_empty() || role == "all" || x.role == role)).collect();
+            if ships.is_empty() { return Ok(Json(json!({"error": "no ship of that kind in this operation"}))); }
+            let names: Vec<String> = ships.iter().map(|x| format!("@{}", x.name)).collect();
+            app.post(op, &ship.to_string(), "text", &format!("📣 {}: {}", names.join(" "), s(&b, "text"))).await;
+            for x in ships { if app.allow_chatter(op).await { crate::deliver(app.clone(), x, op, &me.name, s(&b, "text")).await.map_err(err)?; } }
+            json!({"ok": true, "to": names})
+        }
+        "set_brief" => {
+            app.db.lock().await.set_brief(op, s(&b, "text")).map_err(err)?;
+            app.post(op, "system", "text", &format!("📌 Brief updated by @{}.", me.name)).await;
+            app.emit(json!({"kind": "brief", "op": op}));
+            json!({"ok": true})
+        }
         "list_tasks" => json!(app.db.lock().await.tasks(op).map_err(err)?),
         "complete_task" => {
             let n = app.db.lock().await.complete_task(op, i(&b, "id"), s(&b, "note")).map_err(err)?;
-            if n > 0 { app.post(op, "system", "text", &format!("✅ Mission accomplished — order {} by {}. {}", i(&b, "id"), me.name, s(&b, "note"))).await; }
+            if n > 0 {
+                app.post(op, "system", "text", &format!("✅ Order {} done by @{}. {}", i(&b, "id"), me.name, s(&b, "note"))).await;
+                release_waiting(&app, op).await;
+            }
             json!({"ok": n > 0})
         }
         "lock_file" => {
@@ -158,9 +220,12 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
 
 /// A permission request: shown in the chat with buttons, held until the Admiral decides.
 async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
+    if app.db.lock().await.approved(op, me.id, s(&b, "tool_name")).unwrap_or(false) {
+        return Ok(Json(json!({"allow": true})));
+    }
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, rx) = oneshot::channel();
-    app.pending.lock().await.insert(id, tx);
+    app.pending.lock().await.insert(id, (tx, op, me.id, s(&b, "tool_name").to_string()));
     let summary = agent::activity(s(&b, "tool_name"), &b["input"]);
     let body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending"});
     let msg = app.db.lock().await.add_message(op, &me.id.to_string(), "permission", &body.to_string(), crate::now()).map_err(err)?;
@@ -176,8 +241,9 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
 }
 
 pub async fn decide(State(app): S, Path(id): Path<i64>, Json(b): Json<Value>) -> R {
-    let tx = app.pending.lock().await.remove(&id).ok_or_else(|| err("no such request"))?;
-    let _ = tx.send(b["allow"] == true);
+    let (tx, op, ship, tool) = app.pending.lock().await.remove(&id).ok_or_else(|| err("no such request"))?;
+    if b["always"] == true { app.db.lock().await.approve_always(op, ship, &tool).map_err(err)?; }
+    let _ = tx.send(b["allow"] == true || b["always"] == true);
     Ok(Json(json!({"ok": true})))
 }
 

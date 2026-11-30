@@ -13,6 +13,11 @@ aside.right{border-right:0;border-left:1px solid var(--line)}
 h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2);font-weight:400}
 h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);margin:16px 0 6px}
 .item{padding:5px 8px;border-radius:6px;cursor:pointer;color:var(--ink2);display:flex;gap:8px;align-items:center}
+.pill{margin-left:auto;width:8px;height:8px;border-radius:50%;background:#fff;flex:none;box-shadow:0 0 4px #fff8}
+.item.unread{color:var(--ink);font-weight:600}
+.oplink{color:#7fb2ff;cursor:pointer;background:#7fb2ff22;border-radius:4px;padding:0 3px}
+#brief{font-size:12px;color:var(--ink);white-space:pre-wrap;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--gold);border-radius:6px;padding:6px 8px}
+.task.waiting{opacity:.75}
 .item:hover,.item.on{background:var(--panel2);color:var(--ink)}
 .cls{margin-left:auto;font-size:10px;opacity:.8}
 main{display:flex;flex-direction:column;min-width:0}
@@ -90,10 +95,11 @@ main{position:relative}
 <aside class="right">
   <h2>Home port (directory)</h2><input id="wd">
   <h2>Fleet deployed</h2><div id="members"></div>
+  <h2>Operation brief</h2><div id="brief" style="opacity:.8">—</div>
   <h2>Operation orders</h2><div id="tasks"></div>
 </aside>
 <script>
-const S={ships:[],ops:[],states:{},wt:{},service:{},cur:null,pendingDm:null,msgs:[]}
+const S={briefs:{},unread:new Set((()=>{try{return JSON.parse(localStorage.getItem('admiralty-unread')||'[]')}catch(e){return[]}})()),ships:[],ops:[],states:{},wt:{},service:{},cur:null,pendingDm:null,msgs:[]}
 const $=id=>document.getElementById(id)
 const ship=id=>S.ships.find(s=>String(s.id)===String(id))
 const ST={standby:'Standby',docked:'Docked',thinking:'Thinking',working:'In action',waiting:'Awaiting orders',error:'Damaged'}
@@ -133,14 +139,16 @@ const pfp=(s,cls='pfp')=>s.id?img(s,'default',cls):`<div class="${cls}" style="b
 
 async function load(){const d=await api('/api/snapshot')
   S.ships=d.ships;S.ops=d.operations;S.states={};S.wt={}
-  S.service=d.service||{};d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
+  S.service=d.service||{};S.briefs=d.briefs||{};d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
   if(!$('wd').value)$('wd').value=d.home;side()}
+function saveUnread(){try{localStorage.setItem('admiralty-unread',JSON.stringify([...S.unread]))}catch(e){}}
 function side(){
   // Closed operations leave the list.
   $('ops').innerHTML=S.ops.filter(o=>o.kind==='op'&&o.status!=='done')
-    .map(o=>`<div class="item ${S.cur===o.id?'on':''}" data-op="${o.id}"># ${esc(o.name)}</div>`).join('')
+    .map(o=>`<div class="item ${S.cur===o.id?'on':''} ${S.unread.has(o.id)?'unread':''}" data-op="${o.id}"># ${esc(o.name)}${S.unread.has(o.id)?'<span class="pill"></span>':''}</div>`).join('')
   $('dms').innerHTML=S.ships.map(s=>{const o=S.ops.find(o=>o.kind==='dm'&&o.flagship===s.id)
-    return `<div class="item ${o&&S.cur===o.id?'on':''}" data-dm="${s.id}">${pfp(s)}${s.name}<span style="margin-left:auto">${badges(s,false,true,true)}</span></div>`}).join('')
+    const u=o&&S.unread.has(o.id)
+    return `<div class="item ${o&&S.cur===o.id?'on':''} ${u?'unread':''}" data-dm="${s.id}">${pfp(s)}${s.name}<span style="margin-left:auto">${badges(s,false,true,true)}</span>${u?'<span class="pill" style="margin-left:6px"></span>':''}</div>`}).join('')
   document.querySelectorAll('[data-op]').forEach(e=>e.onclick=()=>open(+e.dataset.op))
   document.querySelectorAll('[data-dm]').forEach(e=>e.onclick=()=>{const id=+e.dataset.dm,o=S.ops.find(o=>o.kind==='dm'&&o.flagship===id)
     if(o)open(o.id);else{S.cur=null;S.pendingDm=id;$('title').textContent='Direct line — '+ship(id).name;$('log').innerHTML='';S.msgs=[];refresh()}})}
@@ -160,9 +168,9 @@ function members(){const o=op()
       <span class="dot ${st}" style="margin-left:auto" title="${ST[st]}"></span></div>`}).join('')
   document.querySelectorAll('[data-merge]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/merge/${b.dataset.merge}`,{}))
   document.querySelectorAll('[data-recall]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/recall/${b.dataset.recall}`,{}))}
-async function tasks(){if(!S.cur){$('tasks').innerHTML='';return}
+async function tasks(){$('brief').textContent=S.briefs[S.cur]||'No brief yet: the flagship sets it.';if(!S.cur){$('tasks').innerHTML='';return}
   const t=await api(`/api/operations/${S.cur}/tasks`)
-  $('tasks').innerHTML=t.map(x=>`<div class="task ${x.status}">${x.id}. ${esc(x.title)}${x.assignee?` → <b>${esc(x.assignee)}</b>`:''}</div>`).join('')||'<div class="task" style="opacity:.6">No orders.</div>'}
+  $('tasks').innerHTML=t.map(x=>`<div class="task ${x.status}">${x.status==='waiting'?'⏳ ':''}${x.id}. ${esc(x.title)}${x.assignee?` → <b>${esc(x.assignee)}</b>`:''}${x.after?` <span style="opacity:.6">(after ${esc(x.after)})</span>`:''}</div>`).join('')||'<div class="task" style="opacity:.6">No orders.</div>'}
 function refresh(){stage();members();side();tasks();$('tools').hidden=!S.cur}
 // Tool activity folds into one collapsed line per run of actions by a ship.
 const actSummary=(g,last)=>{const n=g.querySelectorAll('.act').length
@@ -186,6 +194,7 @@ function md(src){
     .replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/(^|[^*\w])\*([^*\n]+)\*(?=[^*\w]|$)/g,'$1<i>$2</i>')
     .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>')
     .replace(/@(\w+)/g,(m,n)=>mention(n)||m)
+    .replace(/(^|[\s(])#([a-z0-9][a-z0-9-]*)/g,(m,p,n)=>{const o=S.ops.find(x=>x.name===n&&x.kind==='op');return o?`${p}<span class="oplink" data-goto="${o.id}">#${n}</span>`:m})
   let t=esc(src).replace(/```[\w-]*\n?([\s\S]*?)```/g,(_,c)=>{blocks.push(`<pre>${c.replace(/\n$/,'')}</pre>`);return `\u0000${blocks.length-1}\u0000`})
   const out=[];let list=null
   for(const line of t.split('\n')){
@@ -203,15 +212,16 @@ function render(m){
   let body=`<div class="body md">${md(m.body)}</div>`
   if(m.kind==='permission'){const p=JSON.parse(m.body)
     body=`<div class="box">Permission request: <b>${esc(p.summary)}</b>${p.status==='pending'
-      ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">✅ Allow</button><button class="ghost" data-perm="${p.id}" data-allow="0">❌ Deny</button></div>`
+      ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">✅ Allow</button><button class="ghost" data-perm="${p.id}" data-allow="1" data-always="1" title="Allow ${esc(p.tool)} for this ship in this channel from now on">✅ Always</button><button class="ghost" data-perm="${p.id}" data-allow="0">❌ Deny</button></div>`
       :` — ${p.status==='allowed'?'✅ allowed':'❌ denied'}`}</div>`}
   if(m.kind==='question'){const q=JSON.parse(m.body)
     body=`<div class="box">❓ ${esc(q.question)}<div class="btns">${(q.options||[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`}
   return `<div class="msg" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span>${badges(s)}<span class="when">${new Date(m.at).toLocaleTimeString()}</span>${body}</div></div>`}
-document.addEventListener('click',e=>{const b=e.target.closest('[data-perm],[data-answer]');if(!b)return
-  if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1'})
+document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if(g)return open(+g.dataset.goto)
+  const b=e.target.closest('[data-perm],[data-answer]');if(!b)return
+  if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1',always:b.dataset.always==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
-async function open(id){S.cur=id;S.pendingDm=null;const o=op();$('title').textContent=o.kind==='dm'?'Direct line — '+ship(o.flagship).name:'# '+o.name
+async function open(id){S.cur=id;S.pendingDm=null;S.unread.delete(id);saveUnread();const o=op();$('title').textContent=o.kind==='dm'?'Direct line — '+ship(o.flagship).name:'# '+o.name
   S.msgs=await api(`/api/operations/${id}/messages`);$('log').innerHTML='';S.msgs.forEach(m=>addToLog(m,$('log')));$('log').scrollTop=1e9;refresh()}
 $('newop').onclick=()=>{S.cur=null;S.pendingDm=null;$('title').textContent='New operation';$('log').innerHTML='';S.msgs=[];refresh()}
 $('f').onsubmit=async e=>{e.preventDefault();const text=$('t').value.trim();if(!text)return;$('t').value=''
@@ -241,6 +251,8 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
     if(v.kind==='reload'&&v.op===S.cur)return open(S.cur)
     if(v.kind==='state'){S.states[`${v.ship}:${v.op}`]=v;if(v.op===S.cur){stage();members()}}
     if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){m.body=v.body;document.querySelector(`[data-id="${v.id}"]`).outerHTML=render(m)}}
+    if(v.kind==='message'&&v.message.op!==S.cur&&v.message.author!=='admiral'&&v.message.kind!=='activity'){S.unread.add(v.message.op);saveUnread();side()}
+    if(v.kind==='brief'){load().then(()=>{if(v.op===S.cur)tasks()})}
     if(v.kind==='message'&&v.message.op===S.cur){S.msgs.push(v.message);addToLog(v.message,$('log'));$('log').scrollTop=1e9
       stage();members();if(v.message.author==='system')tasks()}}}
 document.getElementById('logo').insertAdjacentHTML('afterbegin',KIKU)
