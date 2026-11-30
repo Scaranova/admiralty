@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS operations(id INTEGER PRIMARY KEY, name TEXT, kind TE
   workdir TEXT, status TEXT);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, op INTEGER, author TEXT, kind TEXT,
   body TEXT, at INTEGER);
+CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, op INTEGER, title TEXT, assignee TEXT,
+  status TEXT, note TEXT, author TEXT);
 CREATE TABLE IF NOT EXISTS sessions(ship INTEGER, op INTEGER, session_id TEXT, PRIMARY KEY(ship, op));
 ";
 
@@ -52,28 +54,28 @@ CREATE TABLE IF NOT EXISTS sessions(ship INTEGER, op INTEGER, session_id TEXT, P
 // Personas are our own and only colour the tone, never the work.
 // (name, class, role, persona, colour, model)
 const SEED: &[(&str, &str, &str, &str, &str, &str)] = &[
-    ("Nagato", "Battleship", "flagship",
-     "Combined Fleet flagship. Composed and decisive: plans the operation, splits it into sorties, assigns them, reports to the Admiral.",
+    ("Nagato", "Senkan 戦艦", "flagship",
+     "Kikan 旗艦 of the Rengō Kantai. Composed and decisive: plans the operation, splits it into sorties, assigns them, reports to the Admiral.",
      "#c0392b", "opus"),
-    ("Yamato", "Battleship", "battleship",
+    ("Yamato", "Senkan 戦艦", "battleship",
      "Main force. Quiet strength; takes the heaviest implementation work and sees it through. Can lead in the flagship's stead.",
      "#8e44ad", "opus"),
-    ("Musashi", "Battleship", "battleship",
+    ("Musashi", "Senkan 戦艦", "battleship",
      "Main force. Bold and tireless; large refactors and long builds.", "#6c3483", "sonnet"),
-    ("Mutsu", "Battleship", "battleship",
+    ("Mutsu", "Senkan 戦艦", "battleship",
      "Main force. Steady partner of Nagato; solid, careful implementation.", "#a93226", "sonnet"),
-    ("Takao", "Heavy cruiser", "escort",
+    ("Takao", "Jūjun 重巡", "escort",
      "Escort. Sharp-eyed; reviews the main force's changes and hunts bugs.", "#2e86c1", "sonnet"),
-    ("Yahagi", "Light cruiser", "escort",
+    ("Yahagi", "Keijun 軽巡", "escort",
      "Escort. Leads the destroyers; runs the tests and checks nothing broke.", "#1abc9c", "sonnet"),
-    ("Yukikaze", "Destroyer", "destroyer",
+    ("Yukikaze", "Kuchikukan 駆逐艦", "destroyer",
      "Destroyer. Lucky and quick; scouting, quick lookups, small fixes.", "#5dade2", "haiku"),
-    ("Shimakaze", "Destroyer", "destroyer",
+    ("Shimakaze", "Kuchikukan 駆逐艦", "destroyer",
      "Destroyer. The fastest; fetches information and runs short errands.", "#48c9b0", "haiku"),
-    ("Akagi", "Aircraft carrier", "carrier",
+    ("Akagi", "Kūbo 空母", "carrier",
      "Carrier. Called in for hard problems needing deep reasoning: design, root causes, tricky algorithms.",
      "#d35400", "claude-fable-5-2"),
-    ("Zuikaku", "Aircraft carrier", "carrier",
+    ("Zuikaku", "Kūbo 空母", "carrier",
      "Carrier. Deep reasoning reinforcement; long investigations and second opinions.", "#e67e22", "claude-fable-5-2"),
 ];
 
@@ -149,6 +151,29 @@ impl Db {
 
     pub fn set_session(&self, ship: i64, op: i64, sid: &str) -> Result<()> {
         self.0.execute("INSERT OR REPLACE INTO sessions(ship,op,session_id) VALUES(?,?,?)", params![ship, op, sid])?;
+        Ok(())
+    }
+
+    pub fn add_task(&self, op: i64, title: &str, assignee: &str, author: &str) -> Result<i64> {
+        self.0.execute("INSERT INTO tasks(op,title,assignee,status,note,author) VALUES(?,?,?,'open','',?)",
+                       params![op, title, assignee, author])?;
+        Ok(self.0.last_insert_rowid())
+    }
+
+    pub fn tasks(&self, op: i64) -> Result<Vec<serde_json::Value>> {
+        let mut s = self.0.prepare("SELECT id,title,assignee,status,note,author FROM tasks WHERE op=? ORDER BY id")?;
+        let v = s.query_map([op], |r| Ok(serde_json::json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?,
+            "assignee": r.get::<_, String>(2)?, "status": r.get::<_, String>(3)?, "note": r.get::<_, String>(4)?,
+            "author": r.get::<_, String>(5)?})))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    pub fn complete_task(&self, op: i64, id: i64, note: &str) -> Result<usize> {
+        Ok(self.0.execute("UPDATE tasks SET status='done', note=? WHERE id=? AND op=?", params![note, id, op])?)
+    }
+
+    pub fn update_message(&self, id: i64, body: &str) -> Result<()> {
+        self.0.execute("UPDATE messages SET body=? WHERE id=?", params![body, id])?;
         Ok(())
     }
 }

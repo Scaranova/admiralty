@@ -3,124 +3,142 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Admiralty</title>
+<title>Rengō Kantai</title>
 <style>
-:root{--bg:#0f1420;--panel:#161d2c;--panel2:#1c2538;--ink:#e6ebf5;--ink2:#93a0b8;--line:#263149;--acc:#4f8cff}
+:root{--bg:#0f1420;--panel:#161d2c;--panel2:#1c2538;--ink:#e6ebf5;--ink2:#93a0b8;--line:#263149;--acc:#c0392b;--gold:#c9a227}
 *{box-sizing:border-box}
-body{margin:0;height:100vh;display:grid;grid-template-columns:240px 1fr 220px;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
+body{margin:0;height:100vh;display:grid;grid-template-columns:250px 1fr 260px;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
 aside{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:12px}
 aside.right{border-right:0;border-left:1px solid var(--line)}
-h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}
+h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2);font-weight:400}
 h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);margin:16px 0 6px}
 .item{padding:5px 8px;border-radius:6px;cursor:pointer;color:var(--ink2);display:flex;gap:8px;align-items:center}
 .item:hover,.item.on{background:var(--panel2);color:var(--ink)}
+.cls{margin-left:auto;font-size:10px;opacity:.8}
 main{display:flex;flex-direction:column;min-width:0}
 header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
-#stage{display:flex;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);background:linear-gradient(#18223a,#121a2b);overflow-x:auto;min-height:120px}
-#stage.dm .card{width:220px;height:200px}
-.card{width:120px;height:110px;border-radius:10px;background:var(--panel2);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:8px;position:relative;flex:none}
-.card .bust{width:56%;aspect-ratio:1;border-radius:50% 50% 12px 12px;margin-bottom:6px;transition:transform .3s}
-#stage.dm .bust{width:46%}
+#stage{display:flex;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);background:linear-gradient(#1a2033,#121a2b);overflow-x:auto;min-height:130px}
+.card{width:120px;height:120px;border-radius:10px;background:var(--panel2);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:8px;flex:none;overflow:hidden}
+#stage.dm .card{width:260px;height:240px}
+.bust{width:62%;aspect-ratio:1;border-radius:50% 50% 12px 12px;margin-bottom:6px;object-fit:cover;object-position:top;transition:transform .3s}
+#stage.dm .bust{width:60%}
 .card .st{font-size:11px;color:var(--ink2);text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.card.thinking .bust{animation:bob 1.4s ease-in-out infinite}
-.card.working .bust{animation:bob .6s ease-in-out infinite}
+.card.thinking .bust{animation:bob 1.4s ease-in-out infinite}.card.working .bust{animation:bob .6s ease-in-out infinite}
+.card.waiting{outline:2px solid #ffae42}.card.error{outline:2px solid #ff5b5b}
 @keyframes bob{50%{transform:translateY(-4px)}}
 #log{flex:1;overflow:auto;padding:12px 16px}
 .msg{display:flex;gap:10px;margin:10px 0}
-.msg .av{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;color:#fff}
-.msg .who{font-weight:600}.msg .when{color:var(--ink2);font-size:11px;margin-left:6px}
-.msg .body{white-space:pre-wrap;word-wrap:break-word}
+.av{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;color:#fff;object-fit:cover}
+.who{font-weight:600}.when{color:var(--ink2);font-size:11px;margin-left:6px}
+.body{white-space:pre-wrap;word-wrap:break-word}
 .act{color:var(--ink2);font-size:12px;margin:2px 0 2px 46px}
 .sys{color:var(--ink2);font-style:italic;font-size:12px;margin:8px 0;text-align:center}
+.box{border:1px solid var(--line);background:var(--panel2);border-radius:8px;padding:8px 10px;margin-top:4px}
+.box .btns{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
 form{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
 textarea{flex:1;resize:none;height:44px;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
 input{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit;width:100%}
-button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:0 16px;font:inherit;cursor:pointer}
+button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:4px 14px;font:inherit;cursor:pointer}
+button.ghost{background:var(--panel);border:1px solid var(--line);color:var(--ink)}
+form button{padding:0 16px}
 .dot{width:9px;height:9px;border-radius:50%;flex:none}
 .standby,.docked{background:#5b6782}.thinking{background:#a06bff}.working{background:#4f8cff}.waiting{background:#ffae42}.error{background:#ff5b5b}
-.pfp{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none}
+.pfp{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none;object-fit:cover}
+.task{font-size:12px;padding:4px 0;border-bottom:1px solid var(--line)}.task.done{opacity:.5;text-decoration:line-through}
 </style>
 </head>
 <body>
 <aside>
-  <h1>⚓ Admiralty</h1>
-  <div class="item" id="newop">＋ Nouvelle opération</div>
-  <h2>Opérations</h2><div id="ops"></div>
-  <h2>Messages privés</h2><div id="dms"></div>
+  <h1>⚓ Rengō Kantai <small>連合艦隊</small></h1>
+  <div class="item" id="newop">＋ Nouveau sakusen 作戦</div>
+  <h2>Sakusen 作戦</h2><div id="ops"></div>
+  <h2>Liaison directe</h2><div id="dms"></div>
 </aside>
 <main>
-  <header id="title">Port d'attache</header>
+  <header id="title">Chinjufu 鎮守府 — en attente d'ordres</header>
   <div id="stage"></div>
-  <div id="log"><div class="sys">Écrivez votre premier ordre, Amiral : l'opération sera créée et la flotte appareillera.</div></div>
-  <form id="f"><textarea id="t" placeholder="Ordre à la flotte… (@Nom pour un navire précis)"></textarea><button>Envoyer</button></form>
+  <div id="log"><div class="sys">Teitoku, donnez votre premier meirei 命令 : le sakusen sera créé et le kikan 旗艦 prendra le commandement.</div></div>
+  <form id="f"><textarea id="t" placeholder="Meirei à la flotte… (@Nom pour un navire précis)"></textarea><button>Envoyer</button></form>
 </main>
 <aside class="right">
-  <h2>Répertoire de travail</h2><input id="wd">
-  <h2>Membres</h2><div id="members"></div>
+  <h2>Port d'attache (répertoire)</h2><input id="wd">
+  <h2>Kantai 艦隊 engagé</h2><div id="members"></div>
+  <h2>Ordres du sakusen</h2><div id="tasks"></div>
 </aside>
 <script>
-const S={ships:[],ops:[],states:{},cur:null,pendingDm:null,msgs:[]}
+const S={ships:[],ops:[],states:{},wt:{},cur:null,pendingDm:null,msgs:[]}
 const $=id=>document.getElementById(id)
 const ship=id=>S.ships.find(s=>String(s.id)===String(id))
-const STATE_FR={standby:'En attente',docked:'Au port',thinking:'Réfléchit',working:'En action',waiting:'Attend vos ordres',error:'Avarie'}
+const ST={standby:'Taiki 待機',docked:'Nyūkyo 入渠',thinking:'Kentō 検討',working:'Shutsugeki 出撃',waiting:'Meirei matsu 命令待ち',error:'Hason 損傷'}
 const stOf=(s,op)=>S.states[`${s}:${op}`]||{state:'docked',detail:''}
-const pfp=(s,cls='pfp')=>`<div class="${cls}" style="background:${s.color}">${s.name[0]}</div>`
-const esc=t=>t.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
 const api=(u,b)=>fetch(u,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json())
+// Portraits: ui/portraits/<name>/<state>.png, then default.png, then a coloured silhouette.
+function img(s,state,cls){const n=s.name.toLowerCase()
+  return `<img class="${cls}" src="portraits/${n}/${state}.png" style="background:${s.color}"
+    onerror="if(!this.dataset.f){this.dataset.f=1;this.src='portraits/${n}/default.png'}else{this.onerror=null;this.removeAttribute('src')}" alt="">`}
+const pfp=(s,cls='pfp')=>s.id?img(s,'default',cls):`<div class="${cls}" style="background:${s.color}">${s.name[0]}</div>`
 
-async function load(){
-  const d=await api('/api/snapshot')
-  S.ships=d.ships;S.ops=d.operations;S.states={}
-  d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x)
-  if(!$('wd').value)$('wd').value=d.home
-  side()
-}
+async function load(){const d=await api('/api/snapshot')
+  S.ships=d.ships;S.ops=d.operations;S.states={};S.wt={}
+  d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
+  if(!$('wd').value)$('wd').value=d.home;side()}
 function side(){
   $('ops').innerHTML=S.ops.filter(o=>o.kind==='op').map(o=>`<div class="item ${S.cur===o.id?'on':''}" data-op="${o.id}"># ${esc(o.name)}</div>`).join('')
   $('dms').innerHTML=S.ships.map(s=>{const o=S.ops.find(o=>o.kind==='dm'&&o.flagship===s.id)
-    return `<div class="item ${o&&S.cur===o.id?'on':''}" data-dm="${s.id}">${pfp(s)}${s.name}<span style="margin-left:auto;font-size:11px">${s.class}</span></div>`}).join('')
+    return `<div class="item ${o&&S.cur===o.id?'on':''}" data-dm="${s.id}">${pfp(s)}${s.name}<span class="cls">${esc(s.class)}</span></div>`}).join('')
   document.querySelectorAll('[data-op]').forEach(e=>e.onclick=()=>open(+e.dataset.op))
   document.querySelectorAll('[data-dm]').forEach(e=>e.onclick=()=>{const id=+e.dataset.dm,o=S.ops.find(o=>o.kind==='dm'&&o.flagship===id)
-    if(o)open(o.id);else{S.cur=null;S.pendingDm=id;$('title').textContent='@ '+ship(id).name;$('log').innerHTML='';S.msgs=[];stage();members();side()}})
-}
+    if(o)open(o.id);else{S.cur=null;S.pendingDm=id;$('title').textContent='Liaison directe — '+ship(id).name;$('log').innerHTML='';S.msgs=[];refresh()}})}
 const op=()=>S.ops.find(o=>o.id===S.cur)
-function present(){
-  if(S.pendingDm)return[ship(S.pendingDm)]
-  const o=op();if(!o)return[]
+function present(){if(S.pendingDm)return[ship(S.pendingDm)];const o=op();if(!o)return[]
   const ids=new Set([String(o.flagship)]);S.msgs.forEach(m=>{if(ship(m.author))ids.add(String(m.author))})
-  return [...ids].map(ship).filter(Boolean)
-}
-function stage(){
-  const dm=!!S.pendingDm||op()?.kind==='dm';$('stage').className=dm?'dm':''
+  Object.keys(S.states).forEach(k=>{const[s,op]=k.split(':');if(+op===S.cur)ids.add(s)})
+  return[...ids].map(ship).filter(Boolean)}
+function stage(){$('stage').className=(S.pendingDm||op()?.kind==='dm')?'dm':''
   $('stage').innerHTML=present().map(s=>{const st=stOf(s.id,S.cur);return `<div class="card ${st.state}" title="${esc(st.detail||'')}">
-    <div class="bust" style="background:${s.color}"></div><b>${s.name}</b><div class="st">${STATE_FR[st.state]||st.state}${st.detail?' · '+esc(st.detail):''}</div></div>`}).join('')
-}
-function members(){
-  $('members').innerHTML=present().map(s=>{const st=stOf(s.id,S.cur).state;const flag=op()?.flagship===s.id&&op()?.kind==='op'?' ⚑':''
-    return `<div class="item">${pfp(s)}${s.name}${flag}<span class="dot ${st}" style="margin-left:auto" title="${STATE_FR[st]}"></span></div>`}).join('')
-}
+    ${img(s,st.state,'bust')}<b>${s.name}</b><div class="st">${ST[st.state]||st.state}${st.detail?' · '+esc(st.detail):''}</div></div>`}).join('')}
+function members(){const o=op()
+  $('members').innerHTML=present().map(s=>{const st=stOf(s.id,S.cur).state,wt=S.wt[`${s.id}:${S.cur}`]
+    return `<div class="item">${pfp(s)}${s.name}${o?.flagship===s.id&&o?.kind==='op'?' 🎌':''}
+      ${wt?`<button class="ghost" data-merge="${s.id}" title="${esc(wt)}">Fusionner</button>`:''}
+      <span class="dot ${st}" style="margin-left:auto" title="${ST[st]}"></span></div>`}).join('')
+  document.querySelectorAll('[data-merge]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/merge/${b.dataset.merge}`,{}))}
+async function tasks(){if(!S.cur){$('tasks').innerHTML='';return}
+  const t=await api(`/api/operations/${S.cur}/tasks`)
+  $('tasks').innerHTML=t.map(x=>`<div class="task ${x.status}">${x.id}. ${esc(x.title)}${x.assignee?` → <b>${esc(x.assignee)}</b>`:''}</div>`).join('')||'<div class="task" style="opacity:.6">Aucun ordre.</div>'}
+function refresh(){stage();members();side();tasks()}
 function render(m){
   if(m.kind==='activity')return `<div class="act">${esc(ship(m.author)?.name||'')} ${esc(m.body)}</div>`
   if(m.author==='system')return `<div class="sys">${esc(m.body)}</div>`
-  const s=ship(m.author)||{name:'Amiral',color:'#c9a227'}
-  return `<div class="msg">${pfp(s,'av')}<div><span class="who">${s.name}</span><span class="when">${new Date(m.at).toLocaleTimeString()}</span><div class="body">${esc(m.body)}</div></div></div>`
-}
-async function open(id){
-  S.cur=id;S.pendingDm=null;const o=op();$('title').textContent=(o.kind==='dm'?'@ ':'# ')+o.name
-  S.msgs=await api(`/api/operations/${id}/messages`)
-  $('log').innerHTML=S.msgs.map(render).join('');$('log').scrollTop=1e9;stage();members();side()
-}
-$('newop').onclick=()=>{S.cur=null;S.pendingDm=null;$('title').textContent='Nouvelle opération';$('log').innerHTML='';S.msgs=[];stage();members();side()}
+  const s=ship(m.author)||{name:'Teitoku 提督',color:'var(--gold)'}
+  let body=`<div class="body">${esc(m.body)}</div>`
+  if(m.kind==='permission'){const p=JSON.parse(m.body)
+    body=`<div class="box">Demande d'autorisation : <b>${esc(p.summary)}</b>${p.status==='pending'
+      ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">✅ Autoriser</button><button class="ghost" data-perm="${p.id}" data-allow="0">❌ Refuser</button></div>`
+      :` — ${p.status==='allowed'?'✅ autorisé':'❌ refusé'}`}</div>`}
+  if(m.kind==='question'){const q=JSON.parse(m.body)
+    body=`<div class="box">❓ ${esc(q.question)}<div class="btns">${(q.options||[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`}
+  return `<div class="msg" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span><span class="when">${new Date(m.at).toLocaleTimeString()}</span>${body}</div></div>`}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-perm],[data-answer]');if(!b)return
+  if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1'})
+  else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
+async function open(id){S.cur=id;S.pendingDm=null;const o=op();$('title').textContent=o.kind==='dm'?'Liaison directe — '+ship(o.flagship).name:'# '+o.name
+  S.msgs=await api(`/api/operations/${id}/messages`);$('log').innerHTML=S.msgs.map(render).join('');$('log').scrollTop=1e9;refresh()}
+$('newop').onclick=()=>{S.cur=null;S.pendingDm=null;$('title').textContent='Nouveau sakusen 作戦';$('log').innerHTML='';S.msgs=[];refresh()}
 $('f').onsubmit=async e=>{e.preventDefault();const text=$('t').value.trim();if(!text)return;$('t').value=''
   if(S.cur)return api(`/api/operations/${S.cur}/messages`,{text})
   const r=await api('/api/operations',{text,workdir:$('wd').value,dm:S.pendingDm});await load();open(r.id)}
 $('t').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('f').requestSubmit()}}
-const ws=new WebSocket(`ws://${location.host}/ws`)
-ws.onmessage=e=>{const v=JSON.parse(e.data)
-  if(v.kind==='operations')return load()
-  if(v.kind==='state'){S.states[`${v.ship}:${v.op}`]=v;if(v.op===S.cur){stage();members()}}
-  if(v.kind==='message'&&v.message.op===S.cur){S.msgs.push(v.message);$('log').insertAdjacentHTML('beforeend',render(v.message));$('log').scrollTop=1e9;stage();members()}}
-load()
+function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
+  ws.onclose=()=>setTimeout(connect,2000)
+  ws.onmessage=e=>{const v=JSON.parse(e.data)
+    if(v.kind==='operations')return load()
+    if(v.kind==='state'){S.states[`${v.ship}:${v.op}`]=v;if(v.op===S.cur){stage();members()}}
+    if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){m.body=v.body;document.querySelector(`[data-id="${v.id}"]`).outerHTML=render(m)}}
+    if(v.kind==='message'&&v.message.op===S.cur){S.msgs.push(v.message);$('log').insertAdjacentHTML('beforeend',render(v.message));$('log').scrollTop=1e9
+      stage();members();if(v.message.author==='system')tasks()}}}
+connect();load()
 </script>
 </body>
 </html>

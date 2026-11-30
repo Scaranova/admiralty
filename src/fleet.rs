@@ -1,0 +1,158 @@
+//! Daemon side of the hub tools, permissions, worktrees and merges.
+
+use crate::{agent, err, notify, App, R, S};
+use axum::extract::{Path, State};
+use axum::Json;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use tokio::process::Command;
+use tokio::sync::oneshot;
+
+/// Ship-to-ship messages allowed per operation between two orders of the Admiral:
+/// a guard against ships bouncing messages forever.
+const CHATTER_LIMIT: u32 = 40;
+
+fn i(v: &Value, k: &str) -> i64 { v[k].as_i64().unwrap_or(0) }
+fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
+
+async fn ship_by_name(app: &App, name: &str) -> Option<crate::db::Ship> {
+    let n = name.trim().trim_start_matches('@').to_lowercase();
+    app.db.lock().await.ships().ok()?.into_iter().find(|x| x.name.to_lowercase() == n)
+}
+
+pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) -> R {
+    let (ship, op) = (i(&b, "ship"), i(&b, "op"));
+    let me = app.db.lock().await.ship(ship).map_err(err)?.ok_or_else(|| err("unknown ship"))?;
+    let r = match tool.as_str() {
+        "send_message" => {
+            let to = ship_by_name(&app, s(&b, "to")).await.ok_or_else(|| err("no such ship in the fleet"))?;
+            if to.id == ship { return Ok(Json(json!({"error": "you cannot message yourself"}))); }
+            {
+                let mut c = app.chatter.lock().await;
+                let n = c.entry(op).or_default();
+                *n += 1;
+                if *n > CHATTER_LIMIT {
+                    return Ok(Json(json!({"error": "message limit reached for this operation; report to the Admiral and wait for orders"})));
+                }
+            }
+            app.post(op, &ship.to_string(), "text", &format!("→ {} : {}", to.name, s(&b, "text"))).await;
+            crate::deliver(app.clone(), to, op, &me.name, s(&b, "text")).await.map_err(err)?;
+            json!({"ok": true})
+        }
+        "fleet_status" => {
+            let db = app.db.lock().await;
+            let states = app.states.lock().unwrap().clone();
+            let wt = app.worktrees.lock().unwrap().clone();
+            let roster: Vec<Value> = db.ships().map_err(err)?.into_iter().map(|x| {
+                let st = states.get(&(x.id, op)).map(|v| v.0.clone());
+                json!({"name": x.name, "class": x.class, "role": x.role, "model": x.model,
+                       "in_operation": st.is_some(), "state": st, "workdir": wt.get(&(x.id, op))})
+            }).collect();
+            json!({"operation": db.operation(op).map_err(err)?, "fleet": roster})
+        }
+        "post_task" => {
+            let assignee = s(&b, "assignee");
+            let id = app.db.lock().await.add_task(op, s(&b, "title"), assignee, &me.name).map_err(err)?;
+            app.post(op, "system", "text", &format!("📋 Meirei {id} : {}{}", s(&b, "title"),
+                if assignee.is_empty() { String::new() } else { format!(" → {assignee}") })).await;
+            if let Some(to) = ship_by_name(&app, assignee).await {
+                if to.id != ship {
+                    crate::deliver(app.clone(), to, op, &me.name, &format!("Task {id} assigned to you: {}", s(&b, "title"))).await.map_err(err)?;
+                }
+            }
+            json!({"id": id})
+        }
+        "list_tasks" => json!(app.db.lock().await.tasks(op).map_err(err)?),
+        "complete_task" => {
+            let n = app.db.lock().await.complete_task(op, i(&b, "id"), s(&b, "note")).map_err(err)?;
+            if n > 0 { app.post(op, "system", "text", &format!("✅ Ninmu kanryō 任務完了 — meirei {} par {}. {}", i(&b, "id"), me.name, s(&b, "note"))).await; }
+            json!({"ok": n > 0})
+        }
+        "lock_file" => {
+            let mut l = app.locks.lock().await;
+            let path = s(&b, "path").to_string();
+            match l.get(&path) {
+                Some((holder, _)) if *holder != me.name => json!({"ok": false, "held_by": holder}),
+                _ => { l.insert(path, (me.name.clone(), op)); json!({"ok": true}) }
+            }
+        }
+        "unlock_file" => {
+            let mut l = app.locks.lock().await;
+            if l.get(s(&b, "path")).is_some_and(|h| h.0 == me.name) { l.remove(s(&b, "path")); }
+            json!({"ok": true})
+        }
+        "ask_admiral" => {
+            let body = json!({"question": s(&b, "question"), "options": b["options"], "ship": me.name});
+            app.post(op, &ship.to_string(), "question", &body.to_string()).await;
+            app.state(ship, op, "waiting", "question to the Admiral");
+            notify(&format!("{} — question au Teitoku", me.name), s(&b, "question"));
+            json!({"ok": true, "note": "The Admiral's answer will arrive as a message. End your turn now."})
+        }
+        "approve" => return approve(app, me, op, b).await,
+        _ => return Err(err("unknown tool")),
+    };
+    Ok(Json(r))
+}
+
+/// A permission request: shown in the chat with buttons, held until the Admiral decides.
+async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
+    let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (tx, rx) = oneshot::channel();
+    app.pending.lock().await.insert(id, tx);
+    let summary = agent::activity(s(&b, "tool_name"), &b["input"]);
+    let body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending"});
+    let msg = app.db.lock().await.add_message(op, &me.id.to_string(), "permission", &body.to_string(), crate::now()).map_err(err)?;
+    app.emit(json!({"kind": "message", "message": msg}));
+    app.state(me.id, op, "waiting", &format!("asks: {summary}"));
+    notify(&format!("{} demande l'autorisation", me.name), &summary);
+    let allow = rx.await.unwrap_or(false);
+    let done = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": if allow { "allowed" } else { "denied" }});
+    let _ = app.db.lock().await.update_message(msg.id, &done.to_string());
+    app.emit(json!({"kind": "update", "id": msg.id, "op": op, "body": done.to_string()}));
+    app.state(me.id, op, if allow { "working" } else { "thinking" }, "");
+    Ok(Json(json!({"allow": allow})))
+}
+
+pub async fn decide(State(app): S, Path(id): Path<i64>, Json(b): Json<Value>) -> R {
+    let tx = app.pending.lock().await.remove(&id).ok_or_else(|| err("no such request"))?;
+    let _ = tx.send(b["allow"] == true);
+    Ok(Json(json!({"ok": true})))
+}
+
+/// Ships that write code work in their own git worktree when the operation's directory is a repository.
+pub async fn workdir_for(app: &App, ship: &crate::db::Ship, op: i64, base: &str) -> String {
+    if !matches!(ship.role.as_str(), "battleship" | "destroyer") { return base.into(); }
+    let top = Command::new("git").args(["-C", base, "rev-parse", "--show-toplevel"]).output().await;
+    let Ok(top) = top else { return base.into() };
+    if !top.status.success() { return base.into(); }
+    let top = String::from_utf8_lossy(&top.stdout).trim().to_string();
+    let repo = top.rsplit('/').next().unwrap_or("repo").to_string();
+    let branch = format!("admiralty/op{op}-{}", ship.name.to_lowercase());
+    let dir = format!("{}/.local/share/admiralty/worktrees/{repo}/op{op}-{}", std::env::var("HOME").unwrap_or_default(),
+                      ship.name.to_lowercase());
+    if !std::path::Path::new(&dir).exists() {
+        let ok = Command::new("git").args(["-C", &top, "worktree", "add", "-b", &branch, &dir]).output().await
+            .map(|o| o.status.success()).unwrap_or(false)
+            || Command::new("git").args(["-C", &top, "worktree", "add", &dir, &branch]).output().await
+                .map(|o| o.status.success()).unwrap_or(false);
+        if !ok { return base.into(); }
+    }
+    app.worktrees.lock().unwrap().insert((ship.id, op), dir.clone());
+    dir
+}
+
+/// The Admiral merges a ship's branch into the operation directory's current branch.
+pub async fn merge(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
+    let (o, sh) = {
+        let db = app.db.lock().await;
+        (db.operation(op).map_err(err)?.ok_or_else(|| err("no operation"))?, db.ship(ship).map_err(err)?.ok_or_else(|| err("no ship"))?)
+    };
+    let branch = format!("admiralty/op{op}-{}", sh.name.to_lowercase());
+    let out = Command::new("git").args(["-C", &o.workdir, "merge", "--no-ff", "--no-edit", &branch]).output().await.map_err(err)?;
+    let ok = out.status.success();
+    if !ok { let _ = Command::new("git").args(["-C", &o.workdir, "merge", "--abort"]).output().await; }
+    let tail = String::from_utf8_lossy(if ok { &out.stdout } else { &out.stderr }).lines().last().unwrap_or("").to_string();
+    app.post(op, "system", "text", &if ok { format!("⚓ {} fusionnée dans la ligne principale. {tail}", branch) }
+                                    else { format!("⚠ Fusion de {branch} refusée, rien n'a changé : {tail}") }).await;
+    Ok(Json(json!({"ok": ok})))
+}

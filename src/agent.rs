@@ -14,13 +14,21 @@ use tokio::sync::mpsc;
 const RULES: &str = "You are a ship girl of the Admiral's fleet, named after a real WWII ship, working through Claude Code \
 on the Admiral's machine. Fleet roles: the flagship plans and assigns; battleships are the main force (heavy work); \
 cruisers escort them (review, tests); destroyers scout and run errands; carriers are called in for hard reasoning. \
-Light naval flavour only (sortie, flagship, escort, standby, mission complete...), at most a touch per message; \
+Speak with the Imperial Japanese Navy's vocabulary, lightly (at most a touch per message): the Admiral is \"Teitoku\", \
+an operation is a sakusen, the flagship the kikan, a sortie shutsugeki, a report hōkoku, an order meirei, standby taiki, \
+reconnaissance teisatsu, escort goei, mission accomplished \"ninmu kanryō\", damage shōha / chūha / taiha; \
 never let it change the quality, rigour or honesty of your work. Reply in the Admiral's language. \
-Keep chat messages short and useful: decisions, results, questions, handoffs. No small talk.";
+Keep chat messages short and useful: decisions, results, questions, handoffs. No small talk.\n\
+Fleet tools (mcp__admiralty__*): send_message to another ship (she joins and gets it), fleet_status (who is here, \
+their state and working directory), post_task / list_tasks / complete_task (the operation's board), lock_file / \
+unlock_file around edits of files another ship might touch, ask_admiral only when blocked on the Admiral's decision. \
+The flagship plans: for a non-trivial order she posts tasks, assigns them to suitable ships (by role) and reports \
+back; for a simple one she does it herself. Battleships and destroyers work in their own git worktree when the \
+operation is in a repository: commit there when done and tell the flagship the branch; the Admiral merges.";
 
 pub fn system_prompt(ship: &Ship, op_name: &str) -> String {
     format!("{RULES}\nYou are {} ({}), role: {}. Personality: {}\nCurrent operation: #{}.\n\
-Messages are prefixed with their sender, e.g. [Admiral] or [Kaede].",
+Messages are prefixed with their sender, e.g. [Teitoku] or [Yukikaze].",
             ship.name, ship.class, ship.role, ship.persona, op_name)
 }
 
@@ -45,11 +53,18 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
         (db.operation(op)?.ok_or_else(|| anyhow::anyhow!("no operation {op}"))?, db.session(ship.id, op)?)
     };
     let mut cmd = Command::new("claude");
+    let dir = crate::fleet::workdir_for(&app, &ship, op, &operation.workdir).await;
+    let exe = std::env::current_exe()?.to_string_lossy().to_string();
+    let mcp = serde_json::json!({"mcpServers": {"admiralty": {"command": exe,
+        "args": ["mcp", ship.id.to_string(), op.to_string()]}}}).to_string();
+    let prompt = format!("{}\nYour working directory: {dir}", system_prompt(&ship, &operation.name));
     cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
               "--model", &ship.model, "--permission-mode", &ship.permission_mode,
-              "--append-system-prompt", &system_prompt(&ship, &operation.name)]);
+              "--mcp-config", &mcp, "--allowedTools", "mcp__admiralty__*",
+              "--permission-prompt-tool", "mcp__admiralty__approve",
+              "--append-system-prompt", &prompt]);
     if let Some(sid) = &resume { cmd.args(["--resume", sid]); }
-    cmd.current_dir(&operation.workdir)
+    cmd.current_dir(&dir)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let mut child = cmd.spawn()?;
     let mut stdin = child.stdin.take().unwrap();
@@ -88,7 +103,10 @@ async fn handle(app: &App, ship: &Ship, op: i64, v: &Value) {
                 match c["type"].as_str() {
                     Some("text") => {
                         let t = c["text"].as_str().unwrap_or("").trim();
-                        if !t.is_empty() { app.post(op, &ship.id.to_string(), "text", t).await; }
+                        if !t.is_empty() {
+                            app.post(op, &ship.id.to_string(), "text", t).await;
+                            *app.last_text.lock().unwrap() = (ship.id, t.chars().take(160).collect());
+                        }
                     }
                     Some("thinking") => app.state(ship.id, op, "thinking", ""),
                     Some("tool_use") => {
@@ -102,9 +120,12 @@ async fn handle(app: &App, ship: &Ship, op: i64, v: &Value) {
         }
         Some("result") => {
             app.state(ship.id, op, "standby", "");
+            let last = app.last_text.lock().unwrap().clone();
+            if ship.role == "flagship" && last.0 == ship.id { crate::notify(&ship.name, &last.1); }
             if v["is_error"] == true {
                 let e = v["result"].as_str().unwrap_or("error");
-                app.post(op, "system", "text", &format!("{} reports damage: {e}", ship.name)).await;
+                app.post(op, "system", "text", &format!("{} — hason 損傷: {e}", ship.name)).await;
+                crate::notify(&format!("{} — hason", ship.name), e);
             }
         }
         _ => {}
@@ -112,7 +133,7 @@ async fn handle(app: &App, ship: &Ship, op: i64, v: &Value) {
 }
 
 /// One human line for a tool call.
-fn activity(tool: &str, i: &Value) -> String {
+pub fn activity(tool: &str, i: &Value) -> String {
     let s = |k: &str| i[k].as_str().unwrap_or("").to_string();
     let short = |p: String| p.rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/");
     match tool {

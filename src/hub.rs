@@ -1,0 +1,79 @@
+//! The fleet hub: a stdio MCP server, one per ship process (`admiralty mcp <ship> <op>`).
+//! Its tools reach the daemon's /api/hub endpoints; the daemon routes and records.
+
+use serde_json::{json, Value};
+use std::io::{BufRead, Read, Write};
+use std::net::TcpStream;
+
+fn addr() -> String { std::env::var("ADMIRALTY_ADDR").unwrap_or_else(|_| "127.0.0.1:7341".into()) }
+
+/// Minimal blocking HTTP POST of JSON to the daemon.
+fn post(path: &str, body: &Value) -> Value {
+    let b = body.to_string();
+    let go = || -> std::io::Result<Value> {
+        let mut s = TcpStream::connect(addr())?;
+        write!(s, "POST {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len())?;
+        let mut r = String::new();
+        s.read_to_string(&mut r)?;
+        let body = r.split_once("\r\n\r\n").map(|x| x.1).unwrap_or("");
+        Ok(serde_json::from_str(body).unwrap_or(json!({"error": body})))
+    };
+    go().unwrap_or_else(|e| json!({"error": e.to_string()}))
+}
+
+fn tools() -> Value {
+    let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
+    json!([
+        {"name": "send_message", "description": "Send a message to another ship of the fleet (by name) in this operation; she joins it if needed and receives it as an order or report. Use for handoffs, questions, results. No small talk.",
+         "inputSchema": s(json!({"to": {"type": "string"}, "text": {"type": "string"}}), &["to", "text"])},
+        {"name": "fleet_status", "description": "Ships in this operation, their state and working directory (worktree), and the whole fleet roster.",
+         "inputSchema": s(json!({}), &[])},
+        {"name": "post_task", "description": "Add a task to this operation's board, optionally assigned to a ship (she is notified).",
+         "inputSchema": s(json!({"title": {"type": "string"}, "assignee": {"type": "string"}}), &["title"])},
+        {"name": "list_tasks", "description": "This operation's task board.", "inputSchema": s(json!({}), &[])},
+        {"name": "complete_task", "description": "Mark a task done with a short note.",
+         "inputSchema": s(json!({"id": {"type": "integer"}, "note": {"type": "string"}}), &["id"])},
+        {"name": "lock_file", "description": "Reserve a file before editing it so no other ship edits it at the same time. Returns who holds it if taken.",
+         "inputSchema": s(json!({"path": {"type": "string"}}), &["path"])},
+        {"name": "unlock_file", "description": "Release a file you reserved.", "inputSchema": s(json!({"path": {"type": "string"}}), &["path"])},
+        {"name": "ask_admiral", "description": "Ask the Admiral a question with optional choices; the answer comes back later as a message. Use only when you are blocked on a decision that is theirs.",
+         "inputSchema": s(json!({"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}), &["question"])},
+        {"name": "approve", "description": "Permission prompt (called by Claude Code, not by you).",
+         "inputSchema": s(json!({"tool_name": {"type": "string"}, "input": {"type": "object"}}), &["tool_name"])}
+    ])
+}
+
+pub fn run(ship: i64, op: i64) {
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout();
+    for line in stdin.lock().lines().map_while(Result::ok) {
+        let Ok(req) = serde_json::from_str::<Value>(&line) else { continue };
+        let Some(id) = req.get("id").cloned() else { continue }; // notifications need no reply
+        let result = match req["method"].as_str().unwrap_or("") {
+            "initialize" => json!({"protocolVersion": req["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+                "capabilities": {"tools": {}}, "serverInfo": {"name": "admiralty", "version": "0.1"}}),
+            "tools/list" => json!({"tools": tools()}),
+            "tools/call" => {
+                let name = req["params"]["name"].as_str().unwrap_or("");
+                let mut args = req["params"]["arguments"].clone();
+                if !args.is_object() { args = json!({}); }
+                args["ship"] = json!(ship);
+                args["op"] = json!(op);
+                let r = post(&format!("/api/hub/{name}"), &args);
+                let text = if name == "approve" {
+                    // Claude Code expects {"behavior": "allow"|"deny", ...} as the text.
+                    if r["allow"] == true {
+                        json!({"behavior": "allow", "updatedInput": req["params"]["arguments"]["input"]}).to_string()
+                    } else {
+                        json!({"behavior": "deny", "message": r["message"].as_str().unwrap_or("Denied by the Admiral.")}).to_string()
+                    }
+                } else { r.to_string() };
+                json!({"content": [{"type": "text", "text": text}], "isError": r.get("error").is_some()})
+            }
+            "ping" => json!({}),
+            _ => { let _ = writeln!(out, "{}", json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "unknown method"}})); let _ = out.flush(); continue }
+        };
+        let _ = writeln!(out, "{}", json!({"jsonrpc": "2.0", "id": id, "result": result}));
+        let _ = out.flush();
+    }
+}

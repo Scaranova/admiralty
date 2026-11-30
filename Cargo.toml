@@ -12,3 +12,6 @@ serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 futures = "0.3"
 anyhow = "1"
+notify-rust = "4.19.0"
+wry = "0.58.2"
+tao = "0.38.0"

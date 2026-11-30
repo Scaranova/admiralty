@@ -1,27 +1,44 @@
 //! Admiralty: a fleet of Claude Code agents, commanded from a chat.
+//!
+//!   admiralty            daemon + desktop window
+//!   admiralty serve      daemon only
+//!   admiralty window     window on a running daemon
+//!   admiralty mcp S O    hub MCP server for ship S in operation O (spawned by the daemon)
 
 mod agent;
 mod db;
+mod fleet;
+mod hub;
+mod window;
 
 use axum::extract::ws::{Message as WsMsg, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use db::Db;
+use db::{Db, Ship};
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::atomic::AtomicI64;
 use std::sync::Arc;
-use tokio::sync::{broadcast, mpsc, Mutex};
+use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
 use tower_http::services::ServeDir;
+
+type Key = (i64, i64); // (ship, operation)
 
 pub struct App {
     pub db: Mutex<Db>,
     pub events: broadcast::Sender<String>,
-    pub procs: Mutex<HashMap<(i64, i64), mpsc::Sender<String>>>,
-    pub states: std::sync::Mutex<HashMap<(i64, i64), (String, String)>>,
+    pub procs: Mutex<HashMap<Key, mpsc::Sender<String>>>,
+    pub states: std::sync::Mutex<HashMap<Key, (String, String)>>,
+    pub worktrees: std::sync::Mutex<HashMap<Key, String>>,
+    pub locks: Mutex<HashMap<String, (String, i64)>>,
+    pub pending: Mutex<HashMap<i64, oneshot::Sender<bool>>>,
+    pub chatter: Mutex<HashMap<i64, u32>>,
+    pub next_id: AtomicI64,
+    pub last_text: std::sync::Mutex<(i64, String)>,
     pub home: String,
 }
 
@@ -29,8 +46,18 @@ pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
 }
 
+pub fn addr() -> String { std::env::var("ADMIRALTY_ADDR").unwrap_or_else(|_| "127.0.0.1:7341".into()) }
+
+/// Desktop notification (best effort), and the optional voice line.
+pub fn notify(title: &str, body: &str) {
+    let _ = notify_rust::Notification::new().appname("Admiralty").summary(title).body(body).show();
+    if let Ok(cmd) = std::env::var("ADMIRALTY_TTS") {
+        let _ = std::process::Command::new(cmd).arg(format!("{title}. {body}")).spawn();
+    }
+}
+
 impl App {
-    fn emit(&self, v: Value) { let _ = self.events.send(v.to_string()); }
+    pub fn emit(&self, v: Value) { let _ = self.events.send(v.to_string()); }
 
     pub fn state(&self, ship: i64, op: i64, state: &str, detail: &str) {
         self.states.lock().unwrap().insert((ship, op), (state.into(), detail.into()));
@@ -44,9 +71,22 @@ impl App {
     }
 }
 
-type S = State<Arc<App>>;
-type R = Result<Json<Value>, (axum::http::StatusCode, String)>;
-fn err(e: impl std::fmt::Display) -> (axum::http::StatusCode, String) {
+/// Hand a message to a ship in an operation; she joins it first if she is new there.
+pub async fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str) -> anyhow::Result<()> {
+    let joined = {
+        let db = app.db.lock().await;
+        db.session(to.id, op)?.is_some() || app.procs.lock().await.contains_key(&(to.id, op))
+            || db.operation(op)?.is_some_and(|o| o.flagship == to.id)
+    };
+    if !joined {
+        app.post(op, "system", "text", &format!("{} ({}) rejoint le sakusen.", to.name, to.class)).await;
+    }
+    agent::send(app, to, op, from, text).await
+}
+
+pub type S = State<Arc<App>>;
+pub type R = Result<Json<Value>, (axum::http::StatusCode, String)>;
+pub fn err(e: impl std::fmt::Display) -> (axum::http::StatusCode, String) {
     (axum::http::StatusCode::BAD_REQUEST, e.to_string())
 }
 
@@ -54,12 +94,18 @@ async fn snapshot(State(app): S) -> R {
     let db = app.db.lock().await;
     let states: Vec<Value> = app.states.lock().unwrap().iter()
         .map(|((s, o), (st, d))| json!({"ship": s, "op": o, "state": st, "detail": d})).collect();
+    let worktrees: Vec<Value> = app.worktrees.lock().unwrap().iter()
+        .map(|((s, o), d)| json!({"ship": s, "op": o, "dir": d})).collect();
     Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?,
-                   "states": states, "home": app.home})))
+                   "states": states, "worktrees": worktrees, "home": app.home})))
 }
 
 async fn messages(State(app): S, Path(op): Path<i64>) -> R {
     Ok(Json(json!(app.db.lock().await.messages(op).map_err(err)?)))
+}
+
+async fn tasks(State(app): S, Path(op): Path<i64>) -> R {
+    Ok(Json(json!(app.db.lock().await.tasks(op).map_err(err)?)))
 }
 
 #[derive(Deserialize)]
@@ -71,14 +117,16 @@ async fn new_operation(State(app): S, Json(b): Json<NewOp>) -> R {
     let (id, flagship) = {
         let db = app.db.lock().await;
         let ships = db.ships().map_err(err)?;
-        let flag = match b.dm { Some(s) => db.ship(s).map_err(err)?.ok_or_else(|| err("no such ship"))?,
-                                None => ships.iter().find(|s| s.role == "flagship").unwrap_or(&ships[0]).clone() };
-        let (kind, name) = if b.dm.is_some() { ("dm", flag.name.to_lowercase()) } else { ("op", "new-operation".into()) };
+        let flag = match b.dm {
+            Some(s) => db.ship(s).map_err(err)?.ok_or_else(|| err("no such ship"))?,
+            None => ships.iter().find(|s| s.role == "flagship").unwrap_or(&ships[0]).clone(),
+        };
+        let (kind, name) = if b.dm.is_some() { ("dm", flag.name.to_lowercase()) } else { ("op", "shin-sakusen".into()) };
         (db.create_operation(&name, kind, flag.id, &workdir).map_err(err)?, flag)
     };
     app.emit(json!({"kind": "operations"}));
     if b.dm.is_none() {
-        app.post(id, "system", "text", &format!("{} takes command of the operation as flagship.", flagship.name)).await;
+        app.post(id, "system", "text", &format!("{} hisse le shōki 将旗 : elle commande le sakusen.", flagship.name)).await;
         let (a, text) = (app.clone(), b.text.clone());
         tokio::spawn(async move {
             if let Some(n) = agent::name_operation(&text).await {
@@ -101,18 +149,17 @@ async fn say(State(app): S, Path(op): Path<i64>, Json(b): Json<Say>) -> R {
 
 /// The Admiral speaks: @Name reaches that ship, anything else the flagship.
 async fn order(app: Arc<App>, op: i64, text: String) -> Result<(), (axum::http::StatusCode, String)> {
+    app.chatter.lock().await.remove(&op);
     app.post(op, "admiral", "text", &text).await;
-    let (target, joined) = {
+    let target = {
         let db = app.db.lock().await;
         let o = db.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
         let ships = db.ships().map_err(err)?;
-        let named = ships.iter().find(|s| text.to_lowercase().contains(&format!("@{}", s.name.to_lowercase()))).cloned();
-        let t = named.unwrap_or_else(|| ships.iter().find(|s| s.id == o.flagship).unwrap().clone());
-        let joined = db.session(t.id, op).map_err(err)?.is_some() || t.id == o.flagship;
-        (t, joined)
+        let lower = text.to_lowercase();
+        ships.iter().find(|s| lower.contains(&format!("@{}", s.name.to_lowercase()))).cloned()
+            .unwrap_or_else(|| ships.iter().find(|s| s.id == o.flagship).unwrap().clone())
     };
-    if !joined { app.post(op, "system", "text", &format!("{} joins the operation.", target.name)).await; }
-    agent::send(app, target, op, "Admiral", &text).await.map_err(err)
+    deliver(app, target, op, "Teitoku", &text).await.map_err(err)
 }
 
 async fn ws(State(app): S, up: WebSocketUpgrade) -> impl IntoResponse {
@@ -125,22 +172,47 @@ async fn ws(State(app): S, up: WebSocketUpgrade) -> impl IntoResponse {
     })
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn serve() -> anyhow::Result<()> {
     let home = std::env::var("ADMIRALTY_WORKDIR").unwrap_or_else(|_| std::env::var("HOME").unwrap());
-    let data = std::env::var("ADMIRALTY_DB").unwrap_or_else(|_| "admiralty.db".into());
+    let data = std::env::var("ADMIRALTY_DB").unwrap_or_else(|_| {
+        let d = format!("{}/.local/share/admiralty", std::env::var("HOME").unwrap());
+        let _ = std::fs::create_dir_all(&d);
+        format!("{d}/admiralty.db")
+    });
     let ui = std::env::var("ADMIRALTY_UI").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/ui").into());
-    let app = Arc::new(App { db: Mutex::new(Db::open(&data)?), events: broadcast::channel(1024).0,
-                             procs: Mutex::default(), states: Default::default(), home });
+    let app = Arc::new(App {
+        db: Mutex::new(Db::open(&data)?), events: broadcast::channel(1024).0, procs: Mutex::default(),
+        states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
+        pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(1), last_text: Default::default(), home,
+    });
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))
         .route("/api/operations", post(new_operation))
         .route("/api/operations/{id}/messages", get(messages).post(say))
+        .route("/api/operations/{id}/tasks", get(tasks))
+        .route("/api/operations/{id}/merge/{ship}", post(fleet::merge))
+        .route("/api/permissions/{id}", post(fleet::decide))
+        .route("/api/hub/{tool}", post(fleet::hub))
         .route("/ws", get(ws))
         .fallback_service(ServeDir::new(ui))
         .with_state(app);
-    let addr = std::env::var("ADMIRALTY_ADDR").unwrap_or_else(|_| "127.0.0.1:7341".into());
-    println!("Admiralty on http://{addr}");
-    axum::serve(tokio::net::TcpListener::bind(&addr).await?, router).await?;
+    println!("Admiralty on http://{}", addr());
+    axum::serve(tokio::net::TcpListener::bind(addr()).await?, router).await?;
     Ok(())
+}
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let rt = || tokio::runtime::Runtime::new();
+    match args.get(1).map(String::as_str) {
+        Some("mcp") => { hub::run(args[2].parse()?, args[3].parse()?); Ok(()) }
+        Some("serve") => rt()?.block_on(serve()),
+        Some("window") => window::open(),
+        _ => {
+            // Daemon on a background runtime, window on the main thread (GTK wants it).
+            std::thread::spawn(move || { if let Err(e) = rt().unwrap().block_on(serve()) { eprintln!("daemon: {e}"); } });
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            window::open()
+        }
+    }
 }
