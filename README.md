@@ -14,7 +14,7 @@ Imperial Japanese Navy ship, in the role that ship held; each task is an operati
 - Permission requests appear in the chat with ✅/❌ and as desktop notifications.
 - Battleships and destroyers work in their own git worktree (~/.local/share/admiralty/worktrees); ⤵ merges.
 - ⏹ recalls a ship to port (stops her; she resumes on the next order).
-- Badges: class pictogram, naval rank (rises with completed orders), flagship. Cost per ship and per operation.
+- Badges: class icon, naval rank (rises with completed orders), flagship chrysanthemum.
 
 ## Fleet
 | Ship | Class | Role | Model |

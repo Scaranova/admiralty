@@ -57,7 +57,6 @@ form button{padding:0 16px}
 .pfp{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none;object-fit:cover}
 .bdg{display:inline-flex;align-items:center;gap:3px;font-size:10px;padding:0 5px;border-radius:4px;border:1px solid var(--line);color:var(--ink2);margin-left:5px;vertical-align:1px;white-space:nowrap}
 .bdg svg{width:12px;height:12px}.bdg.flag{border-color:var(--acc);color:#ff8f7f}.bdg.rank{border-color:#6b5a1e;color:var(--gold)}
-.cost{font-size:10px;color:var(--ink2);margin-left:4px}
 #mention{position:absolute;bottom:64px;left:16px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;display:none;min-width:220px;z-index:5}
 #mention div{padding:5px 10px;cursor:pointer;display:flex;gap:6px;align-items:center}#mention div.on,#mention div:hover{background:var(--panel)}
 main{position:relative}
@@ -84,7 +83,7 @@ main{position:relative}
   <h2>Operation orders</h2><div id="tasks"></div>
 </aside>
 <script>
-const S={ships:[],ops:[],states:{},wt:{},costs:{},service:{},cur:null,pendingDm:null,msgs:[]}
+const S={ships:[],ops:[],states:{},wt:{},service:{},cur:null,pendingDm:null,msgs:[]}
 const $=id=>document.getElementById(id)
 const ship=id=>S.ships.find(s=>String(s.id)===String(id))
 const ST={standby:'Standby',docked:'Docked',thinking:'Thinking',working:'In action',waiting:'Awaiting orders',error:'Damaged'}
@@ -113,9 +112,6 @@ const rank=s=>RANKS[Math.min(RANKS.length-1,(BASE[s.role]??3)+Math.floor((S.serv
 const badges=(s,full,compact,icons)=>!s.id?'':`<span class="bdg${icons?' ico':''}" title="${esc(s.class)}">${glyph(s.role)}${icons?'':full?esc(s.class):KIND[s.role]||''}</span>`
   +(compact?'':`<span class="bdg rank" title="Rank (orders completed: ${S.service[s.name]||0})">${rank(s)}</span>`)
   +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?`<span class="bdg flag${icons?' ico':''}" title="Flagship">${KIKU.replace('class="kiku"','class="kiku-s"')}${icons?'':' Flagship'}</span>`:'')
-const usd=v=>v>=0.01?`$${v.toFixed(2)}`:''
-const shipCost=(id,o)=>S.costs[`${id}:${o}`]||0
-const opCost=o=>Object.entries(S.costs).filter(([k])=>k.endsWith(':'+o)).reduce((a,[,v])=>a+v,0)
 const stOf=(s,op)=>S.states[`${s}:${op}`]||{state:'docked',detail:''}
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
 const api=(u,b)=>fetch(u,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json())
@@ -127,10 +123,10 @@ const pfp=(s,cls='pfp')=>s.id?img(s,'default',cls):`<div class="${cls}" style="b
 
 async function load(){const d=await api('/api/snapshot')
   S.ships=d.ships;S.ops=d.operations;S.states={};S.wt={}
-  S.service=d.service||{};S.costs={};(d.costs||[]).forEach(x=>S.costs[`${x.ship}:${x.op}`]=x.usd);d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
+  S.service=d.service||{};d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
   if(!$('wd').value)$('wd').value=d.home;side()}
 function side(){
-  $('ops').innerHTML=S.ops.filter(o=>o.kind==='op').map(o=>`<div class="item ${S.cur===o.id?'on':''}" data-op="${o.id}"># ${esc(o.name)}<span class="cost">${usd(opCost(o.id))}</span></div>`).join('')
+  $('ops').innerHTML=S.ops.filter(o=>o.kind==='op').map(o=>`<div class="item ${S.cur===o.id?'on':''}" data-op="${o.id}"># ${esc(o.name)}</div>`).join('')
   $('dms').innerHTML=S.ships.map(s=>{const o=S.ops.find(o=>o.kind==='dm'&&o.flagship===s.id)
     return `<div class="item ${o&&S.cur===o.id?'on':''}" data-dm="${s.id}">${pfp(s)}${s.name}<span style="margin-left:auto">${badges(s,false,true,true)}</span></div>`}).join('')
   document.querySelectorAll('[data-op]').forEach(e=>e.onclick=()=>open(+e.dataset.op))
@@ -146,7 +142,7 @@ function stage(){$('stage').className=(S.pendingDm||op()?.kind==='dm')?'dm':''
     ${img(s,st.state,'bust')}<b>${s.name}</b><div>${badges(s,true)}</div><div class="st">${ST[st.state]||st.state}${st.detail?' · '+esc(st.detail):''}</div></div>`}).join('')}
 function members(){const o=op()
   $('members').innerHTML=present().map(s=>{const st=stOf(s.id,S.cur).state,wt=S.wt[`${s.id}:${S.cur}`]
-    return `<div class="item">${pfp(s)}${s.name}${badges(s,false,true)}<span class="cost">${usd(shipCost(s.id,S.cur))}</span>
+    return `<div class="item">${pfp(s)}${s.name}${badges(s,false,true)}
       ${wt?`<button class="ghost" data-merge="${s.id}" title="Merge ${esc(wt)}">⤵</button>`:''}
       ${['thinking','working','waiting'].includes(st)?`<button class="ghost" data-recall="${s.id}" title="Recall to port (stop)">⏹</button>`:''}
       <span class="dot ${st}" style="margin-left:auto" title="${ST[st]}"></span></div>`}).join('')
@@ -197,7 +193,6 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
   ws.onmessage=e=>{const v=JSON.parse(e.data)
     if(v.kind==='operations')return load()
     if(v.kind==='reload'&&v.op===S.cur)return open(S.cur)
-    if(v.kind==='cost'){S.costs[`${v.ship}:${v.op}`]=v.usd;side();if(v.op===S.cur)members()}
     if(v.kind==='state'){S.states[`${v.ship}:${v.op}`]=v;if(v.op===S.cur){stage();members()}}
     if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){m.body=v.body;document.querySelector(`[data-id="${v.id}"]`).outerHTML=render(m)}}
     if(v.kind==='message'&&v.message.op===S.cur){S.msgs.push(v.message);$('log').insertAdjacentHTML('beforeend',render(v.message));$('log').scrollTop=1e9
