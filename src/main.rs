@@ -234,16 +234,32 @@ pub async fn order_from(app: Arc<App>, op: i64, text: String, from: &str) -> Res
     Ok(())
 }
 
-/// Clear: stop the operation's ships and forget its conversation (messages, orders, sessions).
-async fn clear(State(app): S, Path(op): Path<i64>) -> R {
-    let ships = app.db.lock().await.session_ships(op).map_err(err)?;
-    for s in ships {
+/// Delete: stop the operation's ships and remove it with its conversation.
+/// Worktrees and their branches are kept: committed work is never thrown away here.
+async fn delete(State(app): S, Path(op): Path<i64>) -> R {
+    stop_ships(&app, op).await.map_err(err)?;
+    app.db.lock().await.delete_operation(op).map_err(err)?;
+    app.worktrees.lock().unwrap().retain(|k, _| k.1 != op);
+    app.emit(json!({"kind": "operations"}));
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
+    let ships = app.db.lock().await.session_ships(op)?;
+    let running: Vec<i64> = app.procs.lock().await.keys().filter(|k| k.1 == op).map(|k| k.0).collect();
+    for s in ships.into_iter().chain(running) {
         let pid = app.pids.lock().unwrap().remove(&(s, op));
         if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
         app.procs.lock().await.remove(&(s, op));
         app.states.lock().unwrap().remove(&(s, op));
         app.costs.lock().unwrap().remove(&(s, op));
     }
+    Ok(())
+}
+
+/// Clear: stop the operation's ships and forget its conversation (messages, orders, sessions).
+async fn clear(State(app): S, Path(op): Path<i64>) -> R {
+    stop_ships(&app, op).await.map_err(err)?;
     app.db.lock().await.clear_operation(op).map_err(err)?;
     app.chatter.lock().await.remove(&op);
     app.post(op, "system", "text", "🧹 Log cleared: the ships start this operation afresh.").await;
@@ -313,6 +329,7 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/permissions/{id}", post(fleet::decide))
         .route("/api/operations/{id}/recall/{ship}", post(recall))
         .route("/api/operations/{id}/clear", post(clear))
+        .route("/api/operations/{id}/delete", post(delete))
         .route("/api/operations/{id}/compact", post(compact))
         .route("/api/hub/{tool}", post(fleet::hub))
         .route("/ws", get(ws))

@@ -142,6 +142,12 @@ impl Db {
         Ok(())
     }
 
+    pub fn delete_operation(&self, op: i64) -> Result<()> {
+        self.clear_operation(op)?;
+        self.0.execute("DELETE FROM operations WHERE id=?", [op])?;
+        Ok(())
+    }
+
     pub fn set_operation_status(&self, id: i64, status: &str) -> Result<()> {
         self.0.execute("UPDATE operations SET status=? WHERE id=?", params![status, id])?;
         Ok(())

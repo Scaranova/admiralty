@@ -18,17 +18,19 @@ h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2
 main{display:flex;flex-direction:column;min-width:0}
 header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
 #stage{display:flex;gap:12px;padding:12px 16px 26px;border-bottom:1px solid var(--line);position:relative;background:var(--waves) repeat-x left bottom/240px 22px,linear-gradient(#24365a 0%,#1a2b48 55%,#0f3150 56%,#0b2540 100%);overflow-x:auto;min-height:130px}
-.card{width:132px;height:188px;border-radius:10px;background:var(--panel2);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:8px;flex:none;overflow:hidden}
-#stage.dm{justify-content:center;padding-bottom:34px}
-#stage.dm .card{width:auto;height:auto;background:none;outline:none;padding:0;gap:4px}
-#stage.dm .bust{width:230px;border-radius:0;margin-bottom:2px;background:none!important;filter:drop-shadow(0 8px 14px rgba(0,0,0,.45))}
-#stage.dm .card b{font-size:16px;text-shadow:0 1px 3px #000}
-#stage.dm .card .st{font-size:12px;color:#cfd8ea;text-shadow:0 1px 3px #000}
-.bust{width:70%;aspect-ratio:1;border-radius:50% 50% 12px 12px;margin-bottom:6px;object-fit:cover;object-position:top;transition:transform .3s}
-#stage.dm .bust{width:60%}
-.card .st{font-size:11px;color:var(--ink2);text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;flex:none;width:150px}
+.bust{width:130px;aspect-ratio:1;object-fit:cover;object-position:top;background:none!important;filter:drop-shadow(0 6px 10px rgba(0,0,0,.45));transition:transform .3s}
+.bust.none{background:var(--c)!important;border-radius:50% 50% 12px 12px;width:90px;filter:none}
+.card b{font-size:14px;text-shadow:0 1px 3px #000}
+.card .st{font-size:11px;color:#cfd8ea;text-shadow:0 1px 3px #000;text-align:center;max-width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#stage{justify-content:center;padding-bottom:30px}
+#stage.dm .card{width:auto}
+#stage.dm .bust{width:230px}
+#stage.dm .bust.none{width:150px}
+#stage.dm .card b{font-size:16px}
+#stage.dm .card .st{font-size:12px;max-width:none}
 .card.thinking .bust{animation:bob 1.4s ease-in-out infinite}.card.working .bust{animation:bob .6s ease-in-out infinite}
-.card.waiting{outline:2px solid #ffae42}.card.error{outline:2px solid #ff5b5b}
+.card.waiting .bust{filter:drop-shadow(0 0 8px #ffae42)}.card.error .bust{filter:drop-shadow(0 0 8px #ff5b5b)}
 @keyframes bob{50%{transform:translateY(-4px)}}
 @keyframes swell{to{background-position:240px bottom,0 0}}
 #stage{animation:swell 14s linear infinite}
@@ -56,7 +58,7 @@ button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:4px 1
 button.ghost{background:var(--panel);border:1px solid var(--line);color:var(--ink)}
 form button{padding:0 16px}
 .dot{width:9px;height:9px;border-radius:50%;flex:none}
-.standby,.docked{background:#5b6782}.thinking{background:#a06bff}.working{background:#4f8cff}.waiting{background:#ffae42}.error{background:#ff5b5b}
+.dot.standby,.dot.docked{background:#5b6782}.dot.thinking{background:#a06bff}.dot.working{background:#4f8cff}.dot.waiting{background:#ffae42}.dot.error{background:#ff5b5b}
 .pfp{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none;object-fit:cover}
 .bdg{display:inline-flex;align-items:center;gap:3px;font-size:10px;padding:0 5px;border-radius:4px;border:1px solid var(--line);color:var(--ink2);margin-left:5px;vertical-align:1px;white-space:nowrap}
 .bdg svg{width:12px;height:12px}.bdg.flag{border-color:var(--acc);color:#ff8f7f}.bdg.rank{border-color:#6b5a1e;color:var(--gold)}
@@ -75,7 +77,7 @@ main{position:relative}
   <p id="wg" hidden style="font-size:10px;color:var(--ink2);margin-top:20px">Class icons: World of Warships © Wargaming. This work is unofficial and is not endorsed by Wargaming.</p>
 </aside>
 <main>
-  <header><span id="title">Naval base — awaiting orders</span><span id="tools" hidden style="float:right;display:flex;gap:6px"><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays">🗜 Compact</button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context">🧹 Clear</button></span></header>
+  <header><span id="title">Naval base — awaiting orders</span><span id="tools" hidden style="float:right;display:flex;gap:6px"><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays">🗜 Compact</button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context">🧹 Clear</button><button class="ghost" id="del" title="Delete this channel">🗑 Delete</button></span></header>
   <div id="stage"></div>
   <div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div>
   <div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship)"></textarea><button>Send</button></form>
@@ -120,8 +122,8 @@ const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const api=(u,b)=>fetch(u,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json())
 // Portraits: ui/portraits/<name>/<state>.png, then default.png, then a coloured silhouette.
 function img(s,state,cls){const n=s.name.toLowerCase()
-  return `<img class="${cls}" src="portraits/${n}/${state}.png" style="background:${s.color}"
-    onerror="if(!this.dataset.f){this.dataset.f=1;this.src='portraits/${n}/default.png'}else{this.onerror=null;this.src='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEAAAAALAAAAAABAAEAAAIBRAA7'}" alt="">`}
+  return `<img class="${cls}" src="portraits/${n}/${state}.png" style="background:${s.color};--c:${s.color}"
+    onerror="if(!this.dataset.f){this.dataset.f=1;this.src='portraits/${n}/default.png'}else{this.onerror=null;this.classList.add('none');this.src='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEAAAAALAAAAAABAAEAAAIBRAA7'}" alt="">`}
 const pfp=(s,cls='pfp')=>s.id?img(s,'default',cls):`<div class="${cls}" style="background:${s.color}">${s.name[0]}</div>`
 
 async function load(){const d=await api('/api/snapshot')
@@ -195,6 +197,8 @@ function pick(i){const t=$('t'),pos=t.selectionStart,before=t.value.slice(0,pos)
   t.value=before+t.value.slice(pos);t.selectionStart=t.selectionEnd=before.length;menu=[];$('mention').style.display='none';t.focus()}
 $('mention').onmousedown=e=>{const d=e.target.closest('[data-pick]');if(d){e.preventDefault();pick(+d.dataset.pick)}}
 $('t').oninput=showMenu
+$('del').onclick=async()=>{const o=op();if(!o||!confirm(`Delete ${o.kind==='dm'?'this direct line':'#'+o.name}? Its messages and orders are lost; git branches are kept.`))return
+  await api(`/api/operations/${o.id}/delete`,{});S.cur=null;$('newop').onclick()}
 $('compact').onclick=()=>S.cur&&api(`/api/operations/${S.cur}/compact`,{})
 $('clear').onclick=()=>{if(S.cur&&confirm('Clear this conversation? Messages, orders and the ships\' context are forgotten.'))api(`/api/operations/${S.cur}/clear`,{})}
 $('t').onkeydown=e=>{if(menu.length){if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();sel=(sel+(e.key==='ArrowDown'?1:menu.length-1))%menu.length
