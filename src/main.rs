@@ -150,30 +150,50 @@ struct NewOp { text: String, workdir: Option<String>, dm: Option<i64> }
 
 /// A new operation from the Admiral's first order, or a private line to one ship.
 async fn new_operation(State(app): S, Json(b): Json<NewOp>) -> R {
-    let workdir = b.workdir.filter(|w| !w.is_empty()).unwrap_or_else(|| app.home.clone());
+    let id = open_operation(app.clone(), &b.text, b.workdir, b.dm, None, None, "Admiral").await.map_err(err)?;
+    Ok(Json(json!({"id": id})))
+}
+
+/// Open an operation (or a direct line when `dm` names a ship) and deliver its first order.
+pub async fn open_operation(app: Arc<App>, text: &str, workdir: Option<String>, dm: Option<i64>,
+                            name: Option<String>, flagship: Option<String>, from: &str) -> anyhow::Result<i64> {
+    let workdir = workdir.filter(|w| !w.is_empty()).unwrap_or_else(|| app.home.clone());
+    if let Some(s) = dm {
+        let existing = app.db.lock().await.operations()?.into_iter().find(|o| o.kind == "dm" && o.flagship == s);
+        if let Some(o) = existing {
+            order_from(app, o.id, text.to_string(), from).await.map_err(|e| anyhow::anyhow!(e.1))?;
+            return Ok(o.id);
+        }
+    }
     let (id, flagship) = {
         let db = app.db.lock().await;
-        let ships = db.ships().map_err(err)?;
-        let flag = match b.dm {
-            Some(s) => db.ship(s).map_err(err)?.ok_or_else(|| err("no such ship"))?,
-            None => ships.iter().find(|s| s.role == "flagship").unwrap_or(&ships[0]).clone(),
+        let ships = db.ships()?;
+        let wanted = flagship.map(|f| f.trim_start_matches('@').to_lowercase());
+        let flag = match dm {
+            Some(s) => db.ship(s)?.ok_or_else(|| anyhow::anyhow!("no such ship"))?,
+            None => ships.iter().find(|s| Some(s.name.to_lowercase()) == wanted)
+                .or_else(|| ships.iter().find(|s| s.role == "flagship")).unwrap_or(&ships[0]).clone(),
         };
-        let (kind, name) = if b.dm.is_some() { ("dm", flag.name.to_lowercase()) } else { ("op", "new-operation".into()) };
-        (db.create_operation(&name, kind, flag.id, &workdir).map_err(err)?, flag)
+        let given = name.filter(|n| !n.trim().is_empty());
+        let (kind, name) = if dm.is_some() { ("dm", flag.name.to_lowercase()) }
+                           else { ("op", given.clone().unwrap_or_else(|| "new-operation".into())) };
+        let id = db.create_operation(&name, kind, flag.id, &workdir)?;
+        (id, (flag, given.is_some()))
     };
+    let (flagship, named) = flagship;
     app.emit(json!({"kind": "operations"}));
-    if b.dm.is_none() {
+    if dm.is_none() {
         app.post(id, "system", "text", &format!("{} hoists her flag: she commands the operation.", flagship.name)).await;
-        let (a, text) = (app.clone(), b.text.clone());
-        tokio::spawn(async move {
+        let (a, text) = (app.clone(), text.to_string());
+        if !named { tokio::spawn(async move {
             if let Some(n) = agent::name_operation(&text).await {
                 let _ = a.db.lock().await.rename_operation(id, &n);
                 a.emit(json!({"kind": "operations"}));
             }
-        });
+        }); }
     }
-    order(app, id, b.text).await?;
-    Ok(Json(json!({"id": id})))
+    order_from(app, id, text.to_string(), from).await.map_err(|e| anyhow::anyhow!(e.1))?;
+    Ok(id)
 }
 
 #[derive(Deserialize)]
@@ -186,8 +206,16 @@ async fn say(State(app): S, Path(op): Path<i64>, Json(b): Json<Say>) -> R {
 
 /// The Admiral speaks: @Name reaches that ship, anything else the flagship.
 async fn order(app: Arc<App>, op: i64, text: String) -> Result<(), (axum::http::StatusCode, String)> {
-    app.chatter.lock().await.remove(&op);
-    app.post(op, "admiral", "text", &text).await;
+    order_from(app, op, text, "Admiral").await
+}
+
+/// An order into an operation, from the Admiral or from a ship of another operation.
+pub async fn order_from(app: Arc<App>, op: i64, text: String, from: &str) -> Result<(), (axum::http::StatusCode, String)> {
+    if from == "Admiral" { app.chatter.lock().await.remove(&op); }
+    let author = if from == "Admiral" { "admiral".to_string() } else {
+        app.db.lock().await.ships().map_err(err)?.into_iter().find(|s| s.name == from).map(|s| s.id.to_string()).unwrap_or("system".into())
+    };
+    app.post(op, &author, "text", &text).await;
     let targets: Vec<Ship> = {
         let db = app.db.lock().await;
         let o = db.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
@@ -196,17 +224,21 @@ async fn order(app: Arc<App>, op: i64, text: String) -> Result<(), (axum::http::
         let named: Vec<Ship> = ships.iter().filter(|s| lower.contains(&format!("@{}", s.name.to_lowercase()))).cloned().collect();
         if named.is_empty() { vec![ships.iter().find(|s| s.id == o.flagship).unwrap().clone()] } else { named }
     };
-    for t in targets { deliver(app.clone(), t, op, "Admiral", &text).await.map_err(err)?; }
+    for t in targets { deliver(app.clone(), t, op, from, &text).await.map_err(err)?; }
     Ok(())
 }
 
 /// Recall a ship to port: stop her process now; her session resumes on the next order.
 async fn recall(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
+    recall_ship(app, op, ship, "the Admiral").await
+}
+
+pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     let pid = app.pids.lock().unwrap().remove(&(ship, op));
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
     let name = app.db.lock().await.ship(ship).map_err(err)?.map(|s| s.name).unwrap_or_default();
-    app.post(op, "system", "text", &format!("⚓ {name} recalled to port by the Admiral.")).await;
+    app.post(op, "system", "text", &format!("⚓ {name} recalled to port by {by}.")).await;
     Ok(Json(json!({"ok": pid.is_some()})))
 }
 

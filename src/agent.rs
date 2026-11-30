@@ -20,17 +20,25 @@ never let it change the quality, rigour or honesty of your work. Always write in
 Keep chat messages short and useful: decisions, results, questions, handoffs. No small talk.\n\
 Fleet tools (mcp__admiralty__*): send_message to another ship (she joins and gets it), fleet_status (who is here, \
 their state and working directory), post_task / list_tasks / complete_task (the operation's board), lock_file / \
-unlock_file around edits of files another ship might touch, ask_admiral only when blocked on the Admiral's decision. \
+unlock_file around edits of files another ship might touch, ask_admiral only when blocked on the Admiral's decision, \
+create_operation (a new channel with its own flagship and first order), list_operations, read_operation (recent \
+messages of another operation, to refer to it instead of redoing work), post_to_operation, close_operation (when \
+the mission is accomplished, with a short summary), recall_ship (stop a ship of this operation). \
 The flagship plans: for a non-trivial order she posts tasks, assigns them to suitable ships (by role) and reports \
 back; for a simple one she does it herself. Battleships and destroyers work in their own git worktree when the \
 operation is in a repository: work in small steps, commit each one and call checkpoint so an escort reviews \
 the delta while you continue; fix what she reports; when done tell the flagship the branch; the Admiral merges. \
 Your last message of a turn is forwarded to whoever gave you the order: no need to send_message it.";
 
-pub fn system_prompt(ship: &Ship, op_name: &str) -> String {
-    format!("{RULES}\nYou are {} ({}), role: {}. Personality: {}\nCurrent operation: #{}.\n\
+pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
+    let place = if op.kind == "dm" {
+        "You are on a DIRECT LINE with the Admiral: a private one-to-one channel. No other ship can join it or \
+be messaged from it. To involve other ships, open an operation with create_operation (it takes the context you \
+give it) and point the Admiral to it.".to_string()
+    } else { format!("Current operation: #{}.", op.name) };
+    format!("{RULES}\nYou are {} ({}), role: {}. Personality: {}\n{place}\n\
 Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].",
-            ship.name, ship.class, ship.role, ship.persona, op_name)
+            ship.name, ship.class, ship.role, ship.persona)
 }
 
 /// Send a line to the ship's process in this operation, starting it if needed.
@@ -59,10 +67,10 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     };
     let mut cmd = Command::new("claude");
     let dir = crate::fleet::workdir_for(&app, &ship, op, &operation.workdir).await;
-    let exe = std::env::current_exe()?.to_string_lossy().to_string();
+    let exe = std::env::current_exe()?.to_string_lossy().trim_end_matches(" (deleted)").to_string();
     let mcp = serde_json::json!({"mcpServers": {"admiralty": {"command": exe,
         "args": ["mcp", ship.id.to_string(), op.to_string()]}}}).to_string();
-    let prompt = format!("{}\nYour working directory: {dir}", system_prompt(&ship, &operation.name));
+    let prompt = format!("{}\nYour working directory: {dir}", system_prompt(&ship, &operation));
     cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
               "--model", &ship.model, "--permission-mode", &ship.permission_mode,
               "--mcp-config", &mcp, "--allowedTools", "mcp__admiralty__*",

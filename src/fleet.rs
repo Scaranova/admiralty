@@ -20,10 +20,23 @@ async fn ship_by_name(app: &App, name: &str) -> Option<crate::db::Ship> {
     app.db.lock().await.ships().ok()?.into_iter().find(|x| x.name.to_lowercase() == n)
 }
 
+async fn is_direct_line(app: &App, op: i64) -> bool {
+    app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.kind == "dm")
+}
+
+fn find_op(db: &crate::db::Db, name: &str) -> Option<crate::db::Operation> {
+    let n = name.trim().trim_start_matches('#').to_lowercase();
+    db.operations().ok()?.into_iter().find(|o| o.name.to_lowercase() == n)
+}
+
 pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) -> R {
     let (ship, op) = (i(&b, "ship"), i(&b, "op"));
     let me = app.db.lock().await.ship(ship).map_err(err)?.ok_or_else(|| err("unknown ship"))?;
     let r = match tool.as_str() {
+        "send_message" | "post_task" if is_direct_line(&app, op).await
+            && (tool == "send_message" || !s(&b, "assignee").is_empty() && !s(&b, "assignee").eq_ignore_ascii_case(&me.name)) => {
+            json!({"error": "this is a direct line with the Admiral: no other ship can join it. Use create_operation to involve other ships."})
+        }
         "send_message" => {
             let to = ship_by_name(&app, s(&b, "to")).await.ok_or_else(|| err("no such ship in the fleet"))?;
             if to.id == ship { return Ok(Json(json!({"error": "you cannot message yourself"}))); }
@@ -85,6 +98,48 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             json!({"ok": true, "note": "The Admiral's answer will arrive as a message. End your turn now."})
         }
         "checkpoint" => return checkpoint(app, me, op, s(&b, "summary")).await,
+        "create_operation" => {
+            let id = crate::open_operation(app.clone(), s(&b, "order"), b["workdir"].as_str().map(String::from), None,
+                b["name"].as_str().map(String::from), b["flagship"].as_str().map(String::from), &me.name).await.map_err(err)?;
+            let name = app.db.lock().await.operation(id).map_err(err)?.map(|o| o.name).unwrap_or_default();
+            app.post(op, "system", "text", &format!("🚩 {} opened #{name}.", me.name)).await;
+            json!({"id": id, "name": name, "note": "The operation's channel name may be refined in a few seconds."})
+        }
+        "list_operations" => json!(app.db.lock().await.operations().map_err(err)?.into_iter()
+            .map(|o| json!({"name": o.name, "kind": o.kind, "status": o.status})).collect::<Vec<_>>()),
+        "read_operation" => {
+            let db = app.db.lock().await;
+            let o = find_op(&db, s(&b, "name")).ok_or_else(|| err("no such operation"))?;
+            if o.kind == "dm" && o.flagship != ship { return Err(err("direct lines are private")); }
+            let ships = db.ships().map_err(err)?;
+            let last = b["last"].as_u64().unwrap_or(20).min(60) as usize;
+            let msgs = db.messages(o.id).map_err(err)?;
+            let texts: Vec<_> = msgs.iter().filter(|m| m.kind == "text").collect();
+            let tail: Vec<String> = texts[texts.len().saturating_sub(last)..].iter().map(|m| {
+                let who = ships.iter().find(|x| x.id.to_string() == m.author).map(|x| x.name.clone())
+                    .unwrap_or_else(|| m.author.clone());
+                format!("[{who}] {}", m.body.chars().take(600).collect::<String>())
+            }).collect();
+            json!({"operation": o.name, "status": o.status, "messages": tail})
+        }
+        "post_to_operation" => {
+            let o = find_op(&*app.db.lock().await, s(&b, "name")).ok_or_else(|| err("no such operation"))?;
+            if o.kind == "dm" { return Err(err("direct lines are private")); }
+            if !app.allow_chatter(o.id).await { return Ok(Json(json!({"error": "message limit reached there"}))); }
+            crate::order_from(app.clone(), o.id, s(&b, "text").to_string(), &me.name).await?;
+            json!({"ok": true})
+        }
+        "close_operation" => {
+            app.db.lock().await.set_operation_status(op, "done").map_err(err)?;
+            app.post(op, "system", "text", &format!("🏁 Mission accomplished — {}: {}", me.name, s(&b, "summary"))).await;
+            app.emit(json!({"kind": "operations"}));
+            notify("Mission accomplished", s(&b, "summary"));
+            json!({"ok": true})
+        }
+        "recall_ship" => {
+            let target = ship_by_name(&app, s(&b, "name")).await.ok_or_else(|| err("no such ship"))?;
+            return crate::recall_ship(app.clone(), op, target.id, &me.name).await;
+        }
         "approve" => return approve(app, me, op, b).await,
         _ => return Err(err("unknown tool")),
     };

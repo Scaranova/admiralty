@@ -19,7 +19,11 @@ main{display:flex;flex-direction:column;min-width:0}
 header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
 #stage{display:flex;gap:12px;padding:12px 16px 26px;border-bottom:1px solid var(--line);position:relative;background:var(--waves) repeat-x left bottom/240px 22px,linear-gradient(#24365a 0%,#1a2b48 55%,#0f3150 56%,#0b2540 100%);overflow-x:auto;min-height:130px}
 .card{width:132px;height:188px;border-radius:10px;background:var(--panel2);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:8px;flex:none;overflow:hidden}
-#stage.dm .card{width:280px;height:300px}
+#stage.dm{justify-content:center;padding-bottom:34px}
+#stage.dm .card{width:auto;height:auto;background:none;outline:none;padding:0;gap:4px}
+#stage.dm .bust{width:230px;border-radius:0;margin-bottom:2px;background:none!important;filter:drop-shadow(0 8px 14px rgba(0,0,0,.45))}
+#stage.dm .card b{font-size:16px;text-shadow:0 1px 3px #000}
+#stage.dm .card .st{font-size:12px;color:#cfd8ea;text-shadow:0 1px 3px #000}
 .bust{width:70%;aspect-ratio:1;border-radius:50% 50% 12px 12px;margin-bottom:6px;object-fit:cover;object-position:top;transition:transform .3s}
 #stage.dm .bust{width:60%}
 .card .st{font-size:11px;color:var(--ink2);text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -29,6 +33,7 @@ header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
 @keyframes swell{to{background-position:240px bottom,0 0}}
 #stage{animation:swell 14s linear infinite}
 .kiku{width:22px;height:22px;vertical-align:-5px;margin-right:6px}
+.bdg.ico{border:0;padding:0 2px}
 .kiku-s{width:13px;height:13px;vertical-align:-2px}
 #log::before{content:"";position:fixed;inset:auto 260px 0 250px;height:140px;pointer-events:none;opacity:.12;
   background:var(--waves) repeat-x left bottom/360px 40px}
@@ -105,9 +110,9 @@ const KIND={destroyer:'DD',escort:'CA/CL',battleship:'BB',flagship:'BB',carrier:
 const RANKS=['Ensign','Lieutenant (jg)','Lieutenant','Lt. Commander','Commander','Captain','Rear Admiral','Vice Admiral','Admiral']
 const BASE={destroyer:3,escort:4,battleship:5,carrier:5,flagship:7}
 const rank=s=>RANKS[Math.min(RANKS.length-1,(BASE[s.role]??3)+Math.floor((S.service[s.name]||0)/5))]
-const badges=(s,full,compact)=>!s.id?'':`<span class="bdg" title="${esc(s.class)}">${glyph(s.role)}${full?esc(s.class):KIND[s.role]||''}</span>`
+const badges=(s,full,compact,icons)=>!s.id?'':`<span class="bdg${icons?' ico':''}" title="${esc(s.class)}">${glyph(s.role)}${icons?'':full?esc(s.class):KIND[s.role]||''}</span>`
   +(compact?'':`<span class="bdg rank" title="Rank (orders completed: ${S.service[s.name]||0})">${rank(s)}</span>`)
-  +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?`<span class="bdg flag" title="Flagship">${KIKU.replace('class="kiku"','class="kiku-s"')} Flagship</span>`:'')
+  +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?`<span class="bdg flag${icons?' ico':''}" title="Flagship">${KIKU.replace('class="kiku"','class="kiku-s"')}${icons?'':' Flagship'}</span>`:'')
 const usd=v=>v>=0.01?`$${v.toFixed(2)}`:''
 const shipCost=(id,o)=>S.costs[`${id}:${o}`]||0
 const opCost=o=>Object.entries(S.costs).filter(([k])=>k.endsWith(':'+o)).reduce((a,[,v])=>a+v,0)
@@ -127,7 +132,7 @@ async function load(){const d=await api('/api/snapshot')
 function side(){
   $('ops').innerHTML=S.ops.filter(o=>o.kind==='op').map(o=>`<div class="item ${S.cur===o.id?'on':''}" data-op="${o.id}"># ${esc(o.name)}<span class="cost">${usd(opCost(o.id))}</span></div>`).join('')
   $('dms').innerHTML=S.ships.map(s=>{const o=S.ops.find(o=>o.kind==='dm'&&o.flagship===s.id)
-    return `<div class="item ${o&&S.cur===o.id?'on':''}" data-dm="${s.id}">${pfp(s)}${s.name}${badges(s,false,true)}</div>`}).join('')
+    return `<div class="item ${o&&S.cur===o.id?'on':''}" data-dm="${s.id}">${pfp(s)}${s.name}<span style="margin-left:auto">${badges(s,false,true,true)}</span></div>`}).join('')
   document.querySelectorAll('[data-op]').forEach(e=>e.onclick=()=>open(+e.dataset.op))
   document.querySelectorAll('[data-dm]').forEach(e=>e.onclick=()=>{const id=+e.dataset.dm,o=S.ops.find(o=>o.kind==='dm'&&o.flagship===id)
     if(o)open(o.id);else{S.cur=null;S.pendingDm=id;$('title').textContent='Direct line — '+ship(id).name;$('log').innerHTML='';S.msgs=[];refresh()}})}

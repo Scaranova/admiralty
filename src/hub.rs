@@ -40,6 +40,18 @@ fn tools() -> Value {
          "inputSchema": s(json!({"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}), &["question"])},
         {"name": "checkpoint", "description": "After each meaningful step you COMMITTED in your worktree: an escort reviews just the new commits (the delta since your last checkpoint) and sends you her findings. Keep steps small.",
          "inputSchema": s(json!({"summary": {"type": "string"}}), &["summary"])},
+        {"name": "create_operation", "description": "Open a new operation (channel) and give its first order. The flagship defaults to Nagato; ships named with @Name in the order are called in. Give all the context the new operation needs. Returns its name.",
+         "inputSchema": s(json!({"order": {"type": "string"}, "name": {"type": "string", "description": "kebab-case, optional"},
+                                 "flagship": {"type": "string"}, "workdir": {"type": "string"}}), &["order"])},
+        {"name": "list_operations", "description": "All operations and direct lines, with their status.", "inputSchema": s(json!({}), &[])},
+        {"name": "read_operation", "description": "The last messages of another operation (by name), to refer to it.",
+         "inputSchema": s(json!({"name": {"type": "string"}, "last": {"type": "integer"}}), &["name"])},
+        {"name": "post_to_operation", "description": "Post a message into another operation; it reaches that operation's flagship, or the ships @mentioned in it.",
+         "inputSchema": s(json!({"name": {"type": "string"}, "text": {"type": "string"}}), &["name", "text"])},
+        {"name": "close_operation", "description": "Mark this operation as accomplished, with a short summary for the Admiral.",
+         "inputSchema": s(json!({"summary": {"type": "string"}}), &["summary"])},
+        {"name": "recall_ship", "description": "Stop a ship of this operation (she keeps her session and resumes on her next order).",
+         "inputSchema": s(json!({"name": {"type": "string"}}), &["name"])},
         {"name": "approve", "description": "Permission prompt (called by Claude Code, not by you).",
          "inputSchema": s(json!({"tool_name": {"type": "string"}, "input": {"type": "object"}}), &["tool_name"])}
     ])

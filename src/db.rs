@@ -127,6 +127,11 @@ impl Db {
         Ok(self.0.last_insert_rowid())
     }
 
+    pub fn set_operation_status(&self, id: i64, status: &str) -> Result<()> {
+        self.0.execute("UPDATE operations SET status=? WHERE id=?", params![status, id])?;
+        Ok(())
+    }
+
     pub fn rename_operation(&self, id: i64, name: &str) -> Result<()> {
         self.0.execute("UPDATE operations SET name=? WHERE id=?", params![name, id])?;
         Ok(())
