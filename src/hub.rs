@@ -48,7 +48,7 @@ fn tools() -> Value {
          "inputSchema": s(json!({"name": {"type": "string"}, "last": {"type": "integer"}}), &["name"])},
         {"name": "post_to_operation", "description": "Post a message into another operation; it reaches that operation's flagship, or the ships @mentioned in it.",
          "inputSchema": s(json!({"name": {"type": "string"}, "text": {"type": "string"}}), &["name", "text"])},
-        {"name": "close_operation", "description": "Mark an operation as accomplished (this one, or another by name), with a short summary.",
+        {"name": "close_operation", "description": "Close an operation (this one, or another by name): it is marked accomplished and leaves the channel list. Use it for \"close\" orders.",
          "inputSchema": s(json!({"summary": {"type": "string"}, "name": {"type": "string"}}), &["summary"])},
         {"name": "delete_operation", "description": "Delete an operation by name: its ships stop, its messages and orders are removed (git branches are kept). Only on the Admiral's order.",
          "inputSchema": s(json!({"name": {"type": "string"}}), &["name"])},
