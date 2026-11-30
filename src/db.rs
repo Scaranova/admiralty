@@ -48,16 +48,33 @@ CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, op INTEGER, author T
 CREATE TABLE IF NOT EXISTS sessions(ship INTEGER, op INTEGER, session_id TEXT, PRIMARY KEY(ship, op));
 ";
 
-// Original ship girls; personas only colour the tone, never the work.
-const SEED: &[(&str, &str, &str, &str, &str)] = &[
-    ("Aoi", "Light cruiser", "flagship",
-     "Calm, organised fleet leader. Plans the operation, assigns sorties, reports to the Admiral.", "#4f8cff"),
-    ("Kaede", "Destroyer", "scout",
-     "Quick and curious. Explores the code, reads docs, gathers intel before anyone acts.", "#ff7a59"),
-    ("Shirane", "Battleship", "developer",
-     "Steady and thorough. Does the heavy implementation work and keeps changes clean.", "#9b6bff"),
-    ("Mio", "Repair ship", "reviewer",
-     "Careful and kind. Runs the tests, reviews diffs, patches what is broken.", "#3fbf8f"),
+// The fleet: real WWII Imperial Japanese Navy ships, in the roles they held.
+// Personas are our own and only colour the tone, never the work.
+// (name, class, role, persona, colour, model)
+const SEED: &[(&str, &str, &str, &str, &str, &str)] = &[
+    ("Nagato", "Battleship", "flagship",
+     "Combined Fleet flagship. Composed and decisive: plans the operation, splits it into sorties, assigns them, reports to the Admiral.",
+     "#c0392b", "opus"),
+    ("Yamato", "Battleship", "battleship",
+     "Main force. Quiet strength; takes the heaviest implementation work and sees it through. Can lead in the flagship's stead.",
+     "#8e44ad", "opus"),
+    ("Musashi", "Battleship", "battleship",
+     "Main force. Bold and tireless; large refactors and long builds.", "#6c3483", "sonnet"),
+    ("Mutsu", "Battleship", "battleship",
+     "Main force. Steady partner of Nagato; solid, careful implementation.", "#a93226", "sonnet"),
+    ("Takao", "Heavy cruiser", "escort",
+     "Escort. Sharp-eyed; reviews the main force's changes and hunts bugs.", "#2e86c1", "sonnet"),
+    ("Yahagi", "Light cruiser", "escort",
+     "Escort. Leads the destroyers; runs the tests and checks nothing broke.", "#1abc9c", "sonnet"),
+    ("Yukikaze", "Destroyer", "destroyer",
+     "Destroyer. Lucky and quick; scouting, quick lookups, small fixes.", "#5dade2", "haiku"),
+    ("Shimakaze", "Destroyer", "destroyer",
+     "Destroyer. The fastest; fetches information and runs short errands.", "#48c9b0", "haiku"),
+    ("Akagi", "Aircraft carrier", "carrier",
+     "Carrier. Called in for hard problems needing deep reasoning: design, root causes, tricky algorithms.",
+     "#d35400", "claude-fable-5-2"),
+    ("Zuikaku", "Aircraft carrier", "carrier",
+     "Carrier. Deep reasoning reinforcement; long investigations and second opinions.", "#e67e22", "claude-fable-5-2"),
 ];
 
 impl Db {
@@ -66,10 +83,10 @@ impl Db {
         c.execute_batch(SCHEMA)?;
         let n: i64 = c.query_row("SELECT COUNT(*) FROM ships", [], |r| r.get(0))?;
         if n == 0 {
-            for (name, class, role, persona, color) in SEED {
+            for (name, class, role, persona, color, model) in SEED {
                 c.execute("INSERT INTO ships(name,class,role,persona,color,model,permission_mode)
-                           VALUES(?,?,?,?,?,'sonnet','acceptEdits')",
-                          params![name, class, role, persona, color])?;
+                           VALUES(?,?,?,?,?,?,'acceptEdits')",
+                          params![name, class, role, persona, color, model])?;
             }
         }
         Ok(Self(c))
