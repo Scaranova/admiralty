@@ -116,7 +116,7 @@ pub fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str)
             (joined, if from == "Admiral" { flag } else { from.clone() })
         };
         if !joined {
-            app.post(op, "system", "text", &format!("{caller} calls in {} ({}) as reinforcement.", to.name, to.class.to_lowercase())).await;
+            app.post(op, "system", "text", &format!("@{caller} calls in @{} ({}) as reinforcement.", to.name, to.class.to_lowercase())).await;
         }
         agent::send(app, to, op, &from, &text).await
     })

@@ -48,6 +48,7 @@ header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
 .md code{background:var(--panel2);border-radius:4px;padding:0 4px;font-size:.92em}
 .md pre{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:8px;overflow:auto;font-size:12px;margin:4px 0;white-space:pre}
 .md a{color:#7fb2ff}
+.mention{color:var(--m);background:color-mix(in srgb,var(--m) 16%,transparent);border-radius:4px;padding:0 3px;font-weight:600}
 .acts{margin:2px 0 2px 46px;font-size:12px;color:var(--ink2)}
 .acts summary{cursor:pointer;list-style:none;opacity:.75}.acts summary::-webkit-details-marker{display:none}
 .acts summary::before{content:'▸ ';}.acts[open] summary::before{content:'▾ '}
@@ -172,11 +173,17 @@ function addToLog(m,box){
   g.insertAdjacentHTML('beforeend',render(m))
   g.querySelector('summary').innerHTML=actSummary(g,m.body.length>60?m.body.slice(0,60)+'…':m.body)}
 // Small markdown renderer: the text is escaped first, so only these constructs become HTML.
+// @Name in text: a styled reference, coloured by the ship's role (it calls nobody by itself).
+const ROLE_COLOR={flagship:'#e3b341',battleship:'#ff7b72',escort:'#58a6ff',destroyer:'#3fd0b6',carrier:'#f0883e'}
+function mention(n){if(n.toLowerCase()==='admiral')return `<span class="mention" style="--m:var(--gold)">@Admiral</span>`
+  const s=S.ships.find(x=>x.name.toLowerCase()===n.toLowerCase());if(!s)return null
+  return `<span class="mention" style="--m:${ROLE_COLOR[s.role]||'#9aa'}" title="${esc(s.class)}">@${s.name}</span>`}
 function md(src){
   const blocks=[],inline=t=>t
     .replace(/`([^`]+)`/g,(_,c)=>`<code>${c}</code>`)
     .replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/(^|[^*\w])\*([^*\n]+)\*(?=[^*\w]|$)/g,'$1<i>$2</i>')
     .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/@(\w+)/g,(m,n)=>mention(n)||m)
   let t=esc(src).replace(/```[\w-]*\n?([\s\S]*?)```/g,(_,c)=>{blocks.push(`<pre>${c.replace(/\n$/,'')}</pre>`);return `\u0000${blocks.length-1}\u0000`})
   const out=[];let list=null
   for(const line of t.split('\n')){
@@ -189,7 +196,7 @@ function md(src){
   return out.join('').replace(/\u0000(\d+)\u0000/g,(_,i)=>blocks[i])}
 function render(m){
   if(m.kind==='activity')return `<div class="act">${esc(m.body)}</div>`
-  if(m.author==='system')return `<div class="sys">${esc(m.body)}</div>`
+  if(m.author==='system')return `<div class="sys">${esc(m.body).replace(/@(\w+)/g,(x,n)=>mention(n)||x)}</div>`
   const s=ship(m.author)||{name:'Admiral',color:'var(--gold)'}
   let body=`<div class="body md">${md(m.body)}</div>`
   if(m.kind==='permission'){const p=JSON.parse(m.body)

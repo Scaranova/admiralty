@@ -44,7 +44,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
                 return Ok(Json(json!({"error": "message or budget limit reached for this operation; report to the Admiral and wait for orders"})));
             }
             app.turn.lock().unwrap().entry((ship, op)).or_default().1.insert(to.name.clone());
-            app.post(op, &ship.to_string(), "text", &format!("→ {} : {}", to.name, s(&b, "text"))).await;
+            app.post(op, &ship.to_string(), "text", &format!("→ @{}: {}", to.name, s(&b, "text"))).await;
             crate::deliver(app.clone(), to, op, &me.name, s(&b, "text")).await.map_err(err)?;
             json!({"ok": true})
         }
