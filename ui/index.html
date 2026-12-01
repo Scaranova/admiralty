@@ -7,7 +7,8 @@
 <style>
 :root{--waves:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='22'%3E%3Cpath d='M0 12 Q30 2 60 12 T120 12 T180 12 T240 12 V22 H0Z' fill='%23164a73' fill-opacity='.85'/%3E%3Cpath d='M0 16 Q30 8 60 16 T120 16 T180 16 T240 16 V22 H0Z' fill='%231d5f8f' fill-opacity='.6'/%3E%3C/svg%3E");--bg:#0f1420;--panel:#161d2c;--panel2:#1c2538;--ink:#e6ebf5;--ink2:#93a0b8;--line:#263149;--acc:#c0392b;--gold:#c9a227}
 *{box-sizing:border-box}
-body{margin:0;height:100vh;display:grid;grid-template-columns:250px 1fr 260px;background:radial-gradient(ellipse at 50% 120%,#123a5c 0%,#0c1e33 45%,#0a1220 100%);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
+[hidden]{display:none!important}
+body{margin:0;height:100vh;display:grid;grid-template-columns:250px 1fr 300px;background:radial-gradient(ellipse at 50% 120%,#123a5c 0%,#0c1e33 45%,#0a1220 100%);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
 aside{background:rgba(22,29,44,.92);border-right:1px solid var(--line);overflow:auto;padding:12px}
 aside.right{border-right:0;border-left:1px solid var(--line)}
 h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2);font-weight:400}
@@ -22,15 +23,18 @@ h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2
 .cls{margin-left:auto;font-size:10px;opacity:.8}
 main{display:flex;flex-direction:column;min-width:0}
 header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
-#stage{display:flex;gap:12px;padding:12px 16px 26px;border-bottom:1px solid var(--line);position:relative;background:var(--waves) repeat-x left bottom/240px 22px,linear-gradient(#24365a 0%,#1a2b48 55%,#0f3150 56%,#0b2540 100%);overflow-x:auto;min-height:130px}
-.card{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;flex:none;width:150px}
-.bust{width:130px;aspect-ratio:1;object-fit:cover;object-position:top;background:none!important;filter:drop-shadow(0 6px 10px rgba(0,0,0,.45));transition:transform .3s}
+#stage{display:flex;flex-direction:column;align-items:center;gap:18px;padding:20px 12px 60px;border-left:1px solid var(--line);position:relative;overflow-y:auto;background:var(--waves) repeat-x left bottom/240px 22px,linear-gradient(#24365a 0%,#1a2b48 40%,#0f3150 70%,#0b2540 100%)}
+#wdbar{display:flex;align-items:center;gap:8px;padding:8px 16px;font-size:12px;color:var(--ink2);border-bottom:1px solid var(--line)}#wdbar input{flex:1}
+.acts2{display:flex;gap:4px}.acts2 button{padding:0 8px;font-size:12px}
+.card{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;flex:none;width:240px}
+.bust{width:180px;aspect-ratio:1;object-fit:cover;object-position:top;background:none!important;filter:drop-shadow(0 6px 10px rgba(0,0,0,.45));transition:transform .3s}
 .bust.none{background:var(--c)!important;border-radius:50% 50% 12px 12px;width:90px;filter:none}
 .card b{font-size:14px;text-shadow:0 1px 3px #000}
-.card .st{font-size:11px;color:#cfd8ea;text-shadow:0 1px 3px #000;text-align:center;max-width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#stage{justify-content:center;padding-bottom:30px}
+.card .st{font-size:11px;color:#cfd8ea;text-shadow:0 1px 3px #000;text-align:center;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#stage{justify-content:flex-start}
+#stage.dm{justify-content:center}
 #stage.dm .card{width:auto}
-#stage.dm .bust{width:230px}
+#stage.dm .bust{width:260px}
 #stage.dm .bust.none{width:150px}
 #stage.dm .card b{font-size:16px}
 #stage.dm .card .st{font-size:12px;max-width:none}
@@ -88,16 +92,11 @@ main{position:relative}
 </aside>
 <main>
   <header><span id="title">Naval base — awaiting orders</span><span id="tools" hidden style="float:right;display:flex;gap:6px"><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays">🗜 Compact</button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context">🧹 Clear</button><button class="ghost" id="del" title="Delete this channel">🗑 Delete</button></span></header>
-  <div id="stage"></div>
+  <div id="wdbar">Home port <input id="wd"></div>
   <div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div>
   <div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship)"></textarea><button>Send</button></form>
 </main>
-<aside class="right">
-  <h2>Home port (directory)</h2><input id="wd">
-  <h2>Fleet deployed</h2><div id="members"></div>
-  <h2>Operation brief</h2><div id="brief" style="opacity:.8">—</div>
-  <h2>Operation orders</h2><div id="tasks"></div>
-</aside>
+<aside class="right" id="stage"></aside>
 <script>
 const S={briefs:{},unread:new Set((()=>{try{return JSON.parse(localStorage.getItem('admiralty-unread')||'[]')}catch(e){return[]}})()),ships:[],ops:[],states:{},wt:{},service:{},cur:null,pendingDm:null,msgs:[]}
 const $=id=>document.getElementById(id)
@@ -159,19 +158,11 @@ function present(){if(S.pendingDm)return[ship(S.pendingDm)];const o=op();if(!o)r
   return[...ids].map(ship).filter(Boolean)}
 function stage(){$('stage').className=(S.pendingDm||op()?.kind==='dm')?'dm':''
   $('stage').innerHTML=present().map(s=>{const st=stOf(s.id,S.cur);return `<div class="card ${st.state}" title="${esc(st.detail||'')}">
-    ${img(s,st.state,'bust')}<b>${s.name}</b><div>${badges(s,true)}</div><div class="st">${ST[st.state]||st.state}${st.detail?' · '+esc(st.detail):''}</div></div>`}).join('')}
-function members(){const o=op()
-  $('members').innerHTML=present().map(s=>{const st=stOf(s.id,S.cur).state,wt=S.wt[`${s.id}:${S.cur}`]
-    return `<div class="item">${pfp(s)}${s.name}${badges(s,false,true)}
-      ${wt?`<button class="ghost" data-merge="${s.id}" title="Merge ${esc(wt)}">⤵</button>`:''}
-      ${['thinking','working','waiting'].includes(st)?`<button class="ghost" data-recall="${s.id}" title="Recall to port (stop)">⏹</button>`:''}
-      <span class="dot ${st}" style="margin-left:auto" title="${ST[st]}"></span></div>`}).join('')
+    ${img(s,st.state,'bust')}<b>${s.name}</b><div>${badges(s,true)}</div><div class="st">${ST[st.state]||st.state}${st.detail?' · '+esc(st.detail):''}</div>
+    <div class="acts2">${S.wt[`${s.id}:${S.cur}`]?`<button class="ghost" data-merge="${s.id}" title="Merge ${esc(S.wt[`${s.id}:${S.cur}`])}">⤵ Merge</button>`:''}${['thinking','working','waiting'].includes(st.state)?`<button class="ghost" data-recall="${s.id}" title="Recall to port (stop)">⏹ Recall</button>`:''}</div></div>`}).join('')
   document.querySelectorAll('[data-merge]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/merge/${b.dataset.merge}`,{}))
   document.querySelectorAll('[data-recall]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/recall/${b.dataset.recall}`,{}))}
-async function tasks(){$('brief').textContent=S.briefs[S.cur]||'No brief yet: the flagship sets it.';if(!S.cur){$('tasks').innerHTML='';return}
-  const t=await api(`/api/operations/${S.cur}/tasks`)
-  $('tasks').innerHTML=t.map(x=>`<div class="task ${x.status}">${x.status==='waiting'?'⏳ ':''}${x.id}. ${esc(x.title)}${x.assignee?` → <b>${esc(x.assignee)}</b>`:''}${x.after?` <span style="opacity:.6">(after ${esc(x.after)})</span>`:''}</div>`).join('')||'<div class="task" style="opacity:.6">No orders.</div>'}
-function refresh(){stage();members();side();tasks();$('tools').hidden=!S.cur}
+function refresh(){stage();side();$('tools').hidden=!S.cur;$('wdbar').hidden=!!S.cur}
 // Tool activity folds into one collapsed line per run of actions by a ship.
 const actSummary=(g,last)=>{const n=g.querySelectorAll('.act').length
   return `⚙ ${esc(ship(g.dataset.ship)?.name||'')} · ${n} action${n>1?'s':''} · ${esc(last)}`}
@@ -249,12 +240,12 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
   ws.onmessage=e=>{const v=JSON.parse(e.data)
     if(v.kind==='operations')return load()
     if(v.kind==='reload'&&v.op===S.cur)return open(S.cur)
-    if(v.kind==='state'){S.states[`${v.ship}:${v.op}`]=v;if(v.op===S.cur){stage();members()}}
+    if(v.kind==='state'){S.states[`${v.ship}:${v.op}`]=v;if(v.op===S.cur)stage()}
     if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){m.body=v.body;document.querySelector(`[data-id="${v.id}"]`).outerHTML=render(m)}}
     if(v.kind==='message'&&v.message.op!==S.cur&&v.message.author!=='admiral'&&v.message.kind!=='activity'){S.unread.add(v.message.op);saveUnread();side()}
-    if(v.kind==='brief'){load().then(()=>{if(v.op===S.cur)tasks()})}
+    if(v.kind==='brief')load()
     if(v.kind==='message'&&v.message.op===S.cur){S.msgs.push(v.message);addToLog(v.message,$('log'));$('log').scrollTop=1e9
-      stage();members();if(v.message.author==='system')tasks()}}}
+      stage()}}}
 document.getElementById('logo').insertAdjacentHTML('afterbegin',KIKU)
 connect();load()
 </script>
