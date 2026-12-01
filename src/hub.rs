@@ -5,13 +5,13 @@ use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
 use std::net::TcpStream;
 
-fn addr() -> String { std::env::var("ADMIRALTY_ADDR").unwrap_or_else(|_| "127.0.0.1:7341".into()) }
+
 
 /// Minimal blocking HTTP POST of JSON to the daemon.
 fn post(path: &str, body: &Value) -> Value {
     let b = body.to_string();
     let go = || -> std::io::Result<Value> {
-        let mut s = TcpStream::connect(addr())?;
+        let mut s = TcpStream::connect(crate::local_addr())?;
         write!(s, "POST {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len())?;
         let mut r = String::new();
         s.read_to_string(&mut r)?;

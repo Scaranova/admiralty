@@ -57,7 +57,18 @@ pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
 }
 
+/// Where the daemon listens (ADMIRALTY_ADDR, default loopback only).
 pub fn addr() -> String { std::env::var("ADMIRALTY_ADDR").unwrap_or_else(|_| "127.0.0.1:7341".into()) }
+
+/// Where local clients (the window, the ships' hub) reach it: a wildcard bind is reached on loopback,
+/// since browsers refuse 0.0.0.0.
+pub fn local_addr() -> String {
+    let a = addr();
+    match a.rsplit_once(':') {
+        Some((h, p)) if h == "0.0.0.0" || h == "[::]" || h == "::" => format!("127.0.0.1:{p}"),
+        _ => a,
+    }
+}
 
 /// Desktop notification (best effort), and the optional voice line.
 pub fn notify(title: &str, body: &str) {
@@ -353,7 +364,7 @@ async fn serve() -> anyhow::Result<()> {
                 axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store")))
             .service(ServeDir::new(ui)))
         .with_state(app);
-    println!("Admiralty on http://{}", addr());
+    println!("Admiralty listening on {} (local: http://{})", addr(), local_addr());
     axum::serve(tokio::net::TcpListener::bind(addr()).await?, router).await?;
     Ok(())
 }

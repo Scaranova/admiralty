@@ -6,7 +6,7 @@ use tao::window::WindowBuilder;
 use wry::WebViewBuilder;
 
 /// A new address per launch: WebKit's disk cache can never serve a page from an older build.
-fn url() -> String { format!("http://{}/?v={}", crate::addr(), crate::now()) }
+fn url() -> String { format!("http://{}/?v={}", crate::local_addr(), crate::now()) }
 
 pub fn open() -> anyhow::Result<()> {
     let event_loop = EventLoop::new();
