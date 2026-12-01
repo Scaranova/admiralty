@@ -72,7 +72,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
     // Command tools belong to the ranks that command: the flagship (of the fleet or of this
     // operation) and the battleships. Escorts, destroyers and carriers report to them.
     const COMMAND: &[&str] = &["reassign_task", "broadcast", "set_brief", "recall_ship", "close_operation", "delete_operation"];
-    if COMMAND.contains(&tool.as_str()) && !matches!(me.role.as_str(), "flagship" | "battleship")
+    if COMMAND.contains(&tool.as_str()) && !matches!(me.role.as_str(), "flagship" | "battleship" | "escort-lead")
         && !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == ship) {
         return Ok(Json(json!({"error": "a command tool: ask your flagship or a battleship to do it"})));
     }
@@ -127,7 +127,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             let role = s(&b, "role").to_lowercase();
             let ids = app.db.lock().await.session_ships(op).map_err(err)?;
             let ships: Vec<_> = app.db.lock().await.ships().map_err(err)?.into_iter()
-                .filter(|x| ids.contains(&x.id) && x.id != ship && (role.is_empty() || role == "all" || x.role == role)).collect();
+                .filter(|x| ids.contains(&x.id) && x.id != ship && (role.is_empty() || role == "all" || x.role.starts_with(&role))).collect();
             if ships.is_empty() { return Ok(Json(json!({"error": "no ship of that kind in this operation"}))); }
             let names: Vec<String> = ships.iter().map(|x| format!("@{}", x.name)).collect();
             app.post(op, &ship.to_string(), "text", &format!("📣 {}: {}", names.join(" "), s(&b, "text"))).await;
@@ -319,7 +319,8 @@ async fn checkpoint(app: Arc<App>, me: crate::db::Ship, op: i64, summary: &str) 
     let body = lines.into_iter().take(MAX_LINES).collect::<Vec<_>>().join("\n");
     let reviewer = {
         let ships = app.db.lock().await.ships().map_err(err)?;
-        ships.iter().find(|x| x.role == "escort" && x.id != me.id).cloned()
+        ships.iter().find(|x| x.role == "escort" && x.id != me.id)
+            .or_else(|| ships.iter().find(|x| x.role.starts_with("escort") && x.id != me.id)).cloned()
     }.ok_or_else(|| err("no escort in the fleet"))?;
     app.reviewed.lock().await.insert((me.id, op), head.clone());
     app.post(op, "system", "text", &format!("🔎 {} reviews {}'s delta ({}): {}", reviewer.name, me.name, stat.trim(), summary)).await;

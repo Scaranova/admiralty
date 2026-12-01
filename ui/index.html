@@ -113,22 +113,23 @@ const KIKU=`<svg class="kiku" viewBox="-50 -50 100 100"><g fill="#d4af37" stroke
 const GLYPH={
   destroyer:'<path d="M6 2 L11 10 H1 Z" fill="currentColor"/>',
   escort:'<path d="M6 1 L11 6 L6 11 L1 6 Z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  'escort-lead':'<path d="M6 1 L11 6 L6 11 L1 6 Z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
   battleship:'<path d="M6 1 L11 6 L6 11 L1 6 Z" fill="currentColor"/><path d="M2.5 6 H9.5" stroke="var(--panel)" stroke-width="1.4"/>',
   flagship:'<path d="M6 1 L11 6 L6 11 L1 6 Z" fill="currentColor"/><path d="M2.5 6 H9.5" stroke="var(--panel)" stroke-width="1.4"/>',
   carrier:'<rect x="1" y="3.5" width="10" height="5" rx="1" fill="currentColor"/><path d="M3 6 H9" stroke="var(--panel)" stroke-width="1" stroke-dasharray="1.2 1"/>'}
 // Optional class icons you provide in ui/icons/classes/ (kept out of git), e.g. from your own
 // World of Warships files for personal, non-commercial use: destroyer, cruiser, battleship, aircarrier (.png).
-const ICON_FILE={destroyer:'destroyer',escort:'cruiser',battleship:'battleship',flagship:'battleship',carrier:'aircarrier'}
+const ICON_FILE={destroyer:'destroyer',escort:'cruiser','escort-lead':'cruiser',battleship:'battleship',flagship:'battleship',carrier:'aircarrier'}
 const icons={}
 Promise.all([...new Set(Object.values(ICON_FILE))].map(n=>fetch(`icons/classes/${n}.png`,{method:'HEAD'})
   .then(r=>{if(r.ok&&(r.headers.get('content-type')||'').startsWith('image'))icons[n]=`icons/classes/${n}.png`}).catch(()=>{})))
   .then(()=>{if(Object.keys(icons).length){$('wg').hidden=false;side();refresh&&S.cur&&refresh()}})
 const glyph=r=>icons[ICON_FILE[r]]?`<img src="${icons[ICON_FILE[r]]}" style="height:10px;width:auto">`
   :`<svg viewBox="0 0 12 12">${GLYPH[r]||GLYPH.destroyer}</svg>`
-const KIND={destroyer:'DD',escort:'CA/CL',battleship:'BB',flagship:'BB',carrier:'CV'}
+const KIND={destroyer:'DD',escort:'CA/CL','escort-lead':'CA/CL',battleship:'BB',flagship:'BB',carrier:'CV'}
 // Imperial Navy ranks; a ship starts at her class's rank and rises with completed orders.
 const RANKS=['Ensign','Lieutenant (jg)','Lieutenant','Lt. Commander','Commander','Captain','Rear Admiral','Vice Admiral','Admiral']
-const BASE={destroyer:3,escort:4,battleship:5,carrier:5,flagship:7}
+const BASE={destroyer:3,escort:4,'escort-lead':5,battleship:5,carrier:5,flagship:7}
 const rank=s=>RANKS[Math.min(RANKS.length-1,(BASE[s.role]??3)+Math.floor((S.service[s.name]||0)/5))]
 const badges=(s,full,compact,icons)=>!s.id?'':`<span class="bdg${icons?' ico':''}" title="${esc(s.class)}">${glyph(s.role)}${icons?'':full?esc(s.class):KIND[s.role]||''}</span>`
   +(compact?'':`<span class="bdg rank" title="Rank (orders completed: ${S.service[s.name]||0})">${rank(s)}</span>`)
@@ -188,7 +189,7 @@ function addToLog(m,box){
   g.querySelector('summary').innerHTML=actSummary(g,m.body.length>60?m.body.slice(0,60)+'…':m.body)}
 // Small markdown renderer: the text is escaped first, so only these constructs become HTML.
 // @Name in text: a styled reference, coloured by the ship's role (it calls nobody by itself).
-const ROLE_COLOR={flagship:'#e3b341',battleship:'#ff7b72',escort:'#58a6ff',destroyer:'#3fd0b6',carrier:'#f0883e'}
+const ROLE_COLOR={flagship:'#e3b341',battleship:'#ff7b72',escort:'#58a6ff','escort-lead':'#58a6ff',destroyer:'#3fd0b6',carrier:'#f0883e'}
 function mention(n){if(n.toLowerCase()==='admiral')return `<span class="mention" style="--m:var(--gold)">@Admiral</span>`
   const s=S.ships.find(x=>x.name.toLowerCase()===n.toLowerCase());if(!s)return null
   return `<span class="mention" style="--m:${ROLE_COLOR[s.role]||'#9aa'}" title="${esc(s.class)}">@${s.name}</span>`}

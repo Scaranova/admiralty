@@ -64,10 +64,10 @@ const SEED: &[(&str, &str, &str, &str, &str, &str)] = &[
      "Main force. Bold and tireless; large refactors and long builds.", "#6c3483", "sonnet"),
     ("Mutsu", "Battleship", "battleship",
      "Main force. Steady partner of Nagato; solid, careful implementation.", "#a93226", "sonnet"),
-    ("Atago", "Heavy cruiser", "escort",
-     "Escort. Sharp-eyed; reviews the main force's changes and hunts bugs.", "#2e86c1", "sonnet"),
+    ("Atago", "Heavy cruiser", "escort-lead",
+     "Escort leader. Directs the cruisers and destroyers; runs the tests and checks nothing broke.", "#2e86c1", "sonnet"),
     ("Yahagi", "Light cruiser", "escort",
-     "Escort. Leads the destroyers; runs the tests and checks nothing broke.", "#1abc9c", "sonnet"),
+     "Escort. Sharp-eyed; reviews the main force's changes and hunts bugs.", "#1abc9c", "sonnet"),
     ("Yukikaze", "Destroyer", "destroyer",
      "Destroyer. Lucky and quick; scouting, quick lookups, small fixes.", "#5dade2", "haiku"),
     ("Shimakaze", "Destroyer", "destroyer",
@@ -93,8 +93,8 @@ impl Db {
             let _ = c.execute(sql, []);
         }
         let n: i64 = c.query_row("SELECT COUNT(*) FROM ships", [], |r| r.get(0))?;
-        for (name, class, _, persona, _, _) in SEED {
-            c.execute("UPDATE ships SET class=?, persona=? WHERE name=?", params![class, persona, name])?;
+        for (name, class, role, persona, _, _) in SEED {
+            c.execute("UPDATE ships SET class=?, role=?, persona=? WHERE name=?", params![class, role, persona, name])?;
         }
         // Renamed ships keep their id, history and sessions.
         for (old, new) in [("Takao", "Atago")] {

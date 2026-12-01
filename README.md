@@ -32,8 +32,8 @@ Imperial Japanese Navy ship, in the role that ship held; each task is an operati
 | Nagato | Battleship | flagship | opus |
 | Yamato | Battleship | main force | opus |
 | Musashi, Mutsu | Battleship | main force | sonnet |
-| Atago | Heavy cruiser | escort: review | sonnet |
-| Yahagi | Light cruiser | escort: tests | sonnet |
+| Atago | Heavy cruiser | escort leader: directs cruisers and destroyers, tests | sonnet |
+| Yahagi | Light cruiser | escort: review | sonnet |
 | Yukikaze, Shimakaze | Destroyer | scouting, errands | haiku |
 | Akagi, Zuikaku, Shinano | Aircraft carrier | deep reasoning | fable |
 
