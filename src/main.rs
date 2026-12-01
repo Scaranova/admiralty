@@ -48,6 +48,8 @@ pub struct App {
     /// Last commit an escort reviewed, per working ship.
     pub reviewed: Mutex<HashMap<Key, String>>,
     pub pids: std::sync::Mutex<HashMap<Key, u32>>,
+    /// Per ship and operation: (context tokens at the first turn, at the last turn).
+    pub context: std::sync::Mutex<HashMap<Key, (u64, u64)>>,
     pub home: String,
 }
 
@@ -330,7 +332,7 @@ async fn serve() -> anyhow::Result<()> {
         db: Mutex::new(Db::open(&data)?), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(1), last_text: Default::default(), reply_to: Default::default(), turn: Default::default(),
-        costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), home,
+        costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), context: Default::default(), home,
     });
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))

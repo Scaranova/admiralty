@@ -38,6 +38,11 @@ Imperial Japanese Navy ship, in the role that ship held; each task is an operati
 | Akagi, Zuikaku | Aircraft carrier | deep reasoning | fable |
 
 ## Token economy
+Automatic, nothing to change in how you chat:
+- Ships load only the fleet hub MCP server (`--strict-mcp-config`): a ship starts at ~28k tokens of context
+  instead of ~60k with every connector of the machine.
+- Auto-compaction: once a ship's history has grown by `ADMIRALTY_COMPACT_TOKENS` (default 40000) since her start,
+  she is compacted between two turns (one quiet line in the chat); she keeps the thread.
 Ships start only when addressed; each keeps one session (prompt cache) per operation; only targeted messages
 reach a ship; tool activity is shown to you but never fed back to anyone; reviews read the delta only (≤400 lines);
 reports are forwarded once; ship-to-ship traffic is capped at 40 messages per Admiral order, and

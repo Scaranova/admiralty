@@ -53,13 +53,18 @@ Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].",
 
 /// Send a line to the ship's process in this operation, starting it if needed.
 /// A raw slash command (e.g. /compact) to a ship's session, starting it if needed.
-pub async fn command(app: Arc<App>, ship: Ship, op: i64, cmd: &str) -> anyhow::Result<()> {
-    let existing = app.procs.lock().await.get(&(ship.id, op)).cloned();
-    let tx = match existing { Some(tx) if !tx.is_closed() => tx, _ => spawn(app.clone(), ship.clone(), op).await? };
-    let line = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": cmd}]}});
-    tx.send(line.to_string()).await?;
-    app.state(ship.id, op, "thinking", cmd);
-    Ok(())
+/// Boxed and Send: it is also called from inside a ship's own event loop (a cycle).
+pub fn command(app: Arc<App>, ship: Ship, op: i64, cmd: &str)
+    -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send>> {
+    let cmd = cmd.to_string();
+    Box::pin(async move {
+        let existing = app.procs.lock().await.get(&(ship.id, op)).cloned();
+        let tx = match existing { Some(tx) if !tx.is_closed() => tx, _ => spawn(app.clone(), ship.clone(), op).await? };
+        let line = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": cmd}]}});
+        tx.send(line.to_string()).await?;
+        app.state(ship.id, op, "thinking", &cmd);
+        Ok(())
+    })
 }
 
 pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) -> anyhow::Result<()> {
@@ -93,7 +98,9 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     let prompt = format!("{}\nYour working directory: {dir}", system_prompt(&ship, &operation));
     cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
               "--model", &ship.model, "--permission-mode", &ship.permission_mode,
-              "--mcp-config", &mcp, "--allowedTools", "mcp__admiralty__*",
+              // Only the fleet hub: the Admiral's other MCP servers would add their tool schemas
+              // to every turn of every ship.
+              "--mcp-config", &mcp, "--strict-mcp-config", "--allowedTools", "mcp__admiralty__*",
               "--permission-prompt-tool", "mcp__admiralty__approve",
               "--append-system-prompt", &prompt]);
     if let Some(sid) = &resume { cmd.args(["--resume", sid]); }
@@ -134,6 +141,15 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             }
         }
         Some("assistant") => {
+            // Context size of this turn: what the model read (fresh, cached, newly cached).
+            let u = &v["message"]["usage"];
+            let ctx = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+                .iter().map(|k| u[*k].as_u64().unwrap_or(0)).sum::<u64>();
+            if ctx > 0 {
+                let mut m = app.context.lock().unwrap();
+                let e = m.entry((ship.id, op)).or_insert((ctx, ctx));
+                e.1 = ctx;
+            }
             for c in v["message"]["content"].as_array().into_iter().flatten() {
                 match c["type"].as_str() {
                     Some("text") => {
@@ -156,6 +172,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
         }
         Some("result") => {
             app.state(ship.id, op, "standby", "");
+            auto_compact(app, ship, op).await;
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
             // A ship ordered by another ship reports back on her own: her last words of the
             // turn go to whoever gave the order, unless she already wrote to her.
@@ -199,6 +216,21 @@ pub fn activity(tool: &str, i: &Value) -> String {
         "ToolSearch" => "🔎 loads tools".into(),
         other => match other.strip_prefix("mcp__admiralty__") { Some(t) => format!("📡 {t}"), None => format!("⚙ {other}") },
     }
+}
+
+/// Once a ship's conversation has grown well beyond her starting context, compact it between two
+/// turns: every later turn then re-reads a summary instead of the whole history. Invisible in the chat
+/// apart from one quiet line; the threshold is ADMIRALTY_COMPACT_TOKENS (growth, default 40000).
+async fn auto_compact(app: &Arc<App>, ship: &Ship, op: i64) {
+    let limit: u64 = std::env::var("ADMIRALTY_COMPACT_TOKENS").ok().and_then(|v| v.parse().ok()).unwrap_or(40_000);
+    let grown = {
+        let m = app.context.lock().unwrap();
+        m.get(&(ship.id, op)).map(|(base, last)| last.saturating_sub(*base)).unwrap_or(0)
+    };
+    if grown < limit { return; }
+    app.context.lock().unwrap().remove(&(ship.id, op));
+    app.post(op, "system", "text", &format!("🗜 @{}'s context compacted ({}k tokens of history summarised).", ship.name, grown / 1000)).await;
+    let _ = command(app.clone(), ship.clone(), op, "/compact").await;
 }
 
 /// Short channel name from the first order (one cheap one-shot call).
