@@ -27,7 +27,7 @@ header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
 #stage{position:absolute;top:0;right:0;bottom:0;width:var(--sw,0px);display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px 12px;overflow-y:auto;pointer-events:none}
 #stage>*{pointer-events:auto}
 /* Operations keep a right column of their own; a direct line overlays the chat on the same surface. */
-#stage.op{background:var(--waves) repeat-x left bottom/240px 22px,linear-gradient(#24365a 0%,#1a2b48 40%,#0f3150 70%,#0b2540 100%);border-left:1px solid var(--line);padding-bottom:40px}
+#stage.op{padding-bottom:40px}
 .info{font-size:12px;color:#cfd8ea;text-align:center;line-height:1.5;text-shadow:0 1px 3px #000}
 .info .k{color:var(--ink2)}
 #wdbar{display:flex;align-items:center;gap:8px;padding:8px 16px;font-size:12px;color:var(--ink2);border-bottom:1px solid var(--line)}#wdbar input{flex:1}
@@ -175,7 +175,7 @@ function stage(){const dm=!!(S.pendingDm||op()?.kind==='dm'),ships=present()
     <div class="acts2">${S.wt[`${s.id}:${S.cur}`]?`<button class="ghost" data-merge="${s.id}" title="Merge ${esc(S.wt[`${s.id}:${S.cur}`])}">⤵ Merge</button>`:''}${['thinking','working','waiting'].includes(st.state)?`<button class="ghost" data-recall="${s.id}" title="Recall to port (stop)">⏹ Recall</button>`:''}</div></div>`}).join('')
   document.querySelectorAll('[data-merge]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/merge/${b.dataset.merge}`,{}))
   document.querySelectorAll('[data-recall]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/recall/${b.dataset.recall}`,{}))}
-function refresh(){stage();side();$('tools').hidden=!S.cur;$('wdbar').hidden=!!S.cur}
+function refresh(){stage();side();$('tools').hidden=!S.cur;$('wdbar').hidden=!!S.cur||!!S.pendingDm}
 // Tool activity folds into one collapsed line per run of actions by a ship.
 const actSummary=(g,last)=>{const n=g.querySelectorAll('.act').length
   return `⚙ ${esc(ship(g.dataset.ship)?.name||'')} · ${n} action${n>1?'s':''} · ${esc(last)}`}
