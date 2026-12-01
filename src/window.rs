@@ -5,6 +5,9 @@ use tao::event_loop::{ControlFlow, EventLoop};
 use tao::window::WindowBuilder;
 use wry::WebViewBuilder;
 
+/// A new address per launch: WebKit's disk cache can never serve a page from an older build.
+fn url() -> String { format!("http://{}/?v={}", crate::addr(), crate::now()) }
+
 pub fn open() -> anyhow::Result<()> {
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new().with_title("Admiralty")
@@ -14,10 +17,10 @@ pub fn open() -> anyhow::Result<()> {
         use tao::platform::unix::WindowExtUnix;
         use wry::WebViewBuilderExtUnix;
         let vbox = window.default_vbox().ok_or_else(|| anyhow::anyhow!("no GTK container"))?;
-        WebViewBuilder::new().with_url(format!("http://{}", crate::addr())).build_gtk(vbox)
+        WebViewBuilder::new().with_url(url()).build_gtk(vbox)
     };
     #[cfg(not(target_os = "linux"))]
-    let builder = WebViewBuilder::new().with_url(format!("http://{}", crate::addr())).build(&window);
+    let builder = WebViewBuilder::new().with_url(url()).build(&window);
     let _webview = builder?;
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
