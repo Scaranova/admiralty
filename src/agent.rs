@@ -31,6 +31,9 @@ messages of another operation, to refer to it instead of redoing work), post_to_
 operation, when accomplished), delete_operation (another operation, on the Admiral's order), recall_ship, reassign_task, broadcast (one message to all \
 ships or one role), set_brief (the operation brief newcomers receive: the flagship keeps it current). \
 Chain dependent orders with post_task after=[ids] instead of waiting and re-sending. \
+Every turn re-reads your whole context, so spend few: dispatch a whole plan in ONE post_tasks call, then END \
+your turn. Never poll (no list_tasks / fleet_status / read loops while waiting): reports and finished orders \
+reach you automatically and wake you. Verify once, at the end. \
 Command tools (reassign_task, broadcast, set_brief, recall_ship, close/delete_operation) belong to the flagship \
 and battleships. To check on a ship, read fleet_status (state, current action, last message) rather than \
 messaging her: it costs her nothing. \

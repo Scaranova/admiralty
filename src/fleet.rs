@@ -20,6 +20,25 @@ async fn ship_by_name(app: &App, name: &str) -> Option<crate::db::Ship> {
     app.db.lock().await.ships().ok()?.into_iter().find(|x| x.name.to_lowercase() == n)
 }
 
+/// One order on the board; handed to its assignee now, or later when its prerequisites are done.
+async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> Result<i64, (axum::http::StatusCode, String)> {
+    let assignee = s(b, "assignee");
+    let after: Vec<String> = b["after"].as_array().into_iter().flatten().filter_map(|v| v.as_i64()).map(|v| v.to_string()).collect();
+    let after = after.join(",");
+    let id = app.db.lock().await.add_task(op, s(b, "title"), assignee, &me.name, &after).map_err(err)?;
+    app.post(op, "system", "text", &format!("📋 Order {id}: {}{}{}", s(b, "title"),
+        if assignee.is_empty() { String::new() } else { format!(" → @{assignee}") },
+        if after.is_empty() { String::new() } else { format!(" (after {after})") })).await;
+    if after.is_empty() {
+        if let Some(to) = ship_by_name(app, assignee).await {
+            if to.id != me.id && app.allow_chatter(op).await {
+                crate::deliver(app.clone(), to, op, &me.name, &format!("Order {id} for you: {}", s(b, "title"))).await.map_err(err)?;
+            }
+        }
+    }
+    Ok(id)
+}
+
 /// Orders waiting on others are handed over once every prerequisite is done.
 async fn release_waiting(app: &Arc<App>, op: i64) {
     let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
@@ -89,21 +108,12 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             }).collect();
             json!({"operation": db.operation(op).map_err(err)?, "fleet": roster})
         }
-        "post_task" => {
-            let assignee = s(&b, "assignee");
-            let after: Vec<String> = b["after"].as_array().into_iter().flatten().filter_map(|v| v.as_i64()).map(|v| v.to_string()).collect();
-            let after = after.join(",");
-            let id = app.db.lock().await.add_task(op, s(&b, "title"), assignee, &me.name, &after).map_err(err)?;
-            app.post(op, "system", "text", &format!("📋 Order {id}: {}{}{}", s(&b, "title"),
-                if assignee.is_empty() { String::new() } else { format!(" → @{assignee}") },
-                if after.is_empty() { String::new() } else { format!(" (after {after})") })).await;
-            if !after.is_empty() { return Ok(Json(json!({"id": id, "note": "waiting: it is handed over when its prerequisites are done"}))); }
-            if let Some(to) = ship_by_name(&app, assignee).await {
-                if to.id != ship {
-                    crate::deliver(app.clone(), to, op, &me.name, &format!("Task {id} assigned to you: {}", s(&b, "title"))).await.map_err(err)?;
-                }
-            }
-            json!({"id": id})
+        "post_task" => json!({"id": post_one(&app, &me, op, &b).await?}),
+        // Several orders in one call: one flagship turn instead of one per order.
+        "post_tasks" => {
+            let mut ids = vec![];
+            for t in b["tasks"].as_array().cloned().unwrap_or_default() { ids.push(post_one(&app, &me, op, &t).await?); }
+            json!({"ids": ids, "note": "Reports come back to you automatically: end your turn now."})
         }
         "reassign_task" => {
             let to = ship_by_name(&app, s(&b, "assignee")).await.ok_or_else(|| err("no such ship"))?;

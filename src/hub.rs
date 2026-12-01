@@ -31,6 +31,10 @@ fn tools() -> Value {
         {"name": "post_task", "description": "Add an order to this operation's board, optionally assigned to a ship (she is told). With `after` (order ids) it waits and is handed over automatically when those are done.",
          "inputSchema": s(json!({"title": {"type": "string"}, "assignee": {"type": "string"},
                                  "after": {"type": "array", "items": {"type": "integer"}}}), &["title"])},
+        {"name": "post_tasks", "description": "Post several orders at once (each with title, assignee, optional after): one call to dispatch a whole plan. Prefer it over several post_task.",
+         "inputSchema": s(json!({"tasks": {"type": "array", "items": {"type": "object", "properties": {
+             "title": {"type": "string"}, "assignee": {"type": "string"}, "after": {"type": "array", "items": {"type": "integer"}}},
+             "required": ["title"]}}}), &["tasks"])},
         {"name": "reassign_task", "description": "Give an open order to another ship (she is told).",
          "inputSchema": s(json!({"id": {"type": "integer"}, "assignee": {"type": "string"}}), &["id", "assignee"])},
         {"name": "broadcast", "description": "One message to every ship of this operation, or to one role (battleship, escort, destroyer, carrier). Cheaper than several send_message.",
