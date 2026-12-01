@@ -345,7 +345,11 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations/{id}/compact", post(compact))
         .route("/api/hub/{tool}", post(fleet::hub))
         .route("/ws", get(ws))
-        .fallback_service(ServeDir::new(ui))
+        // The UI is read from disk: never let the window keep an old copy.
+        .fallback_service(tower::ServiceBuilder::new()
+            .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+                axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store")))
+            .service(ServeDir::new(ui)))
         .with_state(app);
     println!("Admiralty on http://{}", addr());
     axum::serve(tokio::net::TcpListener::bind(addr()).await?, router).await?;
