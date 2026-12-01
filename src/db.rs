@@ -77,6 +77,9 @@ const SEED: &[(&str, &str, &str, &str, &str, &str)] = &[
      "#d35400", "claude-fable-5-2"),
     ("Zuikaku", "Aircraft carrier", "carrier",
      "Carrier. Deep reasoning reinforcement; long investigations and second opinions.", "#e67e22", "claude-fable-5-2"),
+    ("Shinano", "Aircraft carrier", "carrier",
+     "Carrier built on a Yamato-class hull. Calm and patient; deep analysis of large codebases and architecture.",
+     "#a9b8d0", "claude-fable-5-2"),
 ];
 
 impl Db {
@@ -92,6 +95,13 @@ impl Db {
         let n: i64 = c.query_row("SELECT COUNT(*) FROM ships", [], |r| r.get(0))?;
         for (name, class, _, persona, _, _) in SEED {
             c.execute("UPDATE ships SET class=?, persona=? WHERE name=?", params![class, persona, name])?;
+        }
+        // Ships added to the roster after the database was created join the fleet.
+        if n > 0 {
+            for (name, class, role, persona, color, model) in SEED {
+                c.execute("INSERT OR IGNORE INTO ships(name,class,role,persona,color,model,permission_mode)
+                           VALUES(?,?,?,?,?,?,'acceptEdits')", params![name, class, role, persona, color, model])?;
+            }
         }
         if n == 0 {
             for (name, class, role, persona, color, model) in SEED {

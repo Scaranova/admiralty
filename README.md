@@ -35,7 +35,7 @@ Imperial Japanese Navy ship, in the role that ship held; each task is an operati
 | Takao | Heavy cruiser | escort: review | sonnet |
 | Yahagi | Light cruiser | escort: tests | sonnet |
 | Yukikaze, Shimakaze | Destroyer | scouting, errands | haiku |
-| Akagi, Zuikaku | Aircraft carrier | deep reasoning | fable |
+| Akagi, Zuikaku, Shinano | Aircraft carrier | deep reasoning | fable |
 
 ## Token economy
 Automatic, nothing to change in how you chat:
