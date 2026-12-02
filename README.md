@@ -77,6 +77,8 @@ reports are forwarded once; ship-to-ship traffic is capped at 40 messages per Ad
     ./target/release/admiralty serve     # daemon only, http://127.0.0.1:7341
     ./target/release/admiralty window    # window on a running daemon
 
+From other machines of the network: `./lan.sh` (no login: trusted networks only).
+
 Hyprland hotkey: `bind = SUPER, A, exec, /path/to/admiralty window`.
 Env: `ADMIRALTY_WORKDIR`, `ADMIRALTY_DB` (default ~/.local/share/admiralty/admiralty.db), `ADMIRALTY_ADDR`,
 `ADMIRALTY_UI`, `ADMIRALTY_TTS` (a command that speaks its argument, e.g. `spd-say`), `ADMIRALTY_OP_BUDGET_USD`.
