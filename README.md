@@ -11,10 +11,11 @@ Imperial Japanese Navy ship, in the role that ship held; each task is an operati
 - Hub MCP tools for the ships: send_message, fleet_status, task board, file locks, ask_admiral, checkpoint.
 - A ship ordered by another reports back automatically (one hop, no ping-pong).
 - checkpoint: after a committed step, an escort reviews only the new diff.
-- request_review: before a ship reports her work done, one escort reviews the whole branch in four separate passes
-  (security, correctness, load, project rules) and a second one tries to disprove each finding; the author gets what
-  survives. Looked for on purpose: added load, changes beyond the order, docs that no longer match the code.
-  The rules are `REVIEW` in `src/agent.rs`.
+- request_review: before a ship reports her work done, her whole branch goes through four passes (security, correctness,
+  load, project rules), each in a fresh Claude Code process that only has reading tools, then a fifth one that tries to
+  prove every finding wrong. The author receives what survives, and what was dismissed with the code that disproves it.
+  A pass that fails is reported as not covered, never as clean. The passes load the repository's CLAUDE.md and any
+  installed skill holding its rules. All of it is in `src/review.rs`.
 - Permission requests appear in the chat with ✅/❌ and as desktop notifications.
 - Battleships and destroyers work in their own git worktree (~/.local/share/admiralty/worktrees); ⤵ merges.
 - ⏹ recalls a ship to port (stops her; she resumes on the next order).

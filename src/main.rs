@@ -9,6 +9,7 @@ mod agent;
 mod db;
 mod fleet;
 mod hub;
+mod review;
 mod window;
 
 use axum::extract::ws::{Message as WsMsg, WebSocket, WebSocketUpgrade};
@@ -45,6 +46,8 @@ pub struct App {
     /// The current turn: its last text, and the ships it already messaged.
     pub turn: std::sync::Mutex<HashMap<Key, (String, std::collections::HashSet<String>)>>,
     pub costs: std::sync::Mutex<HashMap<Key, f64>>,
+    /// Spent by the one-shot review processes of each operation.
+    pub review_costs: std::sync::Mutex<HashMap<i64, f64>>,
     /// Last commit an escort reviewed, per working ship.
     pub reviewed: Mutex<HashMap<Key, String>>,
     pub pids: std::sync::Mutex<HashMap<Key, u32>>,
@@ -93,7 +96,8 @@ impl App {
     }
 
     pub fn op_cost(&self, op: i64) -> f64 {
-        self.costs.lock().unwrap().iter().filter(|(k, _)| k.1 == op).map(|(_, v)| v).sum()
+        self.costs.lock().unwrap().iter().filter(|(k, _)| k.1 == op).map(|(_, v)| v).sum::<f64>()
+            + self.review_costs.lock().unwrap().get(&op).copied().unwrap_or(0.0)
     }
 
     /// Ship-to-ship traffic guard: a message count per Admiral order and an optional budget.
@@ -158,7 +162,7 @@ async fn snapshot(State(app): S) -> R {
     let briefs: HashMap<String, String> = db.operations().map_err(err)?.into_iter()
         .filter_map(|o| db.brief(o.id).ok().filter(|b| !b.is_empty()).map(|b| (o.id.to_string(), b))).collect();
     Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?, "briefs": briefs,
-                   "states": states, "worktrees": worktrees, "costs": costs, "service": service, "home": app.home})))
+                   "states": states, "worktrees": worktrees, "costs": costs, "review_costs": *app.review_costs.lock().unwrap(), "service": service, "home": app.home})))
 }
 
 async fn messages(State(app): S, Path(op): Path<i64>) -> R {
@@ -343,7 +347,7 @@ async fn serve() -> anyhow::Result<()> {
         db: Mutex::new(Db::open(&data)?), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(1), last_text: Default::default(), reply_to: Default::default(), turn: Default::default(),
-        costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), context: Default::default(), home,
+        costs: Default::default(), review_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), context: Default::default(), home,
     });
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))
