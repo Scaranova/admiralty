@@ -83,7 +83,9 @@ form button{padding:0 16px}
 .pfp{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none;object-fit:cover}
 .bdg{display:inline-flex;align-items:center;gap:3px;font-size:10px;padding:0 5px;border-radius:4px;border:1px solid var(--line);color:var(--ink2);margin-left:5px;vertical-align:1px;white-space:nowrap}
 .bdg svg{width:12px;height:12px}.bdg.flag{border-color:var(--acc);color:#ff8f7f}.bdg.rank{border-color:#6b5a1e;color:var(--gold)}
-#mention{position:absolute;bottom:64px;left:16px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;display:none;min-width:220px;z-index:5}
+#mention{position:absolute;bottom:64px;left:16px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;display:none;min-width:220px;max-width:calc(100% - 32px);max-height:50vh;overflow:auto;z-index:5}
+#mention .d{color:var(--ink2);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mention .u{color:var(--ink2)}
+.notice{border:1px dashed var(--line);border-radius:8px;padding:8px 12px;margin:10px 0 10px 46px;background:rgba(28,37,56,.6)}.notice.no{border-color:#ffae42}
 #mention div{padding:5px 10px;cursor:pointer;display:flex;gap:6px;align-items:center}#mention div.on,#mention div:hover{background:var(--panel)}
 main{position:relative}
 .task{font-size:12px;padding:4px 0;border-bottom:1px solid var(--line)}.task.done{opacity:.5;text-decoration:line-through}
@@ -101,7 +103,7 @@ main{position:relative}
   <header><span id="title">Naval base — awaiting orders</span><span id="tools" hidden style="float:right;display:flex;gap:6px"><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays">🗜 Compact</button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context">🧹 Clear</button><button class="ghost" id="del" title="Delete this channel">🗑 Delete</button></span></header>
   <div id="wdbar">Home port <input id="wd"></div>
   <div id="pane"><div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div><div id="stage"></div></div>
-  <div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship)"></textarea><button>Send</button></form>
+  <div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship, / for commands)"></textarea><button>Send</button></form>
 </main>
 <script>
 const S={briefs:{},unread:new Set((()=>{try{return JSON.parse(localStorage.getItem('admiralty-unread')||'[]')}catch(e){return[]}})()),ships:[],ops:[],states:{},wt:{},service:{},cur:null,pendingDm:null,msgs:[]}
@@ -220,7 +222,7 @@ function render(m){
       ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">✅ Allow</button><button class="ghost" data-perm="${p.id}" data-allow="1" data-always="1" title="Allow ${esc(p.tool)} for this ship in this channel from now on">✅ Always</button><button class="ghost" data-perm="${p.id}" data-allow="0">❌ Deny</button></div>`
       :` — ${p.status==='allowed'?'✅ allowed':'❌ denied'}`}</div>`}
   if(m.kind==='question'){const q=JSON.parse(m.body)
-    body=`<div class="box">❓ ${esc(q.question)}<div class="btns">${(q.options||[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`}
+    body=`<div class="box">❓ <div class="md">${md(q.question)}</div><div class="btns">${(q.options||[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`}
   return `<div class="msg" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span>${badges(s)}<span class="when">${new Date(m.at).toLocaleTimeString()}</span>${body}</div></div>`}
 document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if(g)return open(+g.dataset.goto)
   const b=e.target.closest('[data-perm],[data-answer]');if(!b)return
@@ -229,16 +231,32 @@ document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if
 async function open(id){S.cur=id;S.pendingDm=null;S.unread.delete(id);saveUnread();const o=op();$('title').textContent=o.kind==='dm'?'Direct line — '+ship(o.flagship).name:'# '+o.name
   S.msgs=await api(`/api/operations/${id}/messages`);$('log').innerHTML='';S.msgs.forEach(m=>addToLog(m,$('log')));$('log').scrollTop=1e9;refresh()}
 $('newop').onclick=()=>{S.cur=null;S.pendingDm=null;$('title').textContent='New operation';$('log').innerHTML='';S.msgs=[];refresh()}
-$('f').onsubmit=async e=>{e.preventDefault();const text=$('t').value.trim();if(!text)return;$('t').value=''
-  if(S.cur)return api(`/api/operations/${S.cur}/messages`,{text})
-  const r=await api('/api/operations',{text,workdir:$('wd').value,dm:S.pendingDm});await load();open(r.id)}
-let menu=[],sel=0
+// The answer of a command: shown here, not kept in the conversation.
+function notice(text,refused){const n=document.createElement('div');n.className='notice md'+(refused?' no':'');n.innerHTML=md(text);$('log').append(n);$('log').scrollTop=1e9;return n}
+$('f').onsubmit=async e=>{e.preventDefault();const text=$('t').value.trim();if(!text)return;$('t').value='';closeMenu()
+  let wait;if(!S.cur&&/^\/recon\s/i.test(text))wait=notice('Scouting…')
+  try{
+    const r=S.cur?await api(`/api/operations/${S.cur}/messages`,{text}):await api('/api/operations',{text,workdir:$('wd').value,dm:S.pendingDm})
+    if(r.id&&r.id!==S.cur){await load();await open(r.id)}
+    else if(r.notice){await load();if(S.cur&&(!op()||op().status==='done'))$('newop').onclick()}
+    if(r.notice)notice(r.notice,r.ok===false)
+    if(r.ok===false&&!$('t').value)$('t').value=text
+  }catch(err){notice('Not sent: the application did not accept it.',true);if(!$('t').value)$('t').value=text}
+  finally{wait?.remove()}}
+// One menu for @ships and, at the start of the message, /commands.
+let menu=[],sel=0,cmds=[]
+const loadCommands=()=>api('/api/commands').then(c=>{cmds=c}).catch(()=>{})
 function mentionAt(){const t=$('t'),m=t.value.slice(0,t.selectionStart).match(/@(\w*)$/);return m?m[1].toLowerCase():null}
-function showMenu(){const q=(S.pendingDm||op()?.kind==='dm')?null:mentionAt();menu=q===null?[]:S.ships.filter(s=>s.name.toLowerCase().startsWith(q));sel=0
-  $('mention').style.display=menu.length?'block':'none'
-  $('mention').innerHTML=menu.map((s,i)=>`<div class="${i===sel?'on':''}" data-pick="${i}">${pfp(s)}${s.name}${badges(s)}</div>`).join('')}
-function pick(i){const t=$('t'),pos=t.selectionStart,before=t.value.slice(0,pos).replace(/@\w*$/,'@'+menu[i].name+' ')
-  t.value=before+t.value.slice(pos);t.selectionStart=t.selectionEnd=before.length;menu=[];$('mention').style.display='none';t.focus()}
+function closeMenu(){menu=[];$('mention').style.display='none'}
+async function showMenu(){const t=$('t'),c=t.value.slice(0,t.selectionStart).match(/^\/([a-z0-9-]*)$/i)
+  if(c){if(!c[1]||!cmds.length)await loadCommands()
+    const q=c[1].toLowerCase();menu=cmds.filter(x=>x.name.startsWith(q));if(menu.some(x=>x.name===q))menu=[]}
+  else{const q=(S.pendingDm||op()?.kind==='dm')?null:mentionAt();menu=q===null?[]:S.ships.filter(s=>s.name.toLowerCase().startsWith(q))}
+  sel=0;$('mention').style.display=menu.length?'block':'none'
+  $('mention').innerHTML=menu.map((s,i)=>`<div class="${i===sel?'on':''}" data-pick="${i}">${s.id?`${pfp(s)}${s.name}${badges(s)}`
+    :`<b>/${esc(s.name)}</b> <span class="u">${esc(s.usage)}</span> <span class="d">${esc(s.description)}</span>`}</div>`).join('')}
+function pick(i){const t=$('t'),pos=t.selectionStart,m=menu[i],before=m.id?t.value.slice(0,pos).replace(/@\w*$/,'@'+m.name+' '):`/${m.name}${m.usage?' ':''}`
+  t.value=before+t.value.slice(pos);t.selectionStart=t.selectionEnd=before.length;closeMenu();t.focus()}
 $('mention').onmousedown=e=>{const d=e.target.closest('[data-pick]');if(d){e.preventDefault();pick(+d.dataset.pick)}}
 $('t').oninput=showMenu
 $('del').onclick=async()=>{const o=op();if(!o||!confirm(`Delete ${o.kind==='dm'?'this direct line':'#'+o.name}? Its messages and orders are lost; git branches are kept.`))return
@@ -246,8 +264,8 @@ $('del').onclick=async()=>{const o=op();if(!o||!confirm(`Delete ${o.kind==='dm'?
 $('compact').onclick=()=>S.cur&&api(`/api/operations/${S.cur}/compact`,{})
 $('clear').onclick=()=>{if(S.cur&&confirm('Clear this conversation? Messages, orders and the ships\' context are forgotten.'))api(`/api/operations/${S.cur}/clear`,{})}
 $('t').onkeydown=e=>{if(menu.length){if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();sel=(sel+(e.key==='ArrowDown'?1:menu.length-1))%menu.length
-    $('mention').querySelectorAll('div').forEach((d,i)=>d.classList.toggle('on',i===sel));return}
-  if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();return pick(sel)}if(e.key==='Escape'){menu=[];$('mention').style.display='none';return}}
+    $('mention').querySelectorAll('div').forEach((d,i)=>{d.classList.toggle('on',i===sel);if(i===sel)d.scrollIntoView({block:'nearest'})});return}
+  if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();return pick(sel)}if(e.key==='Escape')return closeMenu()}
   if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('f').requestSubmit()}}
 function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
   ws.onclose=()=>setTimeout(connect,2000)

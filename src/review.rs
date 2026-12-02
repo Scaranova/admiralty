@@ -3,21 +3,15 @@
 //! branch, then one more that tries to prove every finding wrong; the author receives what survives.
 
 use crate::db::{Operation, Ship};
-use crate::{err, App, R};
+use crate::{agent, err, App, R};
 use axum::Json;
-use serde_json::{json, Value};
-use std::process::Stdio;
+use serde_json::json;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 /// Diff lines quoted in a step review and in a full review pass; the rest is read from the diff file.
 const STEP_DIFF_LINES: usize = 400;
 const FULL_DIFF_LINES: usize = 1500;
-const PASS_TIMEOUT: Duration = Duration::from_secs(900);
-/// A review process has these tools and no other: it cannot change the code.
-const READ_ONLY_TOOLS: &str = "Read,Grep,Glob,Skill";
 
 /// The passes: one question each.
 const PASSES: [(&str, &str); 4] = [
@@ -164,7 +158,7 @@ code and the callers before you conclude.\n\n{intent}\n\nThe change ({}, full te
         let p = format!("{common}Make ONE pass, with this single question: {name}. {question}\nIgnore everything else: other \
 passes cover it. {FINDING} Answer with the findings only, or exactly RAS if there is none.");
         let folder = &folder;
-        async move { (*name, run(app, finder, c, folder, p).await) }
+        async move { (*name, agent::one_shot(app, Some(c.op.id), &finder.model, &c.dir, Some(folder), p).await) }
     });
     let results = futures::future::join_all(runs).await;
     let failed: Vec<String> = results.iter().filter_map(|(n, r)| r.as_ref().err().map(|e| format!("{n} ({e})"))).collect();
@@ -181,25 +175,8 @@ the code: a guard upstream, a caller that cannot pass that value, a path that ne
 duplicates. Add no finding of your own. Answer in this form only:\nSURVIVE: the findings that resist, most severe first, \
 numbered, one or two lines each: severity, file:line, problem and case, fix.\nDISMISSED: the others, one line each with the \
 code that disproves it. Write \"none\" under an empty heading.");
-    Ok(match run(app, judge, c, &folder, p).await {
+    Ok(match agent::one_shot(app, Some(c.op.id), &judge.model, &c.dir, Some(&folder), p).await {
         Ok(t) => format!("{}{gap}", t.trim()),
         Err(e) => format!("⚠ Nobody could try to disprove these ({e}): check each one yourself.\n{found}{gap}"),
     })
-}
-
-/// One fresh, read-only Claude Code process: the prompt on stdin, its answer back.
-async fn run(app: &App, ship: &Ship, c: &Change, extra_dir: &str, prompt: String) -> anyhow::Result<String> {
-    let mut child = Command::new("claude")
-        .args(["-p", "--output-format", "json", "--model", &ship.model, "--tools", READ_ONLY_TOOLS, "--allowedTools", "Skill",
-               "--disallowedTools", "advisor", "--strict-mcp-config", "--no-session-persistence", "--add-dir", extra_dir])
-        .current_dir(&c.dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()?;
-    let mut stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
-    stdin.write_all(prompt.as_bytes()).await?;
-    drop(stdin);
-    let out = tokio::time::timeout(PASS_TIMEOUT, child.wait_with_output()).await.map_err(|_| anyhow::anyhow!("timed out"))??;
-    let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| anyhow::anyhow!("no answer"))?;
-    *app.review_costs.lock().unwrap().entry(c.op.id).or_default() += v["total_cost_usd"].as_f64().unwrap_or(0.0);
-    let text = v["result"].as_str().unwrap_or("").trim().to_string();
-    if v["is_error"] == true || text.is_empty() { anyhow::bail!("{}", if text.is_empty() { "empty answer" } else { &text }); }
-    Ok(text)
 }

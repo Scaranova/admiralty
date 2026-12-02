@@ -85,6 +85,7 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
     // A report is an answer, not an order: answering it back would start a ping-pong.
     let reply_to = if text.starts_with("Report:") { String::new() } else { from.to_string() };
     app.reply_to.lock().unwrap().insert((ship.id, op), reply_to);
+    if from == "Admiral" { app.asked.lock().unwrap().remove(&(ship.id, op)); }
     app.turn.lock().unwrap().insert((ship.id, op), Default::default());
     app.state(ship.id, op, "thinking", "");
     Ok(())
@@ -176,7 +177,9 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             }
         }
         Some("result") => {
-            app.state(ship.id, op, "standby", "");
+            // Her turn is over, but she still awaits an answer.
+            if app.asked.lock().unwrap().contains(&(ship.id, op)) { app.state(ship.id, op, "waiting", "question to the Admiral"); }
+            else { app.state(ship.id, op, "standby", ""); }
             auto_compact(app, ship, op).await;
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
             // A ship ordered by another ship reports back on her own: her last words of the
@@ -247,3 +250,24 @@ pub async fn name_operation(text: &str) -> Option<String> {
     if s.len() >= 3 { Some(s) } else { None }
 }
 
+/// A one-shot officer has these tools and no other: she cannot change anything.
+const READ_ONLY_TOOLS: &str = "Read,Grep,Glob,Skill";
+const ONE_SHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
+
+/// One fresh, read-only Claude Code process: the prompt on stdin, its answer back. No session is kept.
+pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_dir: Option<&str>, prompt: String) -> anyhow::Result<String> {
+    let mut cmd = Command::new("claude");
+    cmd.args(["-p", "--output-format", "json", "--model", model, "--tools", READ_ONLY_TOOLS, "--allowedTools", "Skill",
+              "--disallowedTools", "advisor", "--strict-mcp-config", "--no-session-persistence"]);
+    if let Some(d) = extra_dir { cmd.args(["--add-dir", d]); }
+    let mut child = cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()?;
+    let mut stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
+    stdin.write_all(prompt.as_bytes()).await?;
+    drop(stdin);
+    let out = tokio::time::timeout(ONE_SHOT_TIMEOUT, child.wait_with_output()).await.map_err(|_| anyhow::anyhow!("timed out"))??;
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| anyhow::anyhow!("no answer"))?;
+    if let Some(op) = op { *app.one_shot_costs.lock().unwrap().entry(op).or_default() += v["total_cost_usd"].as_f64().unwrap_or(0.0); }
+    let text = v["result"].as_str().unwrap_or("").trim().to_string();
+    if v["is_error"] == true || text.is_empty() { anyhow::bail!("{}", if text.is_empty() { "empty answer" } else { &text }); }
+    Ok(text)
+}

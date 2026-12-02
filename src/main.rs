@@ -6,6 +6,7 @@
 //!   admiralty mcp S O    hub MCP server for ship S in operation O (spawned by the daemon)
 
 mod agent;
+mod commands;
 mod db;
 mod fleet;
 mod hub;
@@ -39,6 +40,10 @@ pub struct App {
     /// Permission requests held for the Admiral: (answer, operation, ship, tool).
     pub pending: Mutex<HashMap<i64, (oneshot::Sender<bool>, i64, i64, String)>>,
     pub chatter: Mutex<HashMap<i64, u32>>,
+    /// Ships whose question the Admiral has not answered yet.
+    pub asked: std::sync::Mutex<std::collections::HashSet<Key>>,
+    /// Operations whose flagship awaits the Admiral's answer to a plan: no ship can be engaged there.
+    pub held: std::sync::Mutex<std::collections::HashSet<i64>>,
     pub next_id: AtomicI64,
     pub last_text: std::sync::Mutex<(i64, String)>,
     /// Who last gave each ship an order in each operation.
@@ -46,8 +51,8 @@ pub struct App {
     /// The current turn: its last text, and the ships it already messaged.
     pub turn: std::sync::Mutex<HashMap<Key, (String, std::collections::HashSet<String>)>>,
     pub costs: std::sync::Mutex<HashMap<Key, f64>>,
-    /// Spent by the one-shot review processes of each operation.
-    pub review_costs: std::sync::Mutex<HashMap<i64, f64>>,
+    /// Spent by the one-shot officers of each operation (reviews, recon, council).
+    pub one_shot_costs: std::sync::Mutex<HashMap<i64, f64>>,
     /// Last commit an escort reviewed, per working ship.
     pub reviewed: Mutex<HashMap<Key, String>>,
     pub pids: std::sync::Mutex<HashMap<Key, u32>>,
@@ -97,7 +102,7 @@ impl App {
 
     pub fn op_cost(&self, op: i64) -> f64 {
         self.costs.lock().unwrap().iter().filter(|(k, _)| k.1 == op).map(|(_, v)| v).sum::<f64>()
-            + self.review_costs.lock().unwrap().get(&op).copied().unwrap_or(0.0)
+            + self.one_shot_costs.lock().unwrap().get(&op).copied().unwrap_or(0.0)
     }
 
     /// Ship-to-ship traffic guard: a message count per Admiral order and an optional budget.
@@ -162,7 +167,7 @@ async fn snapshot(State(app): S) -> R {
     let briefs: HashMap<String, String> = db.operations().map_err(err)?.into_iter()
         .filter_map(|o| db.brief(o.id).ok().filter(|b| !b.is_empty()).map(|b| (o.id.to_string(), b))).collect();
     Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?, "briefs": briefs,
-                   "states": states, "worktrees": worktrees, "costs": costs, "review_costs": *app.review_costs.lock().unwrap(), "service": service, "home": app.home})))
+                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home})))
 }
 
 async fn messages(State(app): S, Path(op): Path<i64>) -> R {
@@ -178,6 +183,13 @@ struct NewOp { text: String, workdir: Option<String>, dm: Option<i64> }
 
 /// A new operation from the Admiral's first order, or a private line to one ship.
 async fn new_operation(State(app): S, Json(b): Json<NewOp>) -> R {
+    if let Some((name, args)) = commands::split(&b.text) {
+        // A command typed on a direct line not opened yet: the line is opened, the command runs in it.
+        let op = match b.dm { Some(_) => Some(channel_for(&app, b.workdir.clone(), b.dm).await.map_err(err)?), None => None };
+        let mut r = commands::run(app, &name, &args, op, b.workdir).await.map_err(err)?;
+        if r["id"].is_null() { r["id"] = json!(op); }
+        return Ok(Json(r));
+    }
     let id = open_operation(app.clone(), &b.text, b.workdir, b.dm, None, None, "Admiral").await.map_err(err)?;
     Ok(Json(json!({"id": id})))
 }
@@ -185,14 +197,24 @@ async fn new_operation(State(app): S, Json(b): Json<NewOp>) -> R {
 /// Open an operation (or a direct line when `dm` names a ship) and deliver its first order.
 pub async fn open_operation(app: Arc<App>, text: &str, workdir: Option<String>, dm: Option<i64>,
                             name: Option<String>, flagship: Option<String>, from: &str) -> anyhow::Result<i64> {
+    let id = match dm {
+        Some(_) => channel_for(&app, workdir, dm).await?,
+        None => new_channel(&app, workdir, None, name, flagship, text).await?,
+    };
+    order_from(app, id, text.to_string(), from).await.map_err(|e| anyhow::anyhow!(e.1))?;
+    Ok(id)
+}
+
+/// The direct line of a ship, opened if it is the first time.
+async fn channel_for(app: &Arc<App>, workdir: Option<String>, dm: Option<i64>) -> anyhow::Result<i64> {
+    let existing = app.db.lock().await.operations()?.into_iter().find(|o| o.kind == "dm" && Some(o.flagship) == dm);
+    match existing { Some(o) => Ok(o.id), None => new_channel(app, workdir, dm, None, None, "").await }
+}
+
+/// Create a channel, without any order yet. An operation given no name is named after `title`.
+pub async fn new_channel(app: &Arc<App>, workdir: Option<String>, dm: Option<i64>, name: Option<String>,
+                         flagship: Option<String>, title: &str) -> anyhow::Result<i64> {
     let workdir = workdir.filter(|w| !w.is_empty()).unwrap_or_else(|| app.home.clone());
-    if let Some(s) = dm {
-        let existing = app.db.lock().await.operations()?.into_iter().find(|o| o.kind == "dm" && o.flagship == s);
-        if let Some(o) = existing {
-            order_from(app, o.id, text.to_string(), from).await.map_err(|e| anyhow::anyhow!(e.1))?;
-            return Ok(o.id);
-        }
-    }
     let (id, flagship) = {
         let db = app.db.lock().await;
         let ships = db.ships()?;
@@ -212,7 +234,7 @@ pub async fn open_operation(app: Arc<App>, text: &str, workdir: Option<String>, 
     app.emit(json!({"kind": "operations"}));
     if dm.is_none() {
         app.post(id, "system", "text", &format!("{} hoists her flag: she commands the operation.", flagship.name)).await;
-        let (a, text) = (app.clone(), text.to_string());
+        let (a, text) = (app.clone(), title.to_string());
         if !named { tokio::spawn(async move {
             if let Some(n) = agent::name_operation(&text).await {
                 let _ = a.db.lock().await.rename_operation(id, &n);
@@ -220,7 +242,6 @@ pub async fn open_operation(app: Arc<App>, text: &str, workdir: Option<String>, 
             }
         }); }
     }
-    order_from(app, id, text.to_string(), from).await.map_err(|e| anyhow::anyhow!(e.1))?;
     Ok(id)
 }
 
@@ -228,33 +249,43 @@ pub async fn open_operation(app: Arc<App>, text: &str, workdir: Option<String>, 
 struct Say { text: String }
 
 async fn say(State(app): S, Path(op): Path<i64>, Json(b): Json<Say>) -> R {
-    order(app, op, b.text).await?;
+    if let Some((name, args)) = commands::split(&b.text) {
+        return Ok(Json(commands::run(app, &name, &args, Some(op), None).await.map_err(err)?));
+    }
+    order_from(app, op, b.text, "Admiral").await?;
     Ok(Json(json!({"ok": true})))
 }
 
-/// The Admiral speaks: @Name reaches that ship, anything else the flagship.
-async fn order(app: Arc<App>, op: i64, text: String) -> Result<(), (axum::http::StatusCode, String)> {
-    order_from(app, op, text, "Admiral").await
-}
+async fn command_list() -> Json<Value> { Json(commands::list()) }
 
 /// An order into an operation, from the Admiral or from a ship of another operation.
+/// @Name reaches that ship, anything else the flagship.
 pub async fn order_from(app: Arc<App>, op: i64, text: String, from: &str) -> Result<(), (axum::http::StatusCode, String)> {
-    if from == "Admiral" { app.chatter.lock().await.remove(&op); }
+    give_order(app, op, &text, &text, from, None).await
+}
+
+/// `shown` is what the chat displays (nothing when empty), `sent` what the ship receives; `to` overrides the routing.
+pub async fn give_order(app: Arc<App>, op: i64, shown: &str, sent: &str, from: &str, to: Option<i64>)
+    -> Result<(), (axum::http::StatusCode, String)> {
+    if from == "Admiral" {
+        app.chatter.lock().await.remove(&op);
+        app.held.lock().unwrap().remove(&op);
+    }
     let author = if from == "Admiral" { "admiral".to_string() } else {
         app.db.lock().await.ships().map_err(err)?.into_iter().find(|s| s.name == from).map(|s| s.id.to_string()).unwrap_or("system".into())
     };
-    app.post(op, &author, "text", &text).await;
+    if !shown.is_empty() { app.post(op, &author, "text", shown).await; }
     let targets: Vec<Ship> = {
         let db = app.db.lock().await;
         let o = db.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
         let ships = db.ships().map_err(err)?;
-        let lower = text.to_lowercase();
+        let lower = shown.to_lowercase();
         // On a direct line the @ calls nobody: the line is the Admiral's and one ship's.
-        let named: Vec<Ship> = if o.kind == "dm" { vec![] } else {
+        let named: Vec<Ship> = if let Some(t) = to { ships.iter().filter(|s| s.id == t).cloned().collect() } else if o.kind == "dm" { vec![] } else {
             ships.iter().filter(|s| lower.contains(&format!("@{}", s.name.to_lowercase()))).cloned().collect() };
         if named.is_empty() { vec![ships.iter().find(|s| s.id == o.flagship).unwrap().clone()] } else { named }
     };
-    for t in targets { deliver(app.clone(), t, op, from, &text).await.map_err(err)?; }
+    for t in targets { deliver(app.clone(), t, op, from, sent).await.map_err(err)?; }
     Ok(())
 }
 
@@ -273,7 +304,7 @@ pub async fn remove_operation(app: &App, op: i64) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
+pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
     let ships = app.db.lock().await.session_ships(op)?;
     let running: Vec<i64> = app.procs.lock().await.keys().filter(|k| k.1 == op).map(|k| k.0).collect();
     for s in ships.into_iter().chain(running) {
@@ -281,6 +312,7 @@ async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
         if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
         app.procs.lock().await.remove(&(s, op));
         app.states.lock().unwrap().remove(&(s, op));
+        app.asked.lock().unwrap().remove(&(s, op));
         app.costs.lock().unwrap().remove(&(s, op));
     }
     Ok(())
@@ -288,27 +320,38 @@ async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
 
 /// Clear: stop the operation's ships and forget its conversation (messages, orders, sessions).
 async fn clear(State(app): S, Path(op): Path<i64>) -> R {
-    stop_ships(&app, op).await.map_err(err)?;
-    app.db.lock().await.clear_operation(op).map_err(err)?;
+    clear_operation(&app, op).await.map_err(err)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+pub async fn clear_operation(app: &App, op: i64) -> anyhow::Result<()> {
+    stop_ships(app, op).await?;
+    app.db.lock().await.clear_operation(op)?;
     app.chatter.lock().await.remove(&op);
+    app.held.lock().unwrap().remove(&op);
     app.post(op, "system", "text", "🧹 Log cleared: the ships start this operation afresh.").await;
     app.emit(json!({"kind": "reload", "op": op}));
-    Ok(Json(json!({"ok": true})))
+    Ok(())
 }
 
 /// Compact: each ship of the operation summarises her own context (Claude Code's /compact),
 /// keeping the thread but shrinking what every later turn costs.
 async fn compact(State(app): S, Path(op): Path<i64>) -> R {
+    Ok(Json(json!({"ok": compact_operation(&app, op).await.map_err(err)?})))
+}
+
+/// False when no ship has a context here.
+pub async fn compact_operation(app: &Arc<App>, op: i64) -> anyhow::Result<bool> {
     let ships: Vec<Ship> = {
         let db = app.db.lock().await;
-        let ids = db.session_ships(op).map_err(err)?;
-        db.ships().map_err(err)?.into_iter().filter(|s| ids.contains(&s.id)).collect()
+        let ids = db.session_ships(op)?;
+        db.ships()?.into_iter().filter(|s| ids.contains(&s.id)).collect()
     };
-    if ships.is_empty() { return Ok(Json(json!({"ok": false, "note": "nothing to compact"}))); }
+    if ships.is_empty() { return Ok(false); }
     let names: Vec<String> = ships.iter().map(|s| s.name.clone()).collect();
     app.post(op, "system", "text", &format!("🗜 Compacting the context of {}.", names.join(", "))).await;
-    for s in ships { agent::command(app.clone(), s, op, "/compact").await.map_err(err)?; }
-    Ok(Json(json!({"ok": true})))
+    for s in ships { agent::command(app.clone(), s, op, "/compact").await?; }
+    Ok(true)
 }
 
 /// Recall a ship to port: stop her process now; her session resumes on the next order.
@@ -346,11 +389,12 @@ async fn serve() -> anyhow::Result<()> {
     let app = Arc::new(App {
         db: Mutex::new(Db::open(&data)?), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
-        pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(1), last_text: Default::default(), reply_to: Default::default(), turn: Default::default(),
-        costs: Default::default(), review_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), context: Default::default(), home,
+        pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(1), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), turn: Default::default(),
+        costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), context: Default::default(), home,
     });
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))
+        .route("/api/commands", get(command_list))
         .route("/api/operations", post(new_operation))
         .route("/api/operations/{id}/messages", get(messages).post(say))
         .route("/api/operations/{id}/tasks", get(tasks))

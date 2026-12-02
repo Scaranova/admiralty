@@ -76,6 +76,11 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         && !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == ship) {
         return Ok(Json(json!({"error": "a command tool: ask your flagship or a battleship to do it"})));
     }
+    // A plan awaits the Admiral's answer: until he speaks, nobody is engaged.
+    const ENGAGE: &[&str] = &["send_message", "post_task", "post_tasks", "broadcast", "reassign_task", "create_operation", "post_to_operation"];
+    if ENGAGE.contains(&tool.as_str()) && app.held.lock().unwrap().contains(&op) {
+        return Ok(Json(json!({"error": "locked: the Admiral asked for a plan only. Submit it with ask_admiral and end your turn."})));
+    }
     let r = match tool.as_str() {
         "send_message" | "post_task" if is_direct_line(&app, op).await
             && (tool == "send_message" || !s(&b, "assignee").is_empty() && !s(&b, "assignee").eq_ignore_ascii_case(&me.name)) => {
@@ -165,6 +170,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "ask_admiral" => {
             let body = json!({"question": s(&b, "question"), "options": b["options"], "ship": me.name});
             app.post(op, &ship.to_string(), "question", &body.to_string()).await;
+            app.asked.lock().unwrap().insert((ship, op));
             app.state(ship, op, "waiting", "question to the Admiral");
             notify(&format!("{} — question for the Admiral", me.name), s(&b, "question"));
             json!({"ok": true, "note": "The Admiral's answer will arrive as a message. End your turn now."})

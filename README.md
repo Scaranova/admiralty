@@ -31,6 +31,24 @@ Imperial Japanese Navy ship, in the role that ship held; each task is an operati
 - Operations: create, list, read and post across operations.
 - Permissions: Allow, Always (this tool, this ship, this channel), Deny.
 
+## Commands
+Type `/` in the chat. Direct commands are answered by the daemon, wake no ship and cost nothing:
+`/help`, `/status`, `/orders`, `/recall`, `/close`, `/clear`, `/compact` (this one costs each ship a summary).
+
+Standing orders are markdown files (`commands/` for the built-in ones):
+- `/sortie <task>`: plan, develop, test, review, report; nothing is merged without you.
+- `/plan <task>`: the flagship submits a plan; the fleet tools are locked until you answer.
+- `/bug <symptom>`: reproduce, cause, failing test, fix, review.
+- `/recon <question>`: a side question to a read-only Haiku process; nobody is interrupted, no ship's context grows.
+- `/council <question>`: two carriers answer separately, the flagship confronts them.
+- `/debrief`: done, decided, left open; stored as the operation's brief.
+
+Yours go in `~/.config/admiralty/commands/<name>.md` (or `ADMIRALTY_COMMANDS`); the same name replaces a built-in one.
+Header: `description`, `usage` (starts with `<` when an argument is required), `to` (flagship, a ship or a role; normal
+routing when absent), `opens: operation` (from a direct line or the home page, start a new operation), `hold: fleet` (lock
+the fleet tools until the Admiral answers), `mode: recon | council`. The body may use `$ARGUMENTS` and `$CHAT` (the
+channel's last messages). `/help plan` shows a whole file.
+
 ## Fleet
 | Ship | Class | Role | Model |
 |---|---|---|---|
