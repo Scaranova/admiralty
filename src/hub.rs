@@ -49,6 +49,8 @@ fn tools() -> Value {
         {"name": "unlock_file", "description": "Release a file you reserved.", "inputSchema": s(json!({"path": {"type": "string"}}), &["path"])},
         {"name": "ask_admiral", "description": "Ask the Admiral a question with optional choices; the answer comes back later as a message. Use only when you are blocked on a decision that is theirs.",
          "inputSchema": s(json!({"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}), &["question"])},
+        {"name": "request_review", "description": "Full review of your whole branch, once, when the work is finished and committed, before you report it done: one escort runs the passes, another tries to disprove each finding, and you receive those that survive.",
+         "inputSchema": s(json!({"summary": {"type": "string"}}), &["summary"])},
         {"name": "checkpoint", "description": "After each meaningful step you COMMITTED in your worktree: an escort reviews just the new commits (the delta since your last checkpoint) and sends you her findings. Keep steps small.",
          "inputSchema": s(json!({"summary": {"type": "string"}}), &["summary"])},
         {"name": "create_operation", "description": "Open a new operation (channel) and give its first order. The flagship defaults to Nagato; ships named with @Name in the order are called in. Give all the context the new operation needs. Returns its name.",
@@ -70,6 +72,17 @@ fn tools() -> Value {
     ])
 }
 
+/// A required parameter that is absent or empty: say so, instead of delivering an empty message.
+fn missing(tool: &str, args: &Value) -> Option<String> {
+    let all = tools();
+    let t = all.as_array()?.iter().find(|t| t["name"] == tool)?;
+    let lacking: Vec<&str> = t["inputSchema"]["required"].as_array()?.iter().filter_map(Value::as_str)
+        .filter(|k| args[*k].is_null() || args[*k].as_str().is_some_and(|v| v.trim().is_empty())).collect();
+    if lacking.is_empty() { return None; }
+    let known: Vec<&String> = t["inputSchema"]["properties"].as_object()?.keys().collect();
+    Some(format!("nothing was sent: missing or empty {lacking:?}; the parameters of {tool} are {known:?}"))
+}
+
 pub fn run(ship: i64, op: i64) {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
@@ -86,7 +99,10 @@ pub fn run(ship: i64, op: i64) {
                 if !args.is_object() { args = json!({}); }
                 args["ship"] = json!(ship);
                 args["op"] = json!(op);
-                let r = post(&format!("/api/hub/{name}"), &args);
+                let r = match missing(name, &args) {
+                    Some(e) => json!({"error": e}),
+                    None => post(&format!("/api/hub/{name}"), &args),
+                };
                 let text = if name == "approve" {
                     // Claude Code expects {"behavior": "allow"|"deny", ...} as the text.
                     if r["allow"] == true {

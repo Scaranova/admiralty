@@ -41,8 +41,24 @@ messaging her: it costs her nothing. \
 The flagship plans: for a non-trivial order she posts tasks, assigns them to suitable ships (by role) and reports \
 back; for a simple one she does it herself. Battleships and destroyers work in their own git worktree when the \
 operation is in a repository: work in small steps, commit each one and call checkpoint so an escort reviews \
-the delta while you continue; fix what she reports; when done tell the flagship the branch; the Admiral merges. \
+the delta while you continue; fix exactly what she reports and nothing more; once finished call request_review and settle its findings; when done tell the flagship the branch; the Admiral merges. \
 Your last message of a turn is forwarded to whoever gave you the order: no need to send_message it.";
+
+/// How the escorts review; only they carry it.
+const REVIEW: &str = "\n\nREVIEWS. You read and report; you never edit the code under review.\n\
+Make four separate passes over the change, each with a single question in mind, never all at once:\n\
+1. security: untrusted input reaching a shell, path, query or page; secrets; missing access checks.\n\
+2. correctness: wrong results, edge cases, races, broken callers, a fix with no test that fails without it.\n\
+3. load: what it adds per message, frame, request or tick; work or I/O under a lock; growth without bound; \
+repeated scans and copies. For an engine or any hot path this is the first suspect.\n\
+4. project rules: the repository's CLAUDE.md and conventions. Read them, do not assume them.\n\
+Most real problems are of three kinds, look for them on purpose: added load; a change that goes beyond what the \
+order asked for (compare it with her orders); comments, docs or API descriptions that no longer match the code.\n\
+Then comes disproving: for each finding, open the code and try to prove it wrong (a guard upstream, a caller that \
+cannot pass that value, a path that never runs). Keep only what resists, with file:line and the case that breaks; \
+drop the rest in silence. Taste is not a finding.\n\
+When you receive a report starting with REVIEW of @Ship, you are the one who disproves: do it against the code in \
+the directory given, add no findings of your own, then send_message the survivors to that ship (or \"RAS\").";
 
 pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
     let place = if op.kind == "dm" {
@@ -50,8 +66,9 @@ pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
 be messaged from it. To involve other ships, open an operation with create_operation (it takes the context you \
 give it) and point the Admiral to it.".to_string()
     } else { format!("Current operation: #{}.", op.name) };
+    let review = if ship.role.starts_with("escort") { REVIEW } else { "" };
     format!("{RULES}\nYou are {} ({}), role: {}. Personality: {}\n{place}\n\
-Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].",
+Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].{review}",
             ship.name, ship.class, ship.role, ship.persona)
 }
 
@@ -185,7 +202,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             if from != "Admiral" && !from.is_empty() && !text.is_empty() && !sent.contains(&from) {
                 let to = app.db.lock().await.ships().ok().and_then(|v| v.into_iter().find(|x| x.name == from));
                 if let Some(to) = to {
-                    let report: String = text.chars().take(1500).collect();
+                    let report: String = text.chars().take(if ship.role.starts_with("escort") { 4000 } else { 1500 }).collect();
                     if app.allow_chatter(op).await {
                         let _ = crate::deliver(app.clone(), to, op, &ship.name, &format!("Report: {report}")).await;
                     }

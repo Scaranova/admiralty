@@ -170,6 +170,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             json!({"ok": true, "note": "The Admiral's answer will arrive as a message. End your turn now."})
         }
         "checkpoint" => return checkpoint(app, me, op, s(&b, "summary")).await,
+        "request_review" => return request_review(app, me, op, s(&b, "summary")).await,
         "create_operation" => {
             let id = crate::open_operation(app.clone(), s(&b, "order"), b["workdir"].as_str().map(String::from), None,
                 b["name"].as_str().map(String::from), b["flagship"].as_str().map(String::from), &me.name).await.map_err(err)?;
@@ -300,7 +301,32 @@ async fn git(dir: &str, args: &[&str]) -> Option<String> {
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim_end().to_string())
 }
 
-/// Progressive review: an escort reads only what the ship committed since her last checkpoint.
+/// What a worker was asked to do here: the reviewer judges the scope of a change against it.
+async fn orders_of(app: &App, op: i64, name: &str) -> String {
+    let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
+    let mine: Vec<String> = tasks.iter().filter(|t| t["assignee"].as_str().is_some_and(|a| a.eq_ignore_ascii_case(name)))
+        .map(|t| format!("- order {}: {}", t["id"], t["title"].as_str().unwrap_or(""))).collect();
+    if mine.is_empty() { "(none on the board: judge the scope on the summary)".into() } else { mine.join("\n") }
+}
+
+async fn diff_body(dir: &str, range: &str, max_lines: usize) -> String {
+    let diff = git(dir, &["diff", "-U3", range]).await.unwrap_or_default();
+    let lines: Vec<&str> = diff.lines().collect();
+    let more = lines.len().saturating_sub(max_lines);
+    let mut body = lines.into_iter().take(max_lines).collect::<Vec<_>>().join("\n");
+    if more > 0 { body.push_str(&format!("\n[{more} more lines: read them with git diff {range} in {dir}]")); }
+    body
+}
+
+/// The escorts who may review `me`: the plain escorts first, their leader last.
+async fn reviewers(app: &App, me: i64) -> anyhow::Result<Vec<crate::db::Ship>> {
+    let mut v: Vec<_> = app.db.lock().await.ships()?.into_iter()
+        .filter(|x| x.role.starts_with("escort") && x.id != me).collect();
+    v.sort_by_key(|x| x.role != "escort");
+    Ok(v)
+}
+
+/// Quick review of a step: one escort reads only what was committed since the last checkpoint.
 async fn checkpoint(app: Arc<App>, me: crate::db::Ship, op: i64, summary: &str) -> R {
     let base = app.db.lock().await.operation(op).map_err(err)?.ok_or_else(|| err("no operation"))?.workdir;
     let dir = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or(base.clone());
@@ -310,25 +336,43 @@ async fn checkpoint(app: Arc<App>, me: crate::db::Ship, op: i64, summary: &str) 
         None => git(&base, &["rev-parse", "HEAD"]).await.unwrap_or_default(),
     };
     if from == head || from.is_empty() { return Ok(Json(json!({"ok": false, "note": "nothing new committed since the last checkpoint"}))); }
+    let reviewer = reviewers(&app, me.id).await.map_err(err)?.into_iter().next().ok_or_else(|| err("no escort in the fleet"))?;
+    if !app.allow_chatter(op).await { return Ok(Json(json!({"error": "message or budget limit reached: not reviewed"}))); }
     let range = format!("{from}..{head}");
     let stat = git(&dir, &["diff", "--shortstat", &range]).await.unwrap_or_default();
-    let diff = git(&dir, &["diff", "-U2", &range]).await.unwrap_or_default();
-    const MAX_LINES: usize = 400;
-    let lines: Vec<&str> = diff.lines().collect();
-    let cut = if lines.len() > MAX_LINES { format!("\n… ({} more lines, read them in {dir} if needed)", lines.len() - MAX_LINES) } else { String::new() };
-    let body = lines.into_iter().take(MAX_LINES).collect::<Vec<_>>().join("\n");
-    let reviewer = {
-        let ships = app.db.lock().await.ships().map_err(err)?;
-        ships.iter().find(|x| x.role == "escort" && x.id != me.id)
-            .or_else(|| ships.iter().find(|x| x.role.starts_with("escort") && x.id != me.id)).cloned()
-    }.ok_or_else(|| err("no escort in the fleet"))?;
-    app.reviewed.lock().await.insert((me.id, op), head.clone());
-    app.post(op, "system", "text", &format!("🔎 {} reviews {}'s delta ({}): {}", reviewer.name, me.name, stat.trim(), summary)).await;
-    let order = format!("Quick review of {}'s step \"{summary}\" ({range}, in {dir}):\n```diff\n{body}{cut}\n```\n\
-Reply in at most 5 short lines: only real problems (bugs, regressions, missing tests), with file:line; \
-or just \"RAS\" if none. Do not rewrite the code.", me.name);
-    if app.allow_chatter(op).await {
-        crate::deliver(app.clone(), reviewer, op, &me.name, &order).await.map_err(err)?;
-    }
-    Ok(Json(json!({"ok": true, "reviewer": "escort notified; her findings will arrive as a message. Continue meanwhile."})))
+    let order = format!("STEP REVIEW of @{}: \"{summary}\" ({range}, in {dir})\nHer orders:\n{}\n```diff\n{}\n```\n\
+Run your four passes on this delta, then try to disprove each finding yourself. Reply in at most 5 short lines, or \"RAS\".",
+        me.name, orders_of(&app, op, &me.name).await, diff_body(&dir, &range, 400).await);
+    app.post(op, "system", "text", &format!("🔎 @{} reviews @{}'s step ({}): {summary}", reviewer.name, me.name, stat.trim())).await;
+    crate::deliver(app.clone(), reviewer, op, &me.name, &order).await.map_err(err)?;
+    app.reviewed.lock().await.insert((me.id, op), head);
+    Ok(Json(json!({"ok": true, "note": "Her findings will arrive as a message. Continue meanwhile."})))
+}
+
+/// Full review of a ship's branch before it is merged. One escort runs the passes; her report goes to a
+/// second one, who did not write the findings, tries to disprove each and sends the survivors to the author.
+async fn request_review(app: Arc<App>, me: crate::db::Ship, op: i64, summary: &str) -> R {
+    let base = app.db.lock().await.operation(op).map_err(err)?.ok_or_else(|| err("no operation"))?.workdir;
+    let dir = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or(base.clone());
+    let head = git(&dir, &["rev-parse", "HEAD"]).await.ok_or_else(|| err("not a git repository"))?;
+    let main = git(&base, &["rev-parse", "HEAD"]).await.unwrap_or_default();
+    let from = git(&dir, &["merge-base", &main, &head]).await.unwrap_or_default();
+    if from.is_empty() || from == head { return Ok(Json(json!({"ok": false, "note": "no commit of yours to review"}))); }
+    let mut crew = reviewers(&app, me.id).await.map_err(err)?.into_iter();
+    let finder = crew.next().ok_or_else(|| err("no escort in the fleet"))?;
+    let Some(judge) = crew.next() else { return Err(err("a full review needs two escorts besides the author")) };
+    if !app.allow_chatter(op).await { return Ok(Json(json!({"error": "message or budget limit reached: not reviewed"}))); }
+    let range = format!("{from}..{head}");
+    let stat = git(&dir, &["diff", "--shortstat", &range]).await.unwrap_or_default();
+    let order = format!("FULL REVIEW of @{}: \"{summary}\" ({range}, in {dir})\nHer orders:\n{}\n```diff\n{}\n```\n\
+Run your four passes, one after the other. Do not disprove: your report goes to @{}, who will. Start it with exactly\n\
+REVIEW of @{} ({range}, in {dir})\nthen a line \"Ordered:\" with what she was asked to do (your reader has not seen it), then one line per finding: \
+[pass] file:line, what breaks and when. \"RAS\" if none.",
+        me.name, orders_of(&app, op, &me.name).await, diff_body(&dir, &range, 1500).await, judge.name, me.name);
+    app.post(op, "system", "text", &format!("🔎 Full review of @{} ({}): @{} runs the passes, @{} tries to disprove the findings.",
+        me.name, stat.trim(), finder.name, judge.name)).await;
+    // Ordered in the judge's name, so that the finder's report is forwarded to her.
+    crate::deliver(app.clone(), finder, op, &judge.name, &order).await.map_err(err)?;
+    app.reviewed.lock().await.insert((me.id, op), head);
+    Ok(Json(json!({"ok": true, "note": format!("The findings that survive will come from @{}. End your turn now.", judge.name)})))
 }
