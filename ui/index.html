@@ -8,7 +8,7 @@
 :root{--waves:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='22'%3E%3Cpath d='M0 12 Q30 2 60 12 T120 12 T180 12 T240 12 V22 H0Z' fill='%23164a73' fill-opacity='.85'/%3E%3Cpath d='M0 16 Q30 8 60 16 T120 16 T180 16 T240 16 V22 H0Z' fill='%231d5f8f' fill-opacity='.6'/%3E%3C/svg%3E");--bg:#0f1420;--panel:#161d2c;--panel2:#1c2538;--ink:#e6ebf5;--ink2:#93a0b8;--line:#263149;--acc:#c0392b;--gold:#c9a227}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;height:100vh;display:grid;grid-template-columns:250px 1fr;background:radial-gradient(ellipse at 50% 120%,#123a5c 0%,#0c1e33 45%,#0a1220 100%);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
+body{margin:0;height:100vh;overflow:hidden;display:grid;grid-template:minmax(0,1fr)/250px minmax(0,1fr);background:radial-gradient(ellipse at 50% 120%,#123a5c 0%,#0c1e33 45%,#0a1220 100%);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
 aside{background:rgba(22,29,44,.92);border-right:1px solid var(--line);overflow:auto;padding:12px}
 aside.right{border-right:0;border-left:1px solid var(--line)}
 h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2);font-weight:400}
@@ -21,7 +21,7 @@ h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2
 .task.waiting{opacity:.75}
 .item:hover,.item.on{background:var(--panel2);color:var(--ink)}
 .cls{margin-left:auto;font-size:10px;opacity:.8}
-main{display:flex;flex-direction:column;min-width:0}
+main{display:flex;flex-direction:column;min-width:0;min-height:0}
 header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
 #pane{flex:1;position:relative;min-height:0;display:flex;background:linear-gradient(rgba(10,18,32,.55),rgba(10,18,32,.35))}
 #stage{position:absolute;top:0;right:0;bottom:0;width:var(--sw,0px);display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px 12px;overflow-y:auto;pointer-events:none}
@@ -63,6 +63,15 @@ header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
 .md ul,.md ol{margin:2px 0;padding-left:20px}.md li{margin:1px 0}.md .gap{height:6px}.md .h{font-weight:700;margin-top:4px}
 .md code{background:var(--panel2);border-radius:4px;padding:0 4px;font-size:.92em}
 .md pre{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:8px;overflow:auto;font-size:12px;margin:4px 0;white-space:pre}
+.msg>div:last-child{min-width:0}
+.md li>ul,.md li>ol{margin:0}.md li.todo{list-style:none;margin-left:-18px}
+.md .h1{font-size:1.25em}.md .h2{font-size:1.12em}
+.md hr{border:0;border-top:1px solid var(--line);margin:10px 0}
+.md blockquote{margin:4px 0;padding:2px 10px;border-left:3px solid var(--gold);color:#cfd8ea}
+.md .tbl{overflow-x:auto;margin:6px 0}
+.md table{border-collapse:collapse;font-size:13px;background:rgba(22,29,44,.75)}
+.md th,.md td{border:1px solid var(--line);padding:4px 10px;text-align:left;vertical-align:top}
+.md th{background:var(--panel2)}.md tbody tr:nth-child(even){background:rgba(28,37,56,.5)}
 .md a{color:#7fb2ff}
 .mention{color:var(--m);background:color-mix(in srgb,var(--m) 16%,transparent);border-radius:4px;padding:0 3px;font-weight:600}
 .acts{margin:2px 0 2px 46px;font-size:12px;color:var(--ink2)}
@@ -72,7 +81,12 @@ header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
 .sys{color:var(--ink2);font-style:italic;font-size:12px;margin:8px 0;text-align:center}
 .box{border:1px solid var(--line);background:var(--panel2);border-radius:8px;padding:8px 10px;margin-top:4px}
 .box .btns{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
-form{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
+form{display:flex;gap:8px;padding:0 16px 12px}
+#typing{height:24px;padding:4px 16px 0;border-top:1px solid var(--line);font-size:12px;line-height:18px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#typing b{color:var(--ink)}
+#typing i{display:inline-block;width:5px;height:5px;margin-right:3px;border-radius:50%;background:var(--ink);animation:blink 1.2s infinite}
+#typing i:nth-child(2){animation-delay:.2s}#typing i:nth-child(3){animation-delay:.4s;margin-right:8px}
+@keyframes blink{0%,60%,100%{opacity:.25}30%{opacity:1}}
 textarea{flex:1;resize:none;height:44px;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
 input{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit;width:100%}
 button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:4px 14px;font:inherit;cursor:pointer}
@@ -103,7 +117,7 @@ main{position:relative}
   <header><span id="title">Naval base — awaiting orders</span><span id="tools" hidden style="float:right;display:flex;gap:6px"><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays">🗜 Compact</button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context">🧹 Clear</button><button class="ghost" id="del" title="Delete this channel">🗑 Delete</button></span></header>
   <div id="wdbar">Home port <input id="wd"></div>
   <div id="pane"><div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div><div id="stage"></div></div>
-  <div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship, / for commands)"></textarea><button>Send</button></form>
+  <div id="typing"></div><div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship, / for commands)"></textarea><button>Send</button></form>
 </main>
 <script>
 const S={briefs:{},unread:new Set((()=>{try{return JSON.parse(localStorage.getItem('admiralty-unread')||'[]')}catch(e){return[]}})()),ships:[],ops:[],states:{},wt:{},service:{},cur:null,pendingDm:null,msgs:[]}
@@ -148,7 +162,7 @@ const pfp=(s,cls='pfp')=>s.id?img(s,'default',cls):`<div class="${cls}" style="b
 async function load(){const d=await api('/api/snapshot')
   S.ships=d.ships;S.ops=d.operations;S.states={};S.wt={}
   S.service=d.service||{};S.briefs=d.briefs||{};d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
-  if(!$('wd').value)$('wd').value=d.home;side()}
+  if(!$('wd').value)$('wd').value=d.home;side();stage()}
 function saveUnread(){try{localStorage.setItem('admiralty-unread',JSON.stringify([...S.unread]))}catch(e){}}
 function side(){
   // Closed operations leave the list.
@@ -166,7 +180,14 @@ function present(){if(S.pendingDm)return[ship(S.pendingDm)];const o=op();if(!o)r
   Object.keys(S.states).forEach(k=>{const[s,op]=k.split(':');if(+op===S.cur)ids.add(s)})
   return[...ids].map(ship).filter(Boolean)}
 const MODEL={opus:'Opus','claude-fable-5-2':'Fable',sonnet:'Sonnet',haiku:'Haiku'}
-function stage(){const dm=!!(S.pendingDm||op()?.kind==='dm'),ships=present()
+// Who is busy in this channel, above the input, as a chat shows who is typing.
+function typing(){
+  const by=st=>S.ships.filter(s=>S.cur&&S.states[`${s.id}:${S.cur}`]?.state===st).map(s=>`<b>${esc(s.name)}</b>`),
+    say=(v,what)=>v.length?`${v.length>4?`${v.length} ships`:v.length>1?v.slice(0,-1).join(', ')+' and '+v.at(-1):v[0]} ${v.length>1?'are':'is'} ${what}`:'',
+    busy=[say(by('thinking'),'thinking…'),say(by('working'),'working…')].filter(Boolean),wait=say(by('waiting'),'waiting for your answer')
+  const h=(busy.length?'<i></i><i></i><i></i>':'')+[...busy,wait].filter(Boolean).join(' · ')
+  if($('typing').dataset.h!==h){$('typing').dataset.h=h;$('typing').innerHTML=h}}  // untouched when unchanged: the dots keep their rhythm
+function stage(){typing();const dm=!!(S.pendingDm||op()?.kind==='dm'),ships=present()
   $('stage').className=dm?'dm':(ships.length?'op':'')
   // The text keeps a margin for the portrait; both sit on the same surface.
   $('pane').style.setProperty('--sw',dm?'320px':ships.length?'200px':'0px')
@@ -195,23 +216,52 @@ const ROLE_COLOR={flagship:'#e3b341',battleship:'#ff7b72',escort:'#58a6ff','esco
 function mention(n){if(n.toLowerCase()==='admiral')return `<span class="mention" style="--m:var(--gold)">@Admiral</span>`
   const s=S.ships.find(x=>x.name.toLowerCase()===n.toLowerCase());if(!s)return null
   return `<span class="mention" style="--m:${ROLE_COLOR[s.role]||'#9aa'}" title="${esc(s.class)}">@${s.name}</span>`}
+const TABLE_RULE=/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
+const cells=l=>l.trim().replace(/^\|/,'').replace(/(^|[^\\])\|$/,'$1').split(/(?<!\\)\|/).map(c=>c.trim().replace(/\\\|/g,'|'))
 function md(src){
-  const blocks=[],inline=t=>t
-    .replace(/`([^`]+)`/g,(_,c)=>`<code>${c}</code>`)
-    .replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/(^|[^*\w])\*([^*\n]+)\*(?=[^*\w]|$)/g,'$1<i>$2</i>')
-    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>')
-    .replace(/@(\w+)/g,(m,n)=>mention(n)||m)
-    .replace(/(^|[\s(])#([a-z0-9][a-z0-9-]*)/g,(m,p,n)=>{const o=S.ops.find(x=>x.name===n&&x.kind==='op');return o?`${p}<span class="oplink" data-goto="${o.id}">#${n}</span>`:m})
-  let t=esc(src).replace(/```[\w-]*\n?([\s\S]*?)```/g,(_,c)=>{blocks.push(`<pre>${c.replace(/\n$/,'')}</pre>`);return `\u0000${blocks.length-1}\u0000`})
-  const out=[];let list=null
-  for(const line of t.split('\n')){
-    const li=line.match(/^\s*(?:[-*]|(\d+)\.)\s+(.*)$/),h=line.match(/^(#{1,4})\s+(.*)$/)
-    if(li){const tag=li[1]?'ol':'ul';if(list!==tag){if(list)out.push(`</${list}>`);out.push(`<${tag}>`);list=tag}out.push(`<li>${inline(li[2])}</li>`);continue}
-    if(list){out.push(`</${list}>`);list=null}
-    if(h)out.push(`<div class="h">${inline(h[2])}</div>`)
+  // Code is set aside first: nothing inside it is formatted.
+  const kept=[],keep=h=>`\u0000${kept.push(h)-1}\u0000`
+  const t=esc(src.replace(/\u0000/g,'')).replace(/```[^\n`]*\n([\s\S]*?)```|```([^\n]*?)```/g,(_,c,d)=>keep(`<pre>${(c??d).replace(/\n\s*$/,'')}</pre>`))
+    .replace(/`([^`\n]+)`/g,(_,c)=>keep(`<code>${c.replace(/\\\|/g,'|')}</code>`))
+  return blocks(t.split('\n')).replace(/\u0000(\d+)\u0000/g,(_,i)=>kept[i])}
+const inline=t=>t
+  .replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(^|[^*\w])\*([^*\s][^*\n]*)\*(?=[^*\w]|$)/g,'$1<i>$2</i>')
+  .replace(/(^|[\s(])_([^_\s][^_\n]*)_(?=[\s).,;:!?]|$)/g,'$1<i>$2</i>').replace(/~~(.+?)~~/g,'<s>$1</s>')
+  .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>')
+  .replace(/@(\w+)/g,(m,n)=>mention(n)||m)
+  .replace(/(^|[\s(])#([a-z0-9][a-z0-9-]*)/g,(m,p,n)=>{const o=S.ops.find(x=>x.name===n&&x.kind==='op');return o?`${p}<span class="oplink" data-goto="${o.id}">#${n}</span>`:m})
+function blocks(L){
+  const out=[],lists=[],item=/^(\s*)(?:[-*+]|(\d+)[.)])\s+(.*)$/,rule=/^\s*([-*_])(\s*\1){2,}\s*$/
+  const close=n=>{while(lists.length>n)out.push(`</li></${lists.pop().tag}>`)}
+  for(let i=0;i<L.length;i++){
+    const line=L[i],li=!rule.test(line)&&line.match(item)
+    if(li){
+      const ind=li[1].replace(/\t/g,'    ').length,tag=li[2]?'ol':'ul'
+      while(lists.length&&ind<lists.at(-1).ind&&(lists.length>1?ind<=lists.at(-2).ind:false))close(lists.length-1)
+      if(lists.length&&ind<=lists.at(-1).ind+1&&lists.at(-1).tag!==tag)close(lists.length-1)
+      if(!lists.length||ind>lists.at(-1).ind+1){out.push(tag==='ol'&&li[2]!=='1'?`<ol start="${li[2]}">`:`<${tag}>`);lists.push({ind,tag})}
+      else out.push('</li>')
+      const box=li[3].match(/^\[([ xX])\]\s+(.*)$/)
+      out.push(box?`<li class="todo">${box[1]===' '?'☐':'☑'} ${inline(box[2])}`:`<li>${inline(li[3])}`);continue}
+    if(lists.length){
+      // A blank line between two items, or an indented line under one, stays in the list.
+      if(!line.trim()&&i+1<L.length&&(item.test(L[i+1])||/^\s{2,}\S/.test(L[i+1])))continue
+      if(/^\s{2,}\S/.test(line)){out.push(`<div>${inline(line.trim())}</div>`);continue}
+      close(0)}
+    const h=line.match(/^(#{1,6})\s+(.*)$/)
+    if(h)out.push(`<div class="h h${h[1].length}">${inline(h[2])}</div>`)
+    else if(rule.test(line))out.push('<hr>')
+    else if(line.includes('|')&&i+1<L.length&&L[i+1].includes('-')&&TABLE_RULE.test(L[i+1])&&cells(L[i+1]).length===cells(line).length){
+      const head=cells(line),al=cells(L[i+1]).map(c=>/^:-+:$/.test(c)?'center':/-:$/.test(c)?'right':''),
+        row=(r,tag)=>`<tr>${head.map((_,k)=>`<${tag}${al[k]?` style="text-align:${al[k]}"`:''}>${inline(r[k]||'')}</${tag}>`).join('')}</tr>`,rows=[]
+      for(i+=2;i<L.length&&L[i].includes('|');i++)rows.push(row(cells(L[i]),'td'))
+      i--;out.push(`<div class="tbl"><table><thead>${row(head,'th')}</thead><tbody>${rows.join('')}</tbody></table></div>`)}
+    else if(/^\s*&gt;/.test(line)){const q=[]
+      for(;i<L.length&&/^\s*&gt;/.test(L[i]);i++)q.push(L[i].replace(/^\s*&gt; ?/,''))
+      i--;out.push(`<blockquote>${blocks(q)}</blockquote>`)}
     else out.push(line.trim()?`<div>${inline(line)}</div>`:'<div class="gap"></div>')}
-  if(list)out.push(`</${list}>`)
-  return out.join('').replace(/\u0000(\d+)\u0000/g,(_,i)=>blocks[i])}
+  close(0)
+  return out.join('')}
 function render(m){
   if(m.kind==='activity')return `<div class="act">${esc(m.body)}</div>`
   if(m.author==='system')return `<div class="sys">${esc(m.body).replace(/@(\w+)/g,(x,n)=>mention(n)||x)}</div>`
@@ -229,7 +279,7 @@ document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if
   if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1',always:b.dataset.always==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
 async function open(id){S.cur=id;S.pendingDm=null;S.unread.delete(id);saveUnread();const o=op();$('title').textContent=o.kind==='dm'?'Direct line — '+ship(o.flagship).name:'# '+o.name
-  S.msgs=await api(`/api/operations/${id}/messages`);$('log').innerHTML='';S.msgs.forEach(m=>addToLog(m,$('log')));$('log').scrollTop=1e9;refresh()}
+  S.msgs=await api(`/api/operations/${id}/messages`);$('log').innerHTML='';S.msgs.forEach(m=>addToLog(m,$('log')));refresh();$('log').scrollTop=1e9}
 $('newop').onclick=()=>{S.cur=null;S.pendingDm=null;$('title').textContent='New operation';$('log').innerHTML='';S.msgs=[];refresh()}
 // The answer of a command: shown here, not kept in the conversation.
 function notice(text,refused){const n=document.createElement('div');n.className='notice md'+(refused?' no':'');n.innerHTML=md(text);$('log').append(n);$('log').scrollTop=1e9;return n}
@@ -268,7 +318,7 @@ $('t').onkeydown=e=>{if(menu.length){if(e.key==='ArrowDown'||e.key==='ArrowUp'){
   if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();return pick(sel)}if(e.key==='Escape')return closeMenu()}
   if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('f').requestSubmit()}}
 function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
-  ws.onclose=()=>setTimeout(connect,2000)
+  ws.onopen=load;ws.onclose=()=>setTimeout(connect,2000)  // after a restart of the daemon, the old states are gone
   ws.onmessage=e=>{const v=JSON.parse(e.data)
     if(v.kind==='operations')return load()
     if(v.kind==='reload'&&v.op===S.cur)return open(S.cur)
@@ -276,10 +326,11 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
     if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){m.body=v.body;document.querySelector(`[data-id="${v.id}"]`).outerHTML=render(m)}}
     if(v.kind==='message'&&v.message.op!==S.cur&&v.message.author!=='admiral'&&v.message.kind!=='activity'){S.unread.add(v.message.op);saveUnread();side()}
     if(v.kind==='brief')load()
-    if(v.kind==='message'&&v.message.op===S.cur){S.msgs.push(v.message);addToLog(v.message,$('log'));$('log').scrollTop=1e9
+    if(v.kind==='message'&&v.message.op===S.cur){const l=$('log'),end=v.message.author==='admiral'||l.scrollHeight-l.scrollTop-l.clientHeight<80
+      S.msgs.push(v.message);addToLog(v.message,l);if(end)l.scrollTop=1e9  // an older passage being read stays in place
       stage()}}}
 document.getElementById('logo').insertAdjacentHTML('afterbegin',KIKU)
-connect();load()
+connect()
 </script>
 </body>
 </html>
