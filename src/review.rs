@@ -157,8 +157,8 @@ code and the callers before you conclude.\n\n{intent}\n\nThe change ({}, full te
     let runs = PASSES.iter().map(|(name, question)| {
         let p = format!("{common}Make ONE pass, with this single question: {name}. {question}\nIgnore everything else: other \
 passes cover it. {FINDING} Answer with the findings only, or exactly RAS if there is none.");
-        let folder = &folder;
-        async move { (*name, agent::one_shot(app, Some(c.op.id), &finder.model, &c.dir, Some(folder), p).await) }
+        let folder = std::slice::from_ref(&folder);
+        async move { (*name, agent::one_shot(app, Some(c.op.id), &finder.model, &c.dir, folder, p).await) }
     });
     let results = futures::future::join_all(runs).await;
     let failed: Vec<String> = results.iter().filter_map(|(n, r)| r.as_ref().err().map(|e| format!("{n} ({e})"))).collect();
@@ -175,7 +175,7 @@ the code: a guard upstream, a caller that cannot pass that value, a path that ne
 duplicates. Add no finding of your own. Answer in this form only:\nSURVIVE: the findings that resist, most severe first, \
 numbered, one or two lines each: severity, file:line, problem and case, fix.\nDISMISSED: the others, one line each with the \
 code that disproves it. Write \"none\" under an empty heading.");
-    Ok(match agent::one_shot(app, Some(c.op.id), &judge.model, &c.dir, Some(&folder), p).await {
+    Ok(match agent::one_shot(app, Some(c.op.id), &judge.model, &c.dir, std::slice::from_ref(&folder), p).await {
         Ok(t) => format!("{}{gap}", t.trim()),
         Err(e) => format!("⚠ Nobody could try to disprove these ({e}): check each one yourself.\n{found}{gap}"),
     })

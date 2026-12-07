@@ -2,7 +2,7 @@
 //! the built-in ones in commands/, the Admiral's own in ~/.config/admiralty/commands/ (same name: his wins).
 
 use crate::db::{Operation, Ship};
-use crate::{agent, App};
+use crate::{agent, context, App};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -22,8 +22,6 @@ const DIRECT: [(&str, &str, &str); 7] = [
     ("compact", "", "summarise the ships' context; the thread stays"),
 ];
 
-const CHAT_TAIL: usize = 12;
-const CHAT_CHARS: usize = 800;
 const SCOUT_MODEL: &str = "haiku";
 
 struct Template { name: String, description: String, usage: String, to: String, mode: String, opens: bool, hold: bool, body: String, raw: String, own: bool }
@@ -197,18 +195,6 @@ async fn close(app: &Arc<App>, args: &str, channel: Option<Operation>) -> anyhow
 
 // ---------- standing orders
 
-/// The last messages of a channel, as the one-shot officers and a new operation receive them.
-async fn chat(app: &App, o: Option<&Operation>) -> anyhow::Result<String> {
-    let Some(o) = o else { return Ok("(none)".into()) };
-    let db = app.db.lock().await;
-    let ships = db.ships()?;
-    let msgs: Vec<_> = db.messages(o.id)?.into_iter().filter(|m| m.kind == "text" && m.author != "system").collect();
-    let tail: Vec<String> = msgs[msgs.len().saturating_sub(CHAT_TAIL)..].iter().map(|m| format!("[{}] {}",
-        ships.iter().find(|s| s.id.to_string() == m.author).map_or("Admiral", |s| &s.name),
-        m.body.chars().take(CHAT_CHARS).collect::<String>())).collect();
-    Ok(if tail.is_empty() { "(none)".into() } else { tail.join("\n") })
-}
-
 /// $ARGUMENTS and $CHAT, in one pass: what they bring in is never expanded again.
 fn fill(body: &str, args: &str, chat: &str) -> String {
     let mut out = String::new();
@@ -225,14 +211,15 @@ fn fill(body: &str, args: &str, chat: &str) -> String {
 
 async fn order(app: Arc<App>, t: Template, args: &str, channel: Option<Operation>, workdir: Option<String>) -> anyhow::Result<Value> {
     let typed = format!("/{} {args}", t.name).trim_end().to_string();
-    let talk = chat(&app, channel.as_ref()).await?;
+    let talk = context::chat(&app, channel.as_ref()).await?;
     let mut sent = fill(&t.body, args, &talk);
     if !args.is_empty() && !t.body.contains("$ARGUMENTS") { sent.push_str(&format!("\n\n{args}")); }
     if t.mode == "recon" {
         let dir = channel.as_ref().map(|o| o.workdir.clone()).or(workdir).filter(|w| !w.is_empty()).unwrap_or_else(|| app.home.clone());
         let Some(o) = channel else {
             // On the home page there is no channel to post in: the answer comes back to the page.
-            return Ok(match agent::one_shot(&app, None, SCOUT_MODEL, &dir, None, sent).await { Ok(a) => notice(a), Err(e) => refused(format!("The scout failed: {e}")) });
+            let sent = format!("{}\n\n{sent}", context::officer(&app, None, None).await?);
+            return Ok(match agent::one_shot(&app, None, SCOUT_MODEL, &dir, &[], sent).await { Ok(a) => notice(a), Err(e) => refused(format!("The scout failed: {e}")) });
         };
         app.post(o.id, "admiral", "text", &typed).await;
         tokio::spawn(recon(app, o, dir, sent));
@@ -281,6 +268,13 @@ async fn show(app: &App, ship: &Ship, op: i64, state: &str, detail: &str) {
     if !app.procs.lock().await.contains_key(&(ship.id, op)) { app.state(ship.id, op, state, detail); }
 }
 
+/// Where the ships of an operation may be working outside its directory: their worktrees, and the temporary folder.
+fn work_dirs(app: &App, op: i64) -> Vec<String> {
+    let mut v: Vec<String> = app.worktrees.lock().unwrap().iter().filter(|(k, _)| k.1 == op).map(|(_, d)| d.clone()).collect();
+    v.push(std::env::temp_dir().to_string_lossy().into_owned());
+    v
+}
+
 async fn recon(app: Arc<App>, o: Operation, dir: String, prompt: String) {
     let Ok(ships) = app.db.lock().await.ships() else { return };
     let busy: Vec<i64> = app.procs.lock().await.keys().filter(|k| k.1 == o.id).map(|k| k.0).collect();
@@ -290,11 +284,12 @@ async fn recon(app: Arc<App>, o: Operation, dir: String, prompt: String) {
         d.clone().find(|s| !busy.contains(&s.id)).or_else(|| d.next())
     };
     let Some(scout) = scout else { return };
+    let Ok(situation) = context::officer(&app, Some(scout), Some(&o)).await else { return };
     show(&app, scout, o.id, "thinking", "recon").await;
-    let answer = agent::one_shot(&app, Some(o.id), SCOUT_MODEL, &dir, None, prompt).await;
+    let answer = agent::one_shot(&app, Some(o.id), SCOUT_MODEL, &dir, &work_dirs(&app, o.id), format!("{situation}\n\n{prompt}")).await;
     show(&app, scout, o.id, "docked", "").await;
     match answer {
-        Ok(a) => app.post(o.id, &scout.id.to_string(), "text", &a).await,
+        Ok(a) => app.post_aside(o.id, scout.id, &a).await,
         Err(e) => app.post(o.id, "system", "text", &format!("The recon failed: {e}")).await,
     }
 }
@@ -305,11 +300,12 @@ async fn council(app: Arc<App>, o: Operation, question: String, prompt: String) 
     app.post(o.id, "system", "text", &format!("🏛 Council: {} answer separately, then the flagship confronts their opinions.",
         officers.iter().map(|s| format!("@{}", s.name)).collect::<Vec<_>>().join(" and "))).await;
     let runs = officers.iter().map(|s| { let (app, o, p) = (&app, &o, prompt.clone()); async move {
+        let p = match context::officer(app, Some(s), Some(o)).await { Ok(c) => format!("{c}\n\n{p}"), Err(_) => p };
         show(app, s, o.id, "thinking", "council").await;
-        let r = agent::one_shot(app, Some(o.id), &s.model, &o.workdir, None, p).await;
+        let r = agent::one_shot(app, Some(o.id), &s.model, &o.workdir, &work_dirs(app, o.id), p).await;
         show(app, s, o.id, "docked", "").await;
         match &r {
-            Ok(a) => app.post(o.id, &s.id.to_string(), "text", a).await,
+            Ok(a) => app.post_aside(o.id, s.id, a).await,
             Err(e) => app.post(o.id, "system", "text", &format!("@{} gave no opinion: {e}", s.name)).await,
         }
         r.ok().map(|a| format!("## {}\n{a}", s.name))

@@ -89,7 +89,8 @@ impl Db {
         // Later columns: added once, ignored when present.
         for sql in ["ALTER TABLE operations ADD COLUMN brief TEXT DEFAULT ''",
                     "ALTER TABLE tasks ADD COLUMN after TEXT DEFAULT ''",
-                    "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))"] {
+                    "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))",
+                    "CREATE TABLE IF NOT EXISTS seen(ship INTEGER, op INTEGER, message INTEGER, PRIMARY KEY(ship, op))"] {
             let _ = c.execute(sql, []);
         }
         let n: i64 = c.query_row("SELECT COUNT(*) FROM ships", [], |r| r.get(0))?;
@@ -156,7 +157,7 @@ impl Db {
 
     /// Forget an operation's conversation: messages, tasks and the ships' sessions.
     pub fn clear_operation(&self, op: i64) -> Result<()> {
-        for t in ["messages", "tasks", "sessions"] {
+        for t in ["messages", "tasks", "sessions", "seen"] {
             self.0.execute(&format!("DELETE FROM {t} WHERE op=?"), [op])?;
         }
         Ok(())
@@ -200,6 +201,16 @@ impl Db {
 
     pub fn set_session(&self, ship: i64, op: i64, sid: &str) -> Result<()> {
         self.0.execute("INSERT OR REPLACE INTO sessions(ship,op,session_id) VALUES(?,?,?)", params![ship, op, sid])?;
+        Ok(())
+    }
+
+    /// The channel's last message when a ship last received one: what came later, she has not read.
+    pub fn seen(&self, ship: i64, op: i64) -> Result<i64> {
+        Ok(self.0.query_row("SELECT message FROM seen WHERE ship=? AND op=?", params![ship, op], |r| r.get(0)).optional()?.unwrap_or(0))
+    }
+
+    pub fn set_seen(&self, ship: i64, op: i64, message: i64) -> Result<()> {
+        self.0.execute("INSERT OR REPLACE INTO seen(ship,op,message) VALUES(?,?,?)", params![ship, op, message])?;
         Ok(())
     }
 

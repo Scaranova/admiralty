@@ -7,6 +7,7 @@
 
 mod agent;
 mod commands;
+mod context;
 mod db;
 mod fleet;
 mod hub;
@@ -56,6 +57,8 @@ pub struct App {
     /// Last commit an escort reviewed, per working ship.
     pub reviewed: Mutex<HashMap<Key, String>>,
     pub pids: std::sync::Mutex<HashMap<Key, u32>>,
+    /// Messages a one-shot officer wrote in a ship's name: the ship's own session does not know them.
+    pub asides: std::sync::Mutex<std::collections::HashSet<i64>>,
     /// Per ship and operation: (context tokens at the first turn, at the last turn).
     pub context: std::sync::Mutex<HashMap<Key, (u64, u64)>>,
     pub home: String,
@@ -121,6 +124,14 @@ impl App {
             self.emit(json!({"kind": "message", "message": m}));
         }
     }
+
+    /// The answer of a one-shot officer, shown under a ship's name.
+    pub async fn post_aside(&self, op: i64, ship: i64, body: &str) {
+        if let Ok(m) = self.db.lock().await.add_message(op, &ship.to_string(), "text", body, now()) {
+            self.asides.lock().unwrap().insert(m.id);
+            self.emit(json!({"kind": "message", "message": m}));
+        }
+    }
 }
 
 /// Hand a message to a ship in an operation; she joins it first if she is new there.
@@ -129,22 +140,20 @@ pub fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str)
     -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send>> {
     let (from, text) = (from.to_string(), text.to_string());
     Box::pin(async move {
-        let (joined, caller) = {
+        let (o, joined, caller) = {
             let db = app.db.lock().await;
             let o = db.operation(op)?.ok_or_else(|| anyhow::anyhow!("no such operation"))?;
             if o.kind == "dm" && o.flagship != to.id { anyhow::bail!("a direct line admits no other ship"); }
             let joined = db.session(to.id, op)?.is_some() || app.procs.lock().await.contains_key(&(to.id, op))
                 || o.flagship == to.id;
             let flag = db.ship(o.flagship)?.map(|s| s.name).unwrap_or_default();
-            (joined, if from == "Admiral" { flag } else { from.clone() })
+            (o, joined, if from == "Admiral" { flag } else { from.clone() })
         };
-        let mut text = text;
         if !joined {
             app.post(op, "system", "text", &format!("@{caller} calls in @{} ({}) as reinforcement.", to.name, to.class.to_lowercase())).await;
-            // A newcomer gets the operation's brief instead of the whole history.
-            let brief = app.db.lock().await.brief(op).unwrap_or_default();
-            if !brief.is_empty() { text = format!("(Operation brief: {brief})\n{text}"); }
         }
+        // A newcomer gets the situation instead of the whole history; the others, what was said since their last message.
+        let text = context::for_delivery(&app, &to, &o, joined, &from, &text).await? + &text;
         agent::send(app, to, op, &from, &text).await
     })
 }
@@ -390,7 +399,7 @@ async fn serve() -> anyhow::Result<()> {
         db: Mutex::new(Db::open(&data)?), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(1), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), turn: Default::default(),
-        costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), context: Default::default(), home,
+        costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), home,
     });
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))

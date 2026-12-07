@@ -23,7 +23,10 @@ Imperial Japanese Navy ship, in the role that ship held; each task is an operati
 
 ## Workflow
 - Unread channels and direct lines show a white dot; `#operation` names in messages are links.
-- Operation brief (set_brief): objective and decisions; ships joining later receive it instead of the history.
+- Operation brief (set_brief): objective and decisions.
+- Context (`src/context.rs`): a ship joining an operation, a `/recon` scout and the council receive the situation (brief, or your
+  first order when there is none; open orders; who is at work and on what; last actions and messages). A ship already there
+  receives what was said since her last message (8 messages of 300 characters at most).
 - Dependent orders: post_task with `after` waits and is handed over automatically when its prerequisites are done.
 - reassign_task, broadcast (all ships or one role), recall_ship, close/delete_operation: command tools reserved
   to the flagship and battleships.
@@ -67,7 +70,7 @@ Automatic, nothing to change in how you chat:
 - Auto-compaction: once a ship's history has grown by `ADMIRALTY_COMPACT_TOKENS` (default 40000) since her start,
   she is compacted between two turns (one quiet line in the chat); she keeps the thread.
 Ships start only when addressed; each keeps one session (prompt cache) per operation; only targeted messages
-reach a ship; tool activity is shown to you but never fed back to anyone; reviews read the delta only (≤400 lines);
+wake a ship; tool activity is shown to you but never fed back to anyone; reviews read the delta only (≤400 lines);
 reports are forwarded once; ship-to-ship traffic is capped at 40 messages per Admiral order, and
 `ADMIRALTY_OP_BUDGET_USD` caps an operation's spend. Cheap models for cheap roles.
 

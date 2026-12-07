@@ -255,11 +255,11 @@ const READ_ONLY_TOOLS: &str = "Read,Grep,Glob,Skill";
 const ONE_SHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
 
 /// One fresh, read-only Claude Code process: the prompt on stdin, its answer back. No session is kept.
-pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_dir: Option<&str>, prompt: String) -> anyhow::Result<String> {
+pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_dirs: &[String], prompt: String) -> anyhow::Result<String> {
     let mut cmd = Command::new("claude");
     cmd.args(["-p", "--output-format", "json", "--model", model, "--tools", READ_ONLY_TOOLS, "--allowedTools", "Skill",
               "--disallowedTools", "advisor", "--strict-mcp-config", "--no-session-persistence"]);
-    if let Some(d) = extra_dir { cmd.args(["--add-dir", d]); }
+    for d in extra_dirs { cmd.args(["--add-dir", d]); }
     let mut child = cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()?;
     let mut stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
     stdin.write_all(prompt.as_bytes()).await?;
