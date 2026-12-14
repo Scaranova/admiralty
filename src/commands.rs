@@ -12,13 +12,15 @@ const BUILTIN: [(&str, &str); 6] = [
     ("council", include_str!("../commands/council.md")), ("debrief", include_str!("../commands/debrief.md")),
 ];
 
-const DIRECT: [(&str, &str, &str); 7] = [
+const DIRECT: [(&str, &str, &str); 9] = [
     ("help", "[command]", "this list, or the full text of one command"),
     ("status", "", "who is doing what, in every operation"),
     ("orders", "", "the order board of this channel"),
     ("recall", "<@Ship … | all>", "stop ships of this channel; they resume on their next order"),
     ("close", "[#operation … | all]", "close this operation, others, or all of them"),
     ("clear", "", "forget this conversation: messages, orders and the ships' context"),
+    ("pause", "", "stop the whole fleet and save where it stands, e.g. before restarting the PC"),
+    ("resume", "", "take up the work where /pause stopped it"),
     ("compact", "", "summarise the ships' context; the thread stays"),
 ];
 
@@ -91,6 +93,8 @@ async fn direct(app: &Arc<App>, name: &str, args: &str, channel: Option<Operatio
     match name {
         "help" => return Ok(notice(help(args))),
         "status" => return Ok(notice(status(app).await?)),
+        "pause" => return Ok(notice(crate::pause::pause(app).await?)),
+        "resume" => return Ok(notice(crate::pause::resume(app).await?)),
         "close" => return close(app, args, channel).await,
         _ => {}
     }
@@ -116,7 +120,7 @@ fn help(which: &str) -> String {
         };
     }
     let line = |n: &str, u: &str, d: &str| format!("- **/{n}** {u}{}{d}", if u.is_empty() { "— " } else { " — " });
-    let mut s = vec!["**Direct commands** (no ship is woken; only /compact spends tokens)".to_string()];
+    let mut s = vec!["**Direct commands** (no ship is woken, except by /compact and /resume)".to_string()];
     s.extend(DIRECT.iter().map(|(n, u, d)| line(n, u, d)));
     s.push("**Standing orders**".into());
     s.extend(all.iter().filter(|t| !t.own).map(|t| line(&t.name, &t.usage, &t.description)));
@@ -132,7 +136,7 @@ async fn status(app: &App) -> anyhow::Result<String> {
     let mut s = vec![];
     for o in db.operations()?.into_iter().filter(|o| o.status != "done") {
         let here: Vec<_> = ships.iter().filter_map(|x| states.get(&(x.id, o.id)).map(|st| (x, st))).collect();
-        if o.kind == "dm" && here.iter().all(|(_, st)| matches!(st.0.as_str(), "standby" | "docked")) { continue; }
+        if o.kind == "dm" && here.iter().all(|(_, st)| matches!(st.0.as_str(), "standby" | "docked")) && !ships.iter().any(|x| app.shells_line(x.id, o.id).is_some()) { continue; }
         let open = db.tasks(o.id)?.iter().filter(|t| t["status"] != "done").count();
         s.push(format!("**{}**{}", if o.kind == "dm" { format!("Direct line {}", o.name) } else { format!("#{}", o.name) },
                        if open > 0 { format!(" · {open} open order{}", if open > 1 { "s" } else { "" }) } else { String::new() }));
@@ -141,8 +145,10 @@ async fn status(app: &App) -> anyhow::Result<String> {
             let st = match st.as_str() { "waiting" => "**awaits you**", "working" => "in action", other => other };
             s.push(format!("- @{}: {st}{}", x.name, if detail.is_empty() { String::new() } else { format!(" · {detail}") }));
         }
+        for x in &ships { if let Some(l) = app.shells_line(x.id, o.id) { s.push(format!("- @{}: {l}", x.name)); } }
     }
-    Ok(if s.is_empty() { "No operation under way.".into() } else { s.join("\n") })
+    let plan = format!("{}**Plan usage**: {}", if app.paused_at().is_some() { "⏸ **Fleet paused**: `/resume` takes up the work.\n" } else { "" }, app.usage_line());
+    Ok(if s.is_empty() { format!("No operation under way.\n\n{plan}") } else { format!("{}\n\n{plan}", s.join("\n")) })
 }
 
 async fn orders(app: &App, o: &Operation) -> anyhow::Result<String> {

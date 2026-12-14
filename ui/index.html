@@ -12,6 +12,25 @@ body{margin:0;height:100vh;overflow:hidden;display:grid;grid-template:minmax(0,1
 aside{background:rgba(22,29,44,.92);border-right:1px solid var(--line);overflow:auto;padding:12px}
 aside.right{border-right:0;border-left:1px solid var(--line)}
 h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2);font-weight:400}
+#usage{cursor:pointer;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:8px 0;font-size:12px}
+#usage .uh{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);margin-bottom:4px}#usage .uh span{float:right;text-transform:none;letter-spacing:0}
+#usage .row{display:flex;justify-content:space-between;color:var(--ink)}#usage .row i{font-style:normal;color:var(--ink2)}
+#usage .bar{height:5px;background:var(--line);border-radius:3px;margin:2px 0 6px;overflow:hidden}#usage .bar b{display:block;height:100%;border-radius:3px}
+#usage .uh{cursor:pointer;user-select:none}#usage .uh .arr{float:none;display:inline-block;font-size:16px;line-height:11px;vertical-align:-1px;color:var(--gold);transition:transform .2s;margin-right:3px}#usage.open .uh .arr{transform:rotate(90deg)}
+#uref{background:none;border:0;color:var(--ink2);padding:0 0 0 5px;font-size:13px;line-height:1}#uref:hover{color:var(--ink)}
+/* The panel unfolds and pushes the lists down. */
+#upanel{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}#usage.open #upanel{grid-template-rows:1fr}
+#upanel>div{overflow:hidden;min-height:0;visibility:hidden;transition:visibility .3s}#usage.open #upanel>div{visibility:visible}
+.plate{margin-top:6px;padding:8px 6px;border-radius:6px;border:1px solid #20262c;background:linear-gradient(160deg,#59636b,#3f484f 55%,#343c43);box-shadow:inset 0 1px 0 #ffffff26,inset 0 -2px 6px #0007}
+.plate svg{display:block;width:100%;height:auto}.duo{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+.needle{transition:transform .9s cubic-bezier(.3,1.3,.5,1)}
+.log2{margin-top:8px;font-size:11px;line-height:1.5;color:var(--ink2)}.log2 b{color:var(--ink);font-weight:600}
+.log2 .row b,.log2 .row span:last-child{font-variant-numeric:tabular-nums}
+.log2 h3{font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin:8px 0 2px;color:var(--ink2);font-weight:600}
+.file{display:flex;align-items:center;gap:12px;max-width:440px}.file .ic{font-size:24px}.file .nm{font-weight:600;overflow-wrap:anywhere}.file .sz{font-size:12px;color:var(--ink2)}
+.file a{margin-left:auto;flex:none;background:var(--acc);color:#fff;text-decoration:none;border-radius:8px;padding:4px 14px}
+#paused{display:flex;align-items:center;gap:12px;padding:8px 16px;background:#3a2f10;border-bottom:1px solid #6b5a1e;color:#ffe2a0;font-size:13px}#paused button{margin-left:auto}
+#typing .sh{color:#e3b341}.card .st.sh{color:#e3b341}
 h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);margin:16px 0 6px}
 .item{padding:5px 8px;border-radius:6px;cursor:pointer;color:var(--ink2);display:flex;gap:8px;align-items:center}
 .pill{margin-left:auto;width:8px;height:8px;border-radius:50%;background:#fff;flex:none;box-shadow:0 0 4px #fff8}
@@ -57,6 +76,7 @@ header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
   background:var(--waves) repeat-x left bottom/360px 40px}
 #log{flex:1;overflow:auto;padding:12px 16px;padding-right:calc(var(--sw,0px) + 16px)}
 .msg{display:flex;gap:10px;margin:10px 0}
+.msg.me,.sys.me{background:rgba(250,200,60,.10);border-left:3px solid #f0b232;margin-left:-12px;padding:4px 8px 4px 9px;border-radius:0 4px 4px 0}
 .av{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;color:#fff;object-fit:cover}
 .who{font-weight:600}.when{color:var(--ink2);font-size:11px;margin-left:6px}
 .body{word-wrap:break-word}
@@ -108,6 +128,11 @@ main{position:relative}
 <body>
 <aside>
   <h1 id="logo">Combined Fleet</h1>
+  <div id="usage"><div class="uh" id="utog" title="Show or hide the gauges" role="button" tabindex="0" aria-expanded="false" aria-controls="upanel"><span class="arr">▸</span>Plan usage<button id="uref" title="Ask for the current figures" style="float:right">⟳</button><span id="uat"></span></div><div id="ubars">unknown yet</div>
+    <div id="upanel"><div>
+      <div class="plate"><svg id="g-rate"></svg><div class="duo"><svg id="g-out"></svg><svg id="g-fuel"></svg></div></div>
+      <div class="log2" id="ulog"></div>
+    </div></div></div>
   <div class="item" id="newop">＋ New operation</div>
   <h2>Operations</h2><div id="ops"></div>
   <h2>Direct line</h2><div id="dms"></div>
@@ -115,6 +140,7 @@ main{position:relative}
 </aside>
 <main>
   <header><span id="title">Naval base — awaiting orders</span><span id="tools" hidden style="float:right;display:flex;gap:6px"><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays">🗜 Compact</button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context">🧹 Clear</button><button class="ghost" id="del" title="Delete this channel">🗑 Delete</button></span></header>
+  <div id="paused" hidden><span></span><button>▶ Resume</button></div>
   <div id="wdbar">Home port <input id="wd"></div>
   <div id="pane"><div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div><div id="stage"></div></div>
   <div id="typing"></div><div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship, / for commands)"></textarea><button>Send</button></form>
@@ -155,58 +181,146 @@ const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const api=(u,b)=>fetch(u,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json())
 // Portraits: ui/portraits/<name>/<state>.png, then default.png, then a coloured silhouette.
 function img(s,state,cls){const n=s.name.toLowerCase()
-  return `<img class="${cls}" src="portraits/${n}/${state}.png" style="background:${s.color};--c:${s.color}"
+  return `<img class="${cls}" data-want="${n}/${state}" src="portraits/${n}/${state}.png" style="background:${s.color};--c:${s.color}"
     onerror="if(!this.dataset.f){this.dataset.f=1;this.src='portraits/${n}/default.png'}else{this.onerror=null;this.classList.add('none');this.src='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEAAAAALAAAAAABAAEAAAIBRAA7'}" alt="">`}
+// Redraw only what changed. Rewriting a whole list would load every portrait again, and they would all blink.
+function attrs(a,b){for(const{name}of[...a.attributes])if(!b.hasAttribute(name))a.removeAttribute(name)
+  for(const{name,value}of b.attributes)if(a.getAttribute(name)!==value)a.setAttribute(name,value)}
+function morph(a,b){
+  if(a.nodeType!==b.nodeType||a.nodeName!==b.nodeName)return a.replaceWith(b)
+  if(a.nodeType!==1){if(a.data!==b.data)a.data=b.data;return}
+  if(a.dataset.want){const w=b.dataset.want
+    if(a.dataset.want===w){a.next=null;return}
+    if(a.next===w)return
+    // The new portrait takes the place of the old one once it is loaded.
+    b=document.importNode(b,true)  // inside a template, an image does not load
+    a.next=w;b.onload=()=>{if(a.next===w){b.onload=null;a.replaceWith(b)}};return}
+  attrs(a,b);const x=[...a.childNodes],y=[...b.childNodes]
+  y.forEach((n,i)=>x[i]?morph(x[i],n):a.append(n));x.slice(y.length).forEach(n=>n.remove())}
+function draw(box,html){const t=document.createElement('template');t.innerHTML=html
+  const old=new Map([...box.children].map(e=>[e.dataset.key,e]))
+  ;[...t.content.children].forEach((n,i)=>{let e=old.get(n.dataset.key);if(e){old.delete(n.dataset.key);morph(e,n)}else e=n
+    if(box.children[i]!==e)box.insertBefore(e,box.children[i]||null)})
+  old.forEach(e=>e.remove())}
 const pfp=(s,cls='pfp')=>s.id?img(s,'default',cls):`<div class="${cls}" style="background:${s.color}">${s.name[0]}</div>`
 
 async function load(){const d=await api('/api/snapshot')
   S.ships=d.ships;S.ops=d.operations;S.states={};S.wt={}
   S.service=d.service||{};S.briefs=d.briefs||{};d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
-  if(!$('wd').value)$('wd').value=d.home;side();stage()}
+  if(!$('wd').value)$('wd').value=d.home;S.shells={};(d.shells||[]).forEach(x=>S.shells[`${x.ship}:${x.op}`]=x.shells)
+  const k=d.tokens||{};S.tok=k.recent||[];S.total=k.totals||{};S.plan=k.plan||[]
+  paused(d.paused);usage(d.usage);gauges();side();stage()}
+function paused(at){$('paused').hidden=!at;if(at)$('paused').firstChild.textContent=`⏸ Fleet paused since ${new Date(at).toLocaleString([],{dateStyle:'short',timeStyle:'short'})}. Your messages wait until you resume.`}
+function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)return
+  const left=t=>{const m=Math.max(0,Math.round((t*1000-Date.now())/60000));return m>=1440?`${Math.floor(m/1440)}d ${Math.floor(m%1440/60)}h`:`${Math.floor(m/60)}h${String(m%60).padStart(2,'0')}`}
+  const row=(k,l)=>{const x=w[k];if(!x)return'';const p=Math.round(x.utilization*100),c=p>=90?'#e74c3c':p>=70?'#f0b232':'#2ecc71'
+    return `<div class="row"><span>${l}</span><span>${p} % <i>· resets in ${left(x.resetsAt)}</i></span></div><div class="bar"><b style="width:${Math.min(100,p)}%;background:${c}"></b></div>`}
+  $('ubars').innerHTML=row('five_hour','5-hour window')+row('seven_day','Week')
+  $('uat').textContent=new Date(u.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}
+// ---- Gauges: engine-room dials of the 1940s, brass on grey paint.
+const DIAL={}  // per dial: what its face was drawn for, so that only the needle moves
+const human=n=>n>=1e6?(n/1e6).toFixed(n>=1e7?0:1)+'M':n>=1e3?(n/1e3).toFixed(n>=1e4?0:1)+'k':String(Math.round(n))
+function dial(id,{max,value,label,unit,read,red,big}){
+  const svg=$(id),A=f=>-130+260*f,pt=(f,r)=>{const a=(A(f)-90)*Math.PI/180;return[100+r*Math.cos(a),100+r*Math.sin(a)].map(v=>v.toFixed(1))},
+    arc=(a,b,r)=>`M${pt(a,r)} A${r} ${r} 0 ${(b-a)*260>180?1:0} 1 ${pt(b,r)}`,face=`${max}|${label}`
+  if(DIAL[id]!==face){DIAL[id]=face
+    const major=big?5:2,ticks=[];for(let i=0;i<=major*5;i++){const f=i/(major*5),m=i%5===0;ticks.push(`<path d="M${pt(f,79)} L${pt(f,m?66:72)}" stroke="#efe6cf" stroke-width="${m?3:1.2}"/>`)
+      if(m)ticks.push(`<text x="${pt(f,big?53:50)[0]}" y="${+pt(f,big?53:50)[1]+(big?5:7)}" font-size="${big?14:20}">${human(max*f).replace('.0','')}</text>`)}
+    svg.setAttribute('viewBox',big?'0 0 200 200':'0 0 200 248');svg.setAttribute('role','img')
+    svg.innerHTML=`<defs><linearGradient id="${id}-b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f3d98b"/><stop offset=".35" stop-color="#a87b2d"/><stop offset=".6" stop-color="#e2bd62"/><stop offset="1" stop-color="#6d4c17"/></linearGradient>
+      <radialGradient id="${id}-f" cx=".45" cy=".35"><stop offset="0" stop-color="#2b2d2c"/><stop offset="1" stop-color="#0d0f10"/></radialGradient></defs>
+      <circle cx="100" cy="100" r="98" fill="#1b1508"/><circle cx="100" cy="100" r="96" fill="url(#${id}-b)"/><circle cx="100" cy="100" r="85" fill="#2a1f0a"/><circle cx="100" cy="100" r="83" fill="url(#${id}-f)"/>
+      ${[45,135,225,315].map(a=>`<g transform="rotate(${a} 100 100)"><circle cx="100" cy="9.5" r="4" fill="#7a5a20" stroke="#3d2b0c" stroke-width=".8"/><path d="M97 9.5h6" stroke="#2b1e08" stroke-width="1.2"/></g>`).join('')}
+      <path d="${arc(red[0],red[1],76)}" fill="none" stroke="#c0392b" stroke-width="6"/>
+      <g fill="#efe6cf" text-anchor="middle" font-family="'Bahnschrift','DIN Alternate','Oswald','Arial Narrow',sans-serif" font-weight="600">${ticks.join('')}
+      <text x="100" y="${big?78:80}" font-size="${big?10:17}" letter-spacing="1.5">${label}</text>
+      ${big?'':`<rect x="38" y="204" width="124" height="40" rx="5" fill="#14110a" stroke="url(#${id}-b)" stroke-width="4"/>`}
+      <text class="rd" x="100" y="${big?146:234}" font-size="${big?20:29}" fill="#ffd98a"></text><text x="100" y="${big?160:168}" font-size="${big?9:13}" letter-spacing="1" opacity=".8">${unit}</text></g>
+      <g class="needle" style="transform-origin:100px 100px"><path d="M97.6 118 L99.2 30 L100.8 30 L102.4 118Z" fill="#f6efdc"/><circle cx="100" cy="120" r="5" fill="#f6efdc"/></g>
+      <circle cx="100" cy="100" r="8" fill="url(#${id}-b)" stroke="#2a1f0a"/><path d="M34 74 A72 72 0 0 1 128 32 A100 100 0 0 0 34 74Z" fill="#fff" opacity=".07"/>`}
+  const known=value!=null
+  svg.setAttribute('aria-label',`${label}: ${known?read:'unknown'}`)
+  svg.querySelector('.needle').style.transform=`rotate(${A(known?Math.min(1.02,Math.max(0,value/max)):0)}deg)`
+  svg.querySelector('.rd').textContent=known?read:'–'}
+const sum=n=>n[0]+n[1]+n[2]+n[3]
+// Fixed scales: the same angle always means the same speed. Beyond the end, the needle stays there and the figure goes on.
+function gauges(){
+  if(!$('usage').classList.contains('open'))return
+  const now=Date.now(),hour=S.tok=(S.tok||[]).filter(x=>x.at>now-36e5),last=hour.filter(x=>x.at>now-6e4),add=(l,f)=>l.reduce((a,x)=>a+f(x.n),0)
+  const all=add(last,sum),out=add(last,n=>n[3])
+  dial('g-rate',{big:1,max:1e6,value:all,label:'TOKENS',unit:'PER MINUTE',read:human(all),red:[.8,1]})
+  dial('g-out',{max:2e4,value:out,label:'WRITTEN',unit:'PER MIN',read:human(out),red:[.8,1]})
+  const w=S.usage?.info?.unifiedWindows?.five_hour,left=w?Math.max(0,w.resetsAt*1000<now?100:100-w.utilization*100):null
+  dial('g-fuel',{max:100,value:left,label:'FUEL',unit:'5 H WINDOW',read:left==null?'':Math.round(left)+'%',red:[0,.2]})
+  // Pace: how fast the 5-hour window fills, over the last half hour at most.
+  let pace='not enough readings yet'
+  const pl=(S.plan||[]).filter(x=>x[0]>now-18e5&&w&&Math.abs(x[1]-w.resetsAt)<60)
+  if(pl.length>1&&now-pl[0][0]>3e5){const perMs=(pl.at(-1)[2]-pl[0][2])/(now-pl[0][0]),h=perMs*36e5*100
+    if(h<.5)pace='steady, hardly moving'
+    else{const dry=now+(1-w.utilization)/perMs;pace=`${h.toFixed(0)} % of the window per hour · `+(dry<w.resetsAt*1000?`<b style="color:#ff8f7f">empty at ${new Date(dry).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}, before the reset</b>`:'<b>holds until the reset</b>')}}
+  const by={};hour.forEach(x=>by[x.ship]=(by[x.ship]||0)+sum(x.n))
+  const rows=Object.entries(by).sort((a,b)=>b[1]-a[1]).slice(0,8),top=rows[0]?.[1]||1,tot=Object.values(S.total||{}).reduce((a,n)=>a.map((v,i)=>v+n[i]),[0,0,0,0]),T=sum(tot)
+  const row=(l,v)=>`<div class="row"><span>${l}</span><span>${v}</span></div>`
+  $('ulog').innerHTML=`<div>Pace: ${pace}</div><h3>Last hour, by ship</h3>`
+    +(rows.map(([id,n])=>{const s=ship(id);return row(`<b>${s?esc(s.name):'One-shot officers'}</b>`,human(n))+`<div class="bar"><b style="width:${Math.max(2,100*n/top)}%;background:${s?.color||'#9aa'}"></b></div>`}).join('')||'No tokens spent yet.')
+    +`<h3>Since the start</h3>`+row('Total',`<b>${human(T)}</b>`)+row('Read again from cache',human(tot[2]))+row('New input',human(tot[0]+tot[1]))+row('Written',human(tot[3]))}
+setInterval(()=>{if(!document.hidden)gauges()},2000)
 function saveUnread(){try{localStorage.setItem('admiralty-unread',JSON.stringify([...S.unread]))}catch(e){}}
 function side(){
   // Closed operations leave the list.
   $('ops').innerHTML=S.ops.filter(o=>o.kind==='op'&&o.status!=='done')
     .map(o=>`<div class="item ${S.cur===o.id?'on':''} ${S.unread.has(o.id)?'unread':''}" data-op="${o.id}"># ${esc(o.name)}${S.unread.has(o.id)?'<span class="pill"></span>':''}</div>`).join('')
-  $('dms').innerHTML=S.ships.map(s=>{const o=S.ops.find(o=>o.kind==='dm'&&o.flagship===s.id)
+  draw($('dms'),S.ships.map(s=>{const o=S.ops.find(o=>o.kind==='dm'&&o.flagship===s.id)
     const u=o&&S.unread.has(o.id)
-    return `<div class="item ${o&&S.cur===o.id?'on':''} ${u?'unread':''}" data-dm="${s.id}">${pfp(s)}${s.name}<span style="margin-left:auto">${badges(s,false,true,true)}</span>${u?'<span class="pill" style="margin-left:6px"></span>':''}</div>`}).join('')
+    return `<div class="item ${o&&S.cur===o.id?'on':''} ${u?'unread':''}" data-dm="${s.id}" data-key="${s.id}">${pfp(s)}${s.name}<span style="margin-left:auto">${badges(s,false,true,true)}</span>${u?'<span class="pill" style="margin-left:6px"></span>':''}</div>`}).join(''))
   document.querySelectorAll('[data-op]').forEach(e=>e.onclick=()=>open(+e.dataset.op))
   document.querySelectorAll('[data-dm]').forEach(e=>e.onclick=()=>{const id=+e.dataset.dm,o=S.ops.find(o=>o.kind==='dm'&&o.flagship===id)
     if(o)open(o.id);else{S.cur=null;S.pendingDm=id;$('title').textContent='Direct line — '+ship(id).name;$('log').innerHTML='';S.msgs=[];refresh()}})}
 const op=()=>S.ops.find(o=>o.id===S.cur)
 function present(){if(S.pendingDm)return[ship(S.pendingDm)];const o=op();if(!o)return[]
   const ids=new Set([String(o.flagship)]);S.msgs.forEach(m=>{if(ship(m.author))ids.add(String(m.author))})
-  Object.keys(S.states).forEach(k=>{const[s,op]=k.split(':');if(+op===S.cur)ids.add(s)})
+  Object.keys({...S.states,...S.shells}).forEach(k=>{const[s,op]=k.split(':');if(+op===S.cur)ids.add(s)})
   return[...ids].map(ship).filter(Boolean)}
 const MODEL={opus:'Opus','claude-fable-5-2':'Fable',sonnet:'Sonnet',haiku:'Haiku'}
+// Shells still running after a ship's turn: she is on standby, her work is not over.
+const shellsOf=id=>S.cur&&S.shells?.[`${id}:${S.cur}`]||[]
+// The ship writes her estimate in the shell's description ("~10 min"); without one, only the time spent is known.
+const estimate=x=>{const m=x.label.match(/~\s*(\d+(?:\.\d+)?)\s*(s|m|h)/i);return m?x.since+m[1]*{s:1e3,m:6e4,h:36e5}[m[2].toLowerCase()]:null}
+const span=ms=>{const m=Math.ceil(ms/6e4);return m<60?m+' min':`${Math.floor(m/60)}h${String(m%60).padStart(2,'0')}`}
+function expected(l){const ends=l.map(estimate),now=Date.now()
+  if(ends.includes(null)){const t=now-Math.min(...l.map(x=>x.since));return (t<6e4?'just started':`for ${span(Math.floor(t/6e4)*6e4)}`)+', no estimate'}
+  const left=Math.max(...ends)-now;return left>0?`about ${span(left)} left`:`${span(-left)} over the estimate`}
+setInterval(()=>typing(),30000)
 // Who is busy in this channel, above the input, as a chat shows who is typing.
 function typing(){
   const by=st=>S.ships.filter(s=>S.cur&&S.states[`${s.id}:${S.cur}`]?.state===st).map(s=>`<b>${esc(s.name)}</b>`),
     say=(v,what)=>v.length?`${v.length>4?`${v.length} ships`:v.length>1?v.slice(0,-1).join(', ')+' and '+v.at(-1):v[0]} ${v.length>1?'are':'is'} ${what}`:'',
-    busy=[say(by('thinking'),'thinking…'),say(by('working'),'working…')].filter(Boolean),wait=say(by('waiting'),'waiting for your answer')
-  const h=(busy.length?'<i></i><i></i><i></i>':'')+[...busy,wait].filter(Boolean).join(' · ')
+    busy=[say(by('thinking'),'thinking…'),say(by('working'),'working…')].filter(Boolean),wait=say(by('waiting'),'waiting for your answer'),
+    shells=S.ships.map(s=>{const l=shellsOf(s.id);return l.length&&`<span class="sh">⚙ <b>${esc(s.name)}</b>: ${l.length>1?l.length+' shells':'a shell'} running · ${expected(l)}</span>`}).filter(Boolean)
+  const h=(busy.length?'<i></i><i></i><i></i>':'')+[...busy,wait,...shells].filter(Boolean).join(' · ')
   if($('typing').dataset.h!==h){$('typing').dataset.h=h;$('typing').innerHTML=h}}  // untouched when unchanged: the dots keep their rhythm
 function stage(){typing();const dm=!!(S.pendingDm||op()?.kind==='dm'),ships=present()
   $('stage').className=dm?'dm':(ships.length?'op':'')
   // The text keeps a margin for the portrait; both sit on the same surface.
   $('pane').style.setProperty('--sw',dm?'320px':ships.length?'200px':'0px')
-  $('stage').innerHTML=ships.map(s=>{const st=stOf(s.id,S.cur),wt=S.wt[`${s.id}:${S.cur}`];return `<div class="card ${st.state}" title="${esc(st.detail||'')}">
-    ${img(s,st.state,'bust')}<b>${s.name}</b><div>${badges(s,true)}</div><div class="st">${ST[st.state]||st.state}${st.detail?' · '+esc(st.detail):''}</div>
+  draw($('stage'),ships.map(s=>{const st=stOf(s.id,S.cur),wt=S.wt[`${s.id}:${S.cur}`],sh=shellsOf(s.id);return `<div data-key="${s.id}${dm?'d':''}" class="card ${sh.length&&['standby','docked'].includes(st.state)?'working':st.state}" title="${esc(st.detail||'')}">
+    ${img(s,st.state,'bust')}<b>${s.name}</b><div>${badges(s,true)}</div><div class="st">${ST[st.state]||st.state}${st.detail?' · '+esc(st.detail):''}</div>${sh.length?`<div class="st sh" title="${esc(sh.map(x=>x.label).join('\n'))}">⚙ ${sh.length>1?sh.length+' shells':'shell'} running</div>`:''}
     ${dm?`<div class="info"><span class="k">Role</span> ${esc(s.role)} · <span class="k">Model</span> ${MODEL[s.model]||esc(s.model)}<br>
       <span class="k">Orders completed</span> ${S.service[s.name]||0}<br><span class="k">Operations</span> ${S.ops.filter(o=>o.kind==='op'&&o.status!=='done'&&S.states[`${s.id}:${o.id}`]).length} active
       ${wt?`<br><span class="k">Worktree</span> ${esc(wt.split('/').slice(-2).join('/'))}`:''}<br><span style="opacity:.8">${esc(s.persona)}</span></div>`:''}
-    <div class="acts2">${S.wt[`${s.id}:${S.cur}`]?`<button class="ghost" data-merge="${s.id}" title="Merge ${esc(S.wt[`${s.id}:${S.cur}`])}">⤵ Merge</button>`:''}${['thinking','working','waiting'].includes(st.state)?`<button class="ghost" data-recall="${s.id}" title="Recall to port (stop)">⏹ Recall</button>`:''}</div></div>`}).join('')
+    <div class="acts2">${S.wt[`${s.id}:${S.cur}`]?`<button class="ghost" data-merge="${s.id}" title="Merge ${esc(S.wt[`${s.id}:${S.cur}`])}">⤵ Merge</button>`:''}${['thinking','working','waiting'].includes(st.state)?`<button class="ghost" data-recall="${s.id}" title="Recall to port (stop)">⏹ Recall</button>`:''}</div></div>`}).join(''))
   document.querySelectorAll('[data-merge]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/merge/${b.dataset.merge}`,{}))
   document.querySelectorAll('[data-recall]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/recall/${b.dataset.recall}`,{}))}
 function refresh(){stage();side();$('tools').hidden=!S.cur;$('wdbar').hidden=!!S.cur||!!S.pendingDm}
-// Tool activity folds into one collapsed line per run of actions by a ship.
+// Tool activity folds into one collapsed line per ship between two messages.
 const actSummary=(g,last)=>{const n=g.querySelectorAll('.act').length
   return `⚙ ${esc(ship(g.dataset.ship)?.name||'')} · ${n} action${n>1?'s':''} · ${esc(last)}`}
 function addToLog(m,box){
   if(m.kind!=='activity'){box.insertAdjacentHTML('beforeend',render(m));return}
+  // Two ships acting in turn keep one line each, until a message comes between.
   let g=box.lastElementChild
-  if(!(g&&g.matches('details.acts')&&g.dataset.ship===String(m.author))){
+  while(g?.matches('details.acts')&&g.dataset.ship!==String(m.author))g=g.previousElementSibling
+  if(!g?.matches('details.acts')){
     box.insertAdjacentHTML('beforeend',`<details class="acts" data-ship="${m.author}"><summary></summary></details>`);g=box.lastElementChild}
   g.insertAdjacentHTML('beforeend',render(m))
   g.querySelector('summary').innerHTML=actSummary(g,m.body.length>60?m.body.slice(0,60)+'…':m.body)}
@@ -264,27 +378,38 @@ function blocks(L){
   return out.join('')}
 function render(m){
   if(m.kind==='activity')return `<div class="act">${esc(m.body)}</div>`
-  if(m.author==='system')return `<div class="sys">${esc(m.body).replace(/@(\w+)/g,(x,n)=>mention(n)||x)}</div>`
+  const me=m.author!=='admiral'&&(m.kind==='question'||/@admiral\b/i.test(m.body))?' me':''
+  if(m.author==='system')return `<div class="sys${me}">${esc(m.body).replace(/@(\w+)/g,(x,n)=>mention(n)||x)}</div>`
   const s=ship(m.author)||{name:'Admiral',color:'var(--gold)'}
   let body=`<div class="body md">${md(m.body)}</div>`
   if(m.kind==='permission'){const p=JSON.parse(m.body)
-    body=`<div class="box">Permission request: <b>${esc(p.summary)}</b>${p.status==='pending'
+    body=`<div class="box">Permission request${p.to&&p.to!=='Admiral'?` to @${esc(p.to)}`:''}: <b>${esc(p.summary)}</b>${p.status==='pending'
       ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">✅ Allow</button><button class="ghost" data-perm="${p.id}" data-allow="1" data-always="1" title="Allow ${esc(p.tool)} for this ship in this channel from now on">✅ Always</button><button class="ghost" data-perm="${p.id}" data-allow="0">❌ Deny</button></div>`
-      :` — ${p.status==='allowed'?'✅ allowed':'❌ denied'}`}</div>`}
+      :` — ${p.status==='allowed'?'✅ allowed':p.status==='paused'?'⏸ stopped by the pause':'❌ denied'}${p.reason?` (${esc(p.reason)})`:''}`}</div>`}
   if(m.kind==='question'){const q=JSON.parse(m.body)
     body=`<div class="box">❓ <div class="md">${md(q.question)}</div><div class="btns">${(q.options||[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`}
-  return `<div class="msg" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span>${badges(s)}<span class="when">${new Date(m.at).toLocaleTimeString()}</span>${body}</div></div>`}
+  if(m.kind==='file'){const f=JSON.parse(m.body),z=f.size
+    body=`${f.note?`<div class="body md">${md(f.note)}</div>`:''}<div class="box file"><span class="ic">📄</span><div><div class="nm">${esc(f.name)}</div><div class="sz">${z<1024?z+' B':z<1048576?(z/1024).toFixed(1)+' KB':z<1073741824?(z/1048576).toFixed(1)+' MB':(z/1073741824).toFixed(2)+' GB'}</div></div><a href="/api/files/${m.id}" download="${esc(f.name)}">⬇ Download</a></div>`}
+  return `<div class="msg${me}" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span>${badges(s)}<span class="when">${new Date(m.at).toLocaleTimeString()}</span>${body}</div></div>`}
 document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if(g)return open(+g.dataset.goto)
   const b=e.target.closest('[data-perm],[data-answer]');if(!b)return
   if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1',always:b.dataset.always==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
 async function open(id){S.cur=id;S.pendingDm=null;S.unread.delete(id);saveUnread();const o=op();$('title').textContent=o.kind==='dm'?'Direct line — '+ship(o.flagship).name:'# '+o.name
   S.msgs=await api(`/api/operations/${id}/messages`);$('log').innerHTML='';S.msgs.forEach(m=>addToLog(m,$('log')));refresh();$('log').scrollTop=1e9}
+$('uref').onclick=e=>{e.stopPropagation();$('uat').textContent='…';api('/api/usage/refresh',{})}
+function fold(open){$('usage').classList.toggle('open',open);$('utog').setAttribute('aria-expanded',open);try{localStorage.setItem('admiralty-gauges',open?1:'')}catch(e){};gauges()}
+const toggle=()=>fold(!$('usage').classList.contains('open'))
+$('utog').onclick=$('ubars').onclick=toggle
+$('utog').onkeydown=e=>{if(e.target===$('utog')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggle()}}
+$('paused').querySelector('button').onclick=async e=>{const b=e.target;b.disabled=true
+  try{const r=await api('/api/operations',{text:'/resume',workdir:$('wd').value,dm:null});if(r.notice)notice(r.notice,r.ok===false)}finally{b.disabled=false}}
 $('newop').onclick=()=>{S.cur=null;S.pendingDm=null;$('title').textContent='New operation';$('log').innerHTML='';S.msgs=[];refresh()}
 // The answer of a command: shown here, not kept in the conversation.
 function notice(text,refused){const n=document.createElement('div');n.className='notice md'+(refused?' no':'');n.innerHTML=md(text);$('log').append(n);$('log').scrollTop=1e9;return n}
 $('f').onsubmit=async e=>{e.preventDefault();const text=$('t').value.trim();if(!text)return;$('t').value='';closeMenu()
   let wait;if(!S.cur&&/^\/recon\s/i.test(text))wait=notice('Scouting…')
+  if(/^\/pause\s*$/i.test(text))wait=notice('Stopping the fleet and saving… wait for the confirmation before you restart.')
   try{
     const r=S.cur?await api(`/api/operations/${S.cur}/messages`,{text}):await api('/api/operations',{text,workdir:$('wd').value,dm:S.pendingDm})
     if(r.id&&r.id!==S.cur){await load();await open(r.id)}
@@ -321,6 +446,10 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
   ws.onopen=load;ws.onclose=()=>setTimeout(connect,2000)  // after a restart of the daemon, the old states are gone
   ws.onmessage=e=>{const v=JSON.parse(e.data)
     if(v.kind==='operations')return load()
+    if(v.kind==='paused')return paused(v.at)
+    if(v.kind==='usage'){const w=v.usage.info?.unifiedWindows?.five_hour;if(w)(S.plan??=[]).push([v.usage.at,w.resetsAt,w.utilization]);usage(v.usage);return gauges()}
+    if(v.kind==='tokens'){(S.tok??=[]).push(v);const t=(S.total??={})[v.ship]??=[0,0,0,0];v.n.forEach((x,i)=>t[i]+=x);return gauges()}
+    if(v.kind==='shells'){(S.shells??={})[`${v.ship}:${v.op}`]=v.shells;if(v.op===S.cur)stage();return}
     if(v.kind==='reload'&&v.op===S.cur)return open(S.cur)
     if(v.kind==='state'){S.states[`${v.ship}:${v.op}`]=v;if(v.op===S.cur)stage()}
     if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){m.body=v.body;document.querySelector(`[data-id="${v.id}"]`).outerHTML=render(m)}}
@@ -330,6 +459,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
       S.msgs.push(v.message);addToLog(v.message,l);if(end)l.scrollTop=1e9  // an older passage being read stays in place
       stage()}}}
 document.getElementById('logo').insertAdjacentHTML('afterbegin',KIKU)
+try{if(localStorage.getItem('admiralty-gauges'))fold(true)}catch(e){}
 connect()
 </script>
 </body>

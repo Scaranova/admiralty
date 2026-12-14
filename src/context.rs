@@ -78,6 +78,7 @@ pub async fn situation(app: &App, o: Option<&Operation>) -> anyhow::Result<Strin
         if let Some((st, doing)) = busy(s, o.id) { out.push(format!("At work here: @{} ({}) {st} {doing}", s.name, s.role).trim_end().into()); }
     }
     if here.is_empty() { out.push("No ship is at work here now.".into()); }
+    for s in &ships { if let Some(l) = app.shells_line(s.id, o.id) { out.push(format!("@{}: {l}", s.name)); } }
     if o.kind != "dm" { out.push(format!("Not at work here: {}", names(others))); }
     let acts: Vec<&Message> = msgs.iter().filter(|m| m.kind == "activity").collect();
     if !acts.is_empty() {

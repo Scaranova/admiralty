@@ -109,9 +109,9 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
                     .map(|m| m.body.chars().take(300).collect::<String>());
                 json!({"name": x.name, "class": x.class, "role": x.role, "in_operation": st.is_some(),
                        "state": st.map(|v| &v.0), "doing": st.map(|v| &v.1).filter(|d| !d.is_empty()),
-                       "last_message": last, "workdir": wt.get(&(x.id, op))})
+                       "shells": app.shells_line(x.id, op), "last_message": last, "workdir": wt.get(&(x.id, op))})
             }).collect();
-            json!({"operation": db.operation(op).map_err(err)?, "fleet": roster})
+            json!({"operation": db.operation(op).map_err(err)?, "fleet": roster, "admiral_plan_usage": app.usage_line()})
         }
         "post_task" => json!({"id": post_one(&app, &me, op, &b).await?}),
         // Several orders in one call: one flagship turn instead of one per order.
@@ -167,6 +167,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             if l.get(s(&b, "path")).is_some_and(|h| h.0 == me.name) { l.remove(s(&b, "path")); }
             json!({"ok": true})
         }
+        "send_file" => crate::files::send(&app, &me, op, s(&b, "path"), s(&b, "note")).await.map_err(err)?,
         "ask_admiral" => {
             let body = json!({"question": s(&b, "question"), "options": b["options"], "ship": me.name});
             app.post(op, &ship.to_string(), "question", &body.to_string()).await;
@@ -230,37 +231,97 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             return crate::recall_ship(app.clone(), op, target.id, &me.name).await;
         }
         "approve" => return approve(app, me, op, b).await,
+        "answer_permission" => return answer_permission(app, me, b).await,
         _ => return Err(err("unknown tool")),
     };
     Ok(Json(r))
 }
 
-/// A permission request: shown in the chat with buttons, held until the Admiral decides.
+/// Who answers a ship's permission requests in an operation: the escort leader for the escorts and
+/// destroyers when she is engaged there, otherwise the operation's flagship, otherwise Nagato.
+async fn supervisor(app: &App, me: &crate::db::Ship, o: &crate::db::Operation) -> Option<crate::db::Ship> {
+    let (ships, engaged) = {
+        let db = app.db.lock().await;
+        (db.ships().ok()?, db.session_ships(o.id).unwrap_or_default())
+    };
+    let lead = || ships.iter().find(|x| x.role == "escort-lead" && engaged.contains(&x.id));
+    let pick = if matches!(me.role.as_str(), "escort" | "destroyer") { lead() } else { None }
+        .or_else(|| ships.iter().find(|x| x.id == o.flagship))
+        .filter(|x| x.id != me.id)
+        .or_else(|| ships.iter().find(|x| x.role == "flagship"))
+        .filter(|x| x.id != me.id);
+    pick.cloned()
+}
+
+/// A permission request. Nagato's are granted at once. On a direct line the Admiral decides; elsewhere
+/// the ship's supervisor answers with answer_permission, and the Admiral is only called in when she has
+/// not answered within ten minutes. The request stays in the chat with buttons, so the Admiral can
+/// always decide first.
 async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
-    if app.db.lock().await.approved(op, me.id, s(&b, "tool_name")).unwrap_or(false) {
+    if me.role == "flagship" || app.db.lock().await.approved(op, me.id, s(&b, "tool_name")).unwrap_or(false) {
         return Ok(Json(json!({"allow": true})));
     }
+    let o = app.db.lock().await.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
+    let sup = if o.kind == "dm" { None } else { supervisor(&app, &me, &o).await };
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let (tx, rx) = oneshot::channel();
-    app.pending.lock().await.insert(id, (tx, op, me.id, s(&b, "tool_name").to_string()));
+    let (tx, mut rx) = oneshot::channel();
+    app.pending.lock().await.insert(id, (tx, op, me.id, s(&b, "tool_name").to_string(), sup.as_ref().map(|x| x.id)));
     let summary = agent::activity(s(&b, "tool_name"), &b["input"]);
-    let body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending"});
+    let to = sup.as_ref().map(|x| x.name.clone()).unwrap_or_else(|| "Admiral".into());
+    let body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending", "to": to});
     let msg = app.db.lock().await.add_message(op, &me.id.to_string(), "permission", &body.to_string(), crate::now()).map_err(err)?;
     app.emit(json!({"kind": "message", "message": msg}));
-    app.state(me.id, op, "waiting", &format!("asks: {summary}"));
-    notify(&format!("{} requests permission", me.name), &summary);
-    let allow = rx.await.unwrap_or(false);
-    let done = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": if allow { "allowed" } else { "denied" }});
+    app.state(me.id, op, "waiting", &format!("asks @{to}: {summary}"));
+    match &sup {
+        Some(x) => {
+            let input: String = b["input"].to_string().chars().take(1500).collect();
+            let text = format!("Permission request {id} from @{}: {summary}\nTool: {}\nInput: {input}\n\
+                You answer it in the Admiral's place: call answer_permission with id {id} and allow true or false \
+                (always true to grant this tool to her for the rest of the operation, reason to explain a refusal). \
+                Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
+                scope or outside its working directories. Ask the Admiral (ask_admiral) only if you really cannot judge.",
+                me.name, s(&b, "tool_name"));
+            crate::deliver(app.clone(), x.clone(), op, &me.name, &text).await.map_err(err)?;
+        }
+        None => notify(&format!("{} requests permission", me.name), &summary),
+    }
+    let answer = match tokio::time::timeout(std::time::Duration::from_secs(600), &mut rx).await {
+        Ok(r) => r.unwrap_or((false, String::new())),
+        Err(_) => {
+            app.post(op, "system", "text", &format!("⏳ @{to} has not answered @{}'s permission request: the Admiral decides.", me.name)).await;
+            notify(&format!("{} requests permission", me.name), &summary);
+            rx.await.unwrap_or((false, String::new()))
+        }
+    };
+    let (allow, reason) = answer;
+    let done = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "to": to,
+                      "status": if allow { "allowed" } else { "denied" }, "reason": reason});
     let _ = app.db.lock().await.update_message(msg.id, &done.to_string());
     app.emit(json!({"kind": "update", "id": msg.id, "op": op, "body": done.to_string()}));
     app.state(me.id, op, if allow { "working" } else { "thinking" }, "");
-    Ok(Json(json!({"allow": allow})))
+    Ok(Json(json!({"allow": allow, "message": if reason.is_empty() { "Denied.".to_string() } else { reason }})))
 }
 
+/// The Admiral's buttons.
 pub async fn decide(State(app): S, Path(id): Path<i64>, Json(b): Json<Value>) -> R {
-    let (tx, op, ship, tool) = app.pending.lock().await.remove(&id).ok_or_else(|| err("no such request"))?;
+    let (tx, op, ship, tool, _) = app.pending.lock().await.remove(&id).ok_or_else(|| err("no such request"))?;
     if b["always"] == true { app.db.lock().await.approve_always(op, ship, &tool).map_err(err)?; }
-    let _ = tx.send(b["allow"] == true || b["always"] == true);
+    let _ = tx.send((b["allow"] == true || b["always"] == true, "Denied by the Admiral.".into()));
+    Ok(Json(json!({"ok": true})))
+}
+
+/// A supervisor's answer to a permission request addressed to her.
+async fn answer_permission(app: Arc<App>, me: crate::db::Ship, b: Value) -> R {
+    let id = i(&b, "id");
+    let mut pending = app.pending.lock().await;
+    let Some(p) = pending.get(&id) else { return Ok(Json(json!({"error": "no such request: already answered, or by the Admiral"}))) };
+    if p.4 != Some(me.id) { return Ok(Json(json!({"error": "this request is not addressed to you"}))); }
+    let (tx, op, ship, tool, _) = pending.remove(&id).unwrap();
+    drop(pending);
+    let allow = b["allow"] == true || b["always"] == true;
+    if b["always"] == true { app.db.lock().await.approve_always(op, ship, &tool).map_err(err)?; }
+    let reason = if allow { String::new() } else { format!("Denied by @{}: {}", me.name, s(&b, "reason")) };
+    let _ = tx.send((allow, reason));
     Ok(Json(json!({"ok": true})))
 }
 

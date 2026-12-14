@@ -26,7 +26,8 @@ reference: it does not call her. To call or order a ship, use send_message. Like
 message that was not sent to you is no order to you.\n\
 Fleet tools (mcp__admiralty__*): send_message to another ship (she joins and gets it), fleet_status (who is here, \
 their state and working directory), post_task / list_tasks / complete_task (the operation's board), lock_file / \
-unlock_file around edits of files another ship might touch, ask_admiral only when blocked on the Admiral's decision, \
+unlock_file around edits of files another ship might touch, send_file (hands the Admiral a file to download, in the chat: use it \
+whenever a file is asked for, never paste its content or only give its path), ask_admiral only when blocked on the Admiral's decision, \
 create_operation (a new channel with its own flagship and first order), list_operations, read_operation (recent \
 messages of another operation, to refer to it instead of redoing work), post_to_operation, close_operation (this or another \
 operation, when accomplished), delete_operation (another operation, on the Admiral's order), recall_ship, reassign_task, broadcast (one message to all \
@@ -42,6 +43,9 @@ The flagship plans: for a non-trivial order she posts tasks, assigns them to sui
 back; for a simple one she does it herself. Battleships and destroyers work in their own git worktree when the \
 operation is in a repository: work in small steps, commit each one and call checkpoint so an escort reviews \
 the delta while you continue; fix exactly what she reports and nothing more; once finished, with the tests run, call request_review and settle its findings; when done tell the flagship the branch; the Admiral merges. \
+Start anything long with run_in_background, not with nohup or &: you are woken when it ends, and the Admiral sees it running. The \
+`description` of every such Bash call MUST end with your estimate of its duration, like (~10 min) or (~40 s): the Admiral sees the time left. \
+Keep anything you may need later (scripts, results, logs) out of /tmp: the fleet can be paused and the machine restarted, which empties it. \
 Your last message of a turn is forwarded to whoever gave you the order: no need to send_message it.";
 
 pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
@@ -63,6 +67,7 @@ pub fn command(app: Arc<App>, ship: Ship, op: i64, cmd: &str)
     -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send>> {
     let cmd = cmd.to_string();
     Box::pin(async move {
+        if app.paused_at().is_some() { return Ok(()); }
         let existing = app.procs.lock().await.get(&(ship.id, op)).cloned();
         let tx = match existing { Some(tx) if !tx.is_closed() => tx, _ => spawn(app.clone(), ship.clone(), op).await? };
         let line = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": cmd}]}});
@@ -73,6 +78,24 @@ pub fn command(app: Arc<App>, ship: Ship, op: i64, cmd: &str)
 }
 
 pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) -> anyhow::Result<()> {
+    if app.queued(ship.id, op, from, text).await? { return Ok(()); }
+    // A report is an answer, not an order: answering it back would start a ping-pong.
+    let reply_to = if text.starts_with("Report:") { "" } else { from };
+    let line = format!("[{from}] {text}");
+    say(app.clone(), ship.clone(), op, reply_to, &line).await?;
+    if from == "Admiral" { app.asked.lock().unwrap().remove(&(ship.id, op)); }
+    app.orders.lock().unwrap().entry((ship.id, op)).or_default().push(line);
+    Ok(())
+}
+
+/// After a pause: she takes up her work, for whoever had ordered it.
+pub async fn wake(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str, orders: &[String]) -> anyhow::Result<()> {
+    say(app.clone(), ship.clone(), op, reply_to, text).await?;
+    app.orders.lock().unwrap().insert((ship.id, op), orders.to_vec());
+    Ok(())
+}
+
+async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> anyhow::Result<()> {
     let key = (ship.id, op);
     let existing = app.procs.lock().await.get(&key).cloned();
     let tx = match existing {
@@ -80,12 +103,9 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
         _ => spawn(app.clone(), ship.clone(), op).await?,
     };
     let line = json!({"type": "user", "message": {"role": "user",
-        "content": [{"type": "text", "text": format!("[{from}] {text}")}]}});
+        "content": [{"type": "text", "text": text}]}});
     tx.send(line.to_string()).await?;
-    // A report is an answer, not an order: answering it back would start a ping-pong.
-    let reply_to = if text.starts_with("Report:") { String::new() } else { from.to_string() };
-    app.reply_to.lock().unwrap().insert((ship.id, op), reply_to);
-    if from == "Admiral" { app.asked.lock().unwrap().remove(&(ship.id, op)); }
+    app.reply_to.lock().unwrap().insert((ship.id, op), reply_to.to_string());
     app.turn.lock().unwrap().insert((ship.id, op), Default::default());
     app.state(ship.id, op, "thinking", "");
     Ok(())
@@ -103,6 +123,8 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
         "args": ["mcp", ship.id.to_string(), op.to_string()]}}}).to_string();
     let prompt = format!("{}\nYour working directory: {dir}", system_prompt(&ship, &operation));
     cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+              // Each message then ends with its true token count: the gauges follow a long turn live.
+              "--include-partial-messages",
               "--model", &ship.model, "--permission-mode", &ship.permission_mode,
               // Only the fleet hub: the Admiral's other MCP servers would add their tool schemas
               // to every turn of every ship.
@@ -110,6 +132,8 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
               "--permission-prompt-tool", "mcp__admiralty__approve",
               "--append-system-prompt", &prompt]);
     if let Some(sid) = &resume { cmd.args(["--resume", sid]); }
+    // Inherited by everything she starts: shells that outlive her turn are found by it.
+    cmd.env(crate::shells::MARK, crate::shells::mark(ship.id, op));
     cmd.current_dir(&dir)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let mut child = cmd.spawn()?;
@@ -134,6 +158,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
         let _ = child.wait().await;
         reader_app.procs.lock().await.remove(&(ship.id, op));
         reader_app.pids.lock().unwrap().remove(&(ship.id, op));
+        reader_app.set_followed((ship.id, op), vec![]);
         reader_app.state(ship.id, op, "docked", "");
     });
     Ok(tx)
@@ -141,10 +166,17 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
 
 async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
     match v["type"].as_str() {
+        Some("rate_limit_event") => app.set_usage(v["rate_limit_info"].clone()),
+        Some("stream_event") if v["event"]["type"] == "message_delta" =>
+            app.message_tokens(ship.id, op, crate::tokens::count(&v["event"]["usage"])),
+        Some("system") if v["subtype"] == "background_tasks_changed" => app.set_followed((ship.id, op), crate::shells::followed(v)),
         Some("system") if v["subtype"] == "init" => {
             if let Some(sid) = v["session_id"].as_str() {
                 let _ = app.db.lock().await.set_session(ship.id, op, sid);
             }
+            // A turn begins, also one she starts herself when a shell ends.
+            let idle = app.states.lock().unwrap().get(&(ship.id, op)).is_some_and(|s| s.0 == "standby");
+            if idle { app.state(ship.id, op, "thinking", ""); }
         }
         Some("assistant") => {
             // Context size of this turn: what the model read (fresh, cached, newly cached).
@@ -177,6 +209,8 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             }
         }
         Some("result") => {
+            app.orders.lock().unwrap().remove(&(ship.id, op));
+            app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));
             // Her turn is over, but she still awaits an answer.
             if app.asked.lock().unwrap().contains(&(ship.id, op)) { app.state(ship.id, op, "waiting", "question to the Admiral"); }
             else { app.state(ship.id, op, "standby", ""); }
@@ -267,6 +301,7 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
     let out = tokio::time::timeout(ONE_SHOT_TIMEOUT, child.wait_with_output()).await.map_err(|_| anyhow::anyhow!("timed out"))??;
     let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| anyhow::anyhow!("no answer"))?;
     if let Some(op) = op { *app.one_shot_costs.lock().unwrap().entry(op).or_default() += v["total_cost_usd"].as_f64().unwrap_or(0.0); }
+    app.officer_tokens(crate::tokens::count(&v["usage"]));
     let text = v["result"].as_str().unwrap_or("").trim().to_string();
     if v["is_error"] == true || text.is_empty() { anyhow::bail!("{}", if text.is_empty() { "empty answer" } else { &text }); }
     Ok(text)

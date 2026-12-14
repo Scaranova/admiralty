@@ -47,6 +47,9 @@ fn tools() -> Value {
         {"name": "lock_file", "description": "Reserve a file before editing it so no other ship edits it at the same time. Returns who holds it if taken.",
          "inputSchema": s(json!({"path": {"type": "string"}}), &["path"])},
         {"name": "unlock_file", "description": "Release a file you reserved.", "inputSchema": s(json!({"path": {"type": "string"}}), &["path"])},
+        {"name": "send_file", "description": "Send the Admiral a file from this machine: it appears in the chat with a download button. A copy is taken now. For a directory or several files, send one archive. Never send credentials or keys unless the Admiral asked for that very file.",
+         "inputSchema": s(json!({"path": {"type": "string", "description": "absolute, or relative to your working directory"},
+                                 "note": {"type": "string", "description": "one short line on what it is"}}), &["path"])},
         {"name": "ask_admiral", "description": "Ask the Admiral a question with optional choices; the answer comes back later as a message. Use only when you are blocked on a decision that is theirs.",
          "inputSchema": s(json!({"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}), &["question"])},
         {"name": "request_review", "description": "Full review of your whole branch, once, when the work is finished and committed, before you report it done: four separate read-only passes, then one that tries to disprove each finding; you receive those that survive.",
@@ -68,6 +71,8 @@ fn tools() -> Value {
          "inputSchema": s(json!({"name": {"type": "string"}}), &["name"])},
         {"name": "recall_ship", "description": "Stop a ship of this operation (she keeps her session and resumes on her next order).",
          "inputSchema": s(json!({"name": {"type": "string"}}), &["name"])},
+        {"name": "answer_permission", "description": "Answer a permission request a ship under you sent you (you decide in the Admiral's place). always grants that tool to her for the rest of the operation; give a reason when you refuse.",
+         "inputSchema": s(json!({"id": {"type": "integer"}, "allow": {"type": "boolean"}, "always": {"type": "boolean"}, "reason": {"type": "string"}}), &["id", "allow"])},
         {"name": "approve", "description": "Permission prompt (called by Claude Code, not by you).",
          "inputSchema": s(json!({"tool_name": {"type": "string"}, "input": {"type": "object"}}), &["tool_name"])}
     ])

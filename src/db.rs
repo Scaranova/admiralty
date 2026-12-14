@@ -31,7 +31,7 @@ pub struct Message {
     pub id: i64,
     pub op: i64,
     pub author: String, // "admiral", "system" or a ship id
-    pub kind: String,   // "text" or "activity"
+    pub kind: String,   // "text", "activity", "permission", "question" or "file"
     pub body: String,
     pub at: i64,
 }
@@ -90,6 +90,7 @@ impl Db {
         for sql in ["ALTER TABLE operations ADD COLUMN brief TEXT DEFAULT ''",
                     "ALTER TABLE tasks ADD COLUMN after TEXT DEFAULT ''",
                     "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))",
+                    "CREATE TABLE IF NOT EXISTS pause(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT)",
                     "CREATE TABLE IF NOT EXISTS seen(ship INTEGER, op INTEGER, message INTEGER, PRIMARY KEY(ship, op))"] {
             let _ = c.execute(sql, []);
         }
@@ -258,6 +259,24 @@ impl Db {
 
     pub fn complete_task(&self, op: i64, id: i64, note: &str) -> Result<usize> {
         Ok(self.0.execute("UPDATE tasks SET status='done', note=? WHERE id=? AND op=?", params![note, id, op])?)
+    }
+
+    /// The state of a paused fleet (see pause.rs); none when it is at work.
+    pub fn pause(&self) -> Result<Option<String>> {
+        Ok(self.0.query_row("SELECT body FROM pause", [], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_pause(&self, body: Option<&str>) -> Result<()> {
+        match body {
+            Some(b) => self.0.execute("INSERT OR REPLACE INTO pause(id,body) VALUES(1,?)", [b])?,
+            None => self.0.execute("DELETE FROM pause", [])?,
+        };
+        Ok(())
+    }
+
+    pub fn message(&self, id: i64) -> Result<Option<Message>> {
+        Ok(self.0.query_row("SELECT id,op,author,kind,body,at FROM messages WHERE id=?", [id], |r| Ok(Message {
+            id: r.get(0)?, op: r.get(1)?, author: r.get(2)?, kind: r.get(3)?, body: r.get(4)?, at: r.get(5)? })).optional()?)
     }
 
     pub fn update_message(&self, id: i64, body: &str) -> Result<()> {

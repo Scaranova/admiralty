@@ -32,11 +32,23 @@ Imperial Japanese Navy ship, in the role that ship held; each task is an operati
   to the flagship and battleships.
 - fleet_status shows each ship's state, current action and last message without waking her.
 - Operations: create, list, read and post across operations.
+- Shells still running after a ship's turn are shown above the input and on her card, in `/status` and in fleet_status: those she
+  started with run_in_background, and those she detached herself (nohup, &), found by the `ADMIRALTY_CREW` variable they inherit (Linux).
+- Actions fold into one line per ship between two messages, even when several ships act in turn.
+- send_file: ask a ship for a file and it arrives in the chat with a download button. A copy is kept in `files/` beside the
+  database until the operation is cleared or deleted.
+- Plan usage (click it to unfold the gauges): tokens per minute, tokens written, share of the 5-hour window left, its pace, and
+  the last hour by ship. Counted in memory since the daemon started; the plan figures cover the whole account.
 - Permissions: Allow, Always (this tool, this ship, this channel), Deny.
 
 ## Commands
 Type `/` in the chat. Direct commands are answered by the daemon, wake no ship and cost nothing:
-`/help`, `/status`, `/orders`, `/recall`, `/close`, `/clear`, `/compact` (this one costs each ship a summary).
+`/help`, `/status`, `/pause`, `/resume`, `/orders`, `/recall`, `/close`, `/clear`, `/compact` (this one costs each ship a summary).
+
+`/pause` stops every ship and every shell they started, in all operations, and saves who was doing what on whose order,
+unanswered questions, file locks and the shells cut short. The PC can then be restarted. `/resume` wakes the ships that were at work,
+each in her own conversation, and tells her what was lost; those on standby are not woken. Messages sent meanwhile wait for
+`/resume`. Files are not copied: work in /tmp is lost if a restart empties it.
 
 Standing orders are markdown files (`commands/` for the built-in ones):
 - `/sortie <task>`: plan, develop, test, review, report; nothing is merged without you.

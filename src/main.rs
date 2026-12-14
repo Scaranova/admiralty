@@ -9,9 +9,13 @@ mod agent;
 mod commands;
 mod context;
 mod db;
+mod files;
 mod fleet;
 mod hub;
+mod pause;
 mod review;
+mod shells;
+mod tokens;
 mod window;
 
 use axum::extract::ws::{Message as WsMsg, WebSocket, WebSocketUpgrade};
@@ -38,8 +42,8 @@ pub struct App {
     pub states: std::sync::Mutex<HashMap<Key, (String, String)>>,
     pub worktrees: std::sync::Mutex<HashMap<Key, String>>,
     pub locks: Mutex<HashMap<String, (String, i64)>>,
-    /// Permission requests held for the Admiral: (answer, operation, ship, tool).
-    pub pending: Mutex<HashMap<i64, (oneshot::Sender<bool>, i64, i64, String)>>,
+    /// Permission requests held: (answer and reason, operation, ship, tool, supervisor who answers, None = the Admiral).
+    pub pending: Mutex<HashMap<i64, (oneshot::Sender<(bool, String)>, i64, i64, String, Option<i64>)>>,
     pub chatter: Mutex<HashMap<i64, u32>>,
     /// Ships whose question the Admiral has not answered yet.
     pub asked: std::sync::Mutex<std::collections::HashSet<Key>>,
@@ -61,6 +65,17 @@ pub struct App {
     pub asides: std::sync::Mutex<std::collections::HashSet<i64>>,
     /// Per ship and operation: (context tokens at the first turn, at the last turn).
     pub context: std::sync::Mutex<HashMap<Key, (u64, u64)>>,
+    /// The Admiral's plan usage, as the last claude process reported it: {info, at}.
+    pub usage: std::sync::Mutex<Value>,
+    /// Set while the fleet is paused, and kept in the database.
+    pub paused: std::sync::Mutex<Option<pause::Pause>>,
+    /// What each ship was told since her last finished turn: repeated to her after a pause.
+    pub orders: std::sync::Mutex<HashMap<Key, Vec<String>>>,
+    /// Shells still running after the ships' turns.
+    pub shells: std::sync::Mutex<shells::Running>,
+    pub tokens: std::sync::Mutex<tokens::Tokens>,
+    /// Where the files handed to the Admiral are kept, beside the database.
+    pub files: std::path::PathBuf,
     pub home: String,
 }
 
@@ -101,6 +116,26 @@ impl App {
     pub async fn add_cost(&self, ship: i64, op: i64, total_usd: f64) {
         self.costs.lock().unwrap().insert((ship, op), total_usd);
         self.emit(json!({"kind": "cost", "ship": ship, "op": op, "usd": total_usd}));
+    }
+
+    /// The plan usage a claude process just reported (rate_limit_event): kept and shown to the Admiral.
+    pub fn set_usage(&self, info: Value) {
+        self.plan_sample(&info);
+        let v = json!({"info": info, "at": now()});
+        *self.usage.lock().unwrap() = v.clone();
+        self.emit(json!({"kind": "usage", "usage": v}));
+    }
+
+    /// One line on the plan usage, for the ships and /status.
+    pub fn usage_line(&self) -> String {
+        let u = self.usage.lock().unwrap().clone();
+        let w = &u["info"]["unifiedWindows"];
+        let part = |k: &str, label: &str| w[k]["utilization"].as_f64().map(|x| {
+            let left = w[k]["resetsAt"].as_i64().map(|r| (r * 1000 - now()).max(0) / 60000).unwrap_or(0);
+            format!("{label} {:.0} % used (resets in {}h{:02})", x * 100.0, left / 60, left % 60)
+        });
+        let parts: Vec<String> = [part("five_hour", "5-hour window"), part("seven_day", "week")].into_iter().flatten().collect();
+        if parts.is_empty() { "unknown yet".into() } else { parts.join(", ") }
     }
 
     pub fn op_cost(&self, op: i64) -> f64 {
@@ -176,7 +211,26 @@ async fn snapshot(State(app): S) -> R {
     let briefs: HashMap<String, String> = db.operations().map_err(err)?.into_iter()
         .filter_map(|o| db.brief(o.id).ok().filter(|b| !b.is_empty()).map(|b| (o.id.to_string(), b))).collect();
     Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?, "briefs": briefs,
-                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home})))
+                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "shells": app.running(), "tokens": app.tokens_snapshot()})))
+}
+
+/// Asks the plan usage with the cheapest possible call (Haiku, one word, no tools, no MCP).
+pub async fn probe_usage(app: Arc<App>) {
+    let out = tokio::process::Command::new("claude")
+        .args(["-p", "ok", "--model", "haiku", "--output-format", "stream-json", "--verbose", "--tools", "",
+               "--strict-mcp-config", "--no-session-persistence"])
+        .current_dir(std::env::temp_dir()).stdin(std::process::Stdio::null()).output().await;
+    let Ok(out) = out else { return };
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if let Ok(v) = serde_json::from_str::<Value>(line) {
+            if v["type"] == "rate_limit_event" { app.set_usage(v["rate_limit_info"].clone()); }
+        }
+    }
+}
+
+async fn refresh_usage(State(app): S) -> R {
+    tokio::spawn(probe_usage(app));
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn messages(State(app): S, Path(op): Path<i64>) -> R {
@@ -307,6 +361,7 @@ async fn delete(State(app): S, Path(op): Path<i64>) -> R {
 
 pub async fn remove_operation(app: &App, op: i64) -> anyhow::Result<()> {
     stop_ships(app, op).await?;
+    app.forget_files(op).await;
     app.db.lock().await.delete_operation(op)?;
     app.worktrees.lock().unwrap().retain(|k, _| k.1 != op);
     app.emit(json!({"kind": "operations"}));
@@ -314,6 +369,7 @@ pub async fn remove_operation(app: &App, op: i64) -> anyhow::Result<()> {
 }
 
 pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
+    app.forget_paused(op, None).await;
     let ships = app.db.lock().await.session_ships(op)?;
     let running: Vec<i64> = app.procs.lock().await.keys().filter(|k| k.1 == op).map(|k| k.0).collect();
     for s in ships.into_iter().chain(running) {
@@ -335,6 +391,7 @@ async fn clear(State(app): S, Path(op): Path<i64>) -> R {
 
 pub async fn clear_operation(app: &App, op: i64) -> anyhow::Result<()> {
     stop_ships(app, op).await?;
+    app.forget_files(op).await;
     app.db.lock().await.clear_operation(op)?;
     app.chatter.lock().await.remove(&op);
     app.held.lock().unwrap().remove(&op);
@@ -369,6 +426,7 @@ async fn recall(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
 }
 
 pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
+    app.forget_paused(op, Some(ship)).await;
     let pid = app.pids.lock().unwrap().remove(&(ship, op));
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
@@ -395,14 +453,20 @@ async fn serve() -> anyhow::Result<()> {
         format!("{d}/admiralty.db")
     });
     let ui = std::env::var("ADMIRALTY_UI").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/ui").into());
+    let db = Db::open(&data)?;
+    let paused = db.pause()?.and_then(|b| serde_json::from_str(&b).map_err(|e| eprintln!("the saved pause cannot be read: {e}")).ok());
     let app = Arc::new(App {
-        db: Mutex::new(Db::open(&data)?), events: broadcast::channel(1024).0, procs: Mutex::default(),
+        paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(1), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), turn: Default::default(),
-        costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), home,
+        costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
+        files: std::path::Path::new(&data).with_file_name("files"), home,
     });
+    tokio::spawn(probe_usage(app.clone()));
+    tokio::spawn(shells::watch(app.clone()));
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))
+        .route("/api/usage/refresh", post(refresh_usage))
         .route("/api/commands", get(command_list))
         .route("/api/operations", post(new_operation))
         .route("/api/operations/{id}/messages", get(messages).post(say))
@@ -413,6 +477,7 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations/{id}/clear", post(clear))
         .route("/api/operations/{id}/delete", post(delete))
         .route("/api/operations/{id}/compact", post(compact))
+        .route("/api/files/{id}", get(files::download))
         .route("/api/hub/{tool}", post(fleet::hub))
         .route("/ws", get(ws))
         // The UI is read from disk: never let the window keep an old copy.
