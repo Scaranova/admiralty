@@ -1,104 +1,179 @@
-# Admiralty — Combined Fleet
+# Admiralty
 
-Command a fleet of Claude Code agents from a Discord-like chat. Each agent is a ship girl named after a real
-Imperial Japanese Navy ship, in the role that ship held; each task is an operation (a channel).
+Command a team of [Claude Code](https://claude.com/claude-code) agents from a chat that works like Discord.
 
-## How it works
-- Every ship runs a real `claude` CLI process (stream-json) with your login, tools, MCP servers, skills, memory.
-- First order in a new operation: the flagship (Nagato) takes command; a cheap Haiku call names the channel.
-- `@Name` (autocomplete, several allowed) reaches those ships; anything else goes to the flagship.
-- Direct line: private conversation with one ship.
-- Hub MCP tools for the ships: send_message, fleet_status, task board, file locks, ask_admiral, checkpoint.
+Each agent is a **ship** of a WWII naval fleet with a role (flagship, battleship, escort, destroyer, carrier), a model
+suited to that role and its own Claude Code session. Each task is an **operation**: a channel where you, the Admiral,
+give orders and the ships plan, split the work, write code in their own git worktrees, review each other and report
+back. Admiralty runs on your machine with your Claude Code login; nothing is sent anywhere else.
+
+It is a single Rust binary: a daemon (HTTP + WebSocket) that drives one `claude` CLI process per ship and operation,
+a web UI, and an optional desktop window.
+
+## Features
+
+**Chat**
+- Operations (channels) and private direct lines with one ship.
+- `@Name` reaches a ship (autocomplete, several at once); any other message goes to the operation's flagship.
+- Markdown messages (tables, lists, code, quotes), `#operation` links, unread dots.
+- Messages that mention `@Admiral` are highlighted.
+- Tool activity folds into one collapsible line per ship between two messages, even when several ships act in turn.
+- A line above the input shows who is thinking, working or waiting for you, and the shells a ship left running, with
+  their number and expected time left.
+- Portraits per ship and state (not included, see [Art](#art)).
+
+**Fleet work**
+- Ships talk to each other through a fleet hub (an MCP server): messages, an order board with dependencies, file
+  locks, operation brief, broadcasts, questions to the Admiral, creating and reading other operations.
 - A ship ordered by another reports back automatically (one hop, no ping-pong).
-- checkpoint: after a committed step, an escort reviews only the new diff.
-- request_review: before a ship reports her work done, her whole branch goes through four passes (security, correctness,
-  load, project rules), each in a fresh Claude Code process that only has reading tools, then a fifth one that tries to
-  prove every finding wrong. The author receives what survives, and what was dismissed with the code that disproves it.
-  A pass that fails is reported as not covered, never as clean. The passes load the repository's CLAUDE.md and any
-  installed skill holding its rules. All of it is in `src/review.rs`.
-- Permission requests appear in the chat with ✅/❌ and as desktop notifications.
-- Battleships and destroyers work in their own git worktree (~/.local/share/admiralty/worktrees); ⤵ merges.
-- ⏹ recalls a ship to port (stops her; she resumes on the next order).
-- Badges: class icon, naval rank (rises with completed orders), flagship chrysanthemum.
+- Battleships and destroyers work in their own git worktree and branch; you merge them from the UI.
+- `checkpoint`: after each committed step, an escort reviews the new diff while the author goes on.
+- `request_review`: before a ship reports her work done, her branch goes through four read-only review passes
+  (security, correctness, load, project rules), each in a fresh Claude Code process, then a fifth pass tries to
+  disprove every finding. A failed pass is reported as not covered, never as clean.
+- `send_file`: ask a ship for a file and it arrives in the chat with a download button.
 
-## Workflow
-- Unread channels and direct lines show a white dot; `#operation` names in messages are links.
-- Operation brief (set_brief): objective and decisions.
-- Context (`src/context.rs`): a ship joining an operation, a `/recon` scout and the council receive the situation (brief, or your
-  first order when there is none; open orders; who is at work and on what; last actions and messages). A ship already there
-  receives what was said since her last message (8 messages of 300 characters at most).
-- Dependent orders: post_task with `after` waits and is handed over automatically when its prerequisites are done.
-- reassign_task, broadcast (all ships or one role), recall_ship, close/delete_operation: command tools reserved
-  to the flagship and battleships.
-- fleet_status shows each ship's state, current action and last message without waking her.
-- Operations: create, list, read and post across operations.
-- Shells still running after a ship's turn are shown above the input and on her card, in `/status` and in fleet_status: those she
-  started with run_in_background, and those she detached herself (nohup, &), found by the `ADMIRALTY_CREW` variable they inherit (Linux).
-- Actions fold into one line per ship between two messages, even when several ships act in turn.
-- send_file: ask a ship for a file and it arrives in the chat with a download button. A copy is kept in `files/` beside the
-  database until the operation is cleared or deleted.
-- Plan usage (click it to unfold the gauges): tokens per minute, tokens written, share of the 5-hour window left, its pace, and
-  the last hour by ship. Counted in memory since the daemon started; the plan figures cover the whole account.
-- Permissions: Allow, Always (this tool, this ship, this channel), Deny.
+**Permissions**
+- Claude Code permission requests appear in the chat with Allow / Always / Deny buttons.
+- In an operation, a ship asks her supervisor first (escorts and destroyers their escort leader, the others the
+  flagship), who answers in your place. You can still decide first, and the request comes back to you after ten
+  minutes without an answer. On a direct line, you decide.
+
+**Control and cost**
+- `/pause` stops every ship and every shell they started and saves where the work stands; `/resume` takes it up
+  again, also after a reboot. Messages sent meanwhile wait for the resume.
+- Plan usage in the side panel (5-hour window and week). Click it for gauges: tokens per minute, tokens written,
+  share of the 5-hour window left, and its pace ("holds until the reset" or "empty at 16:40").
+- Ships see the same plan usage, so you can tell the flagship to stay under a given share.
+- Token economy: ships load only the fleet hub MCP server; each keeps one session per operation (prompt cache);
+  long histories are compacted automatically; ship-to-ship traffic is capped per order; cheap models for cheap roles.
+- Shells still running after a turn are tracked, including the ones a ship detached with `nohup` or `&` (Linux).
+
+## Requirements
+
+- Linux (the desktop window and the detached-shell tracking use Linux APIs; the daemon and web UI may build
+  elsewhere but are only tested on Linux).
+- [Claude Code](https://docs.claude.com/en/docs/claude-code) installed as `claude` and logged in.
+- Rust (stable) to build; WebKitGTK for the desktop window (`webkit2gtk-4.1` on most distributions).
+- git, for the ships' worktrees.
+
+## Install and run
+
+```sh
+git clone https://github.com/Scaranova/admiralty.git
+cd admiralty
+cargo build --release
+
+./target/release/admiralty           # daemon + desktop window
+./target/release/admiralty serve     # daemon only: open http://127.0.0.1:7341
+./target/release/admiralty window    # a window on a running daemon
+```
+
+To open it from other machines of your network, use `./lan.sh` (it builds, then listens on all interfaces and
+prints the address). **There is no login**: anyone who can reach the port commands the ships, and the ships act on
+your machine with your rights. Only do this on a network you trust.
+
+Type your first order on the home page: an operation is created and the flagship takes command.
 
 ## Commands
-Type `/` in the chat. Direct commands are answered by the daemon, wake no ship and cost nothing:
-`/help`, `/status`, `/pause`, `/resume`, `/orders`, `/recall`, `/close`, `/clear`, `/compact` (this one costs each ship a summary).
 
-`/pause` stops every ship and every shell they started, in all operations, and saves who was doing what on whose order,
-unanswered questions, file locks and the shells cut short. The PC can then be restarted. `/resume` wakes the ships that were at work,
-each in her own conversation, and tells her what was lost; those on standby are not woken. Messages sent meanwhile wait for
-`/resume`. Files are not copied: work in /tmp is lost if a restart empties it.
+Type `/` in the chat. Direct commands are answered by the daemon and wake no ship:
 
-Standing orders are markdown files (`commands/` for the built-in ones):
-- `/sortie <task>`: plan, develop, test, review, report; nothing is merged without you.
-- `/plan <task>`: the flagship submits a plan; the fleet tools are locked until you answer.
-- `/bug <symptom>`: reproduce, cause, failing test, fix, review.
-- `/recon <question>`: a side question to a read-only Haiku process; nobody is interrupted, no ship's context grows.
-- `/council <question>`: two carriers answer separately, the flagship confronts them.
-- `/debrief`: done, decided, left open; stored as the operation's brief.
+| Command | What it does |
+|---|---|
+| `/help [command]` | the list, or the full text of one command |
+| `/status` | who is doing what, in every operation, and the plan usage |
+| `/orders` | the order board of this channel |
+| `/recall <@Ship … \| all>` | stop ships of this channel; they resume on their next order |
+| `/close [#operation … \| all]` | close operations |
+| `/pause`, `/resume` | stop the whole fleet and save where it stands; take it up again |
+| `/clear` | forget this conversation: messages, orders and the ships' context |
+| `/compact` | summarise the ships' context; the thread stays |
 
-Yours go in `~/.config/admiralty/commands/<name>.md` (or `ADMIRALTY_COMMANDS`); the same name replaces a built-in one.
-Header: `description`, `usage` (starts with `<` when an argument is required), `to` (flagship, a ship or a role; normal
-routing when absent), `opens: operation` (from a direct line or the home page, start a new operation), `hold: fleet` (lock
-the fleet tools until the Admiral answers), `mode: recon | council`. The body may use `$ARGUMENTS` and `$CHAT` (the
-channel's last messages). `/help plan` shows a whole file.
+Standing orders are markdown files (`commands/`):
 
-## Fleet
+| Command | What it does |
+|---|---|
+| `/sortie <task>` | plan, develop, test, review, report; nothing is merged without you |
+| `/plan <task>` | the flagship submits a plan; the fleet tools are locked until you answer |
+| `/bug <symptom>` | reproduce, find the cause, failing test, fix, review |
+| `/recon <question>` | a side question to a read-only Haiku process; nobody is interrupted |
+| `/council <question>` | two carriers answer separately, the flagship confronts them |
+| `/debrief` | done, decided, left open; stored as the operation's brief |
+
+Add your own in `~/.config/admiralty/commands/<name>.md` (or `ADMIRALTY_COMMANDS`); the same name replaces a
+built-in one. Header fields: `description`, `usage` (starts with `<` when an argument is required), `to` (flagship, a
+ship or a role), `opens: operation`, `hold: fleet`, `mode: recon | council`. The body may use `$ARGUMENTS` and `$CHAT`
+(the channel's last messages). `/help plan` shows a complete example.
+
+## The fleet
+
 | Ship | Class | Role | Model |
 |---|---|---|---|
-| Nagato | Battleship | flagship | opus |
+| Nagato | Battleship | flagship: plans, assigns, reports | opus |
 | Yamato | Battleship | main force | opus |
 | Musashi, Mutsu | Battleship | main force | sonnet |
-| Atago | Heavy cruiser | escort leader: directs cruisers and destroyers, tests | sonnet |
-| Yahagi | Light cruiser | escort: review | sonnet |
+| Atago | Heavy cruiser | escort leader: directs cruisers and destroyers, runs tests | sonnet |
+| Yahagi | Light cruiser | escort: reviews | sonnet |
 | Yukikaze, Shimakaze | Destroyer | scouting, errands | haiku |
-| Akagi, Zuikaku, Shinano | Aircraft carrier | deep reasoning | fable |
+| Akagi, Zuikaku, Shinano | Aircraft carrier | deep reasoning | claude-fable-5-2 |
 
-## Token economy
-Automatic, nothing to change in how you chat:
-- Ships load only the fleet hub MCP server (`--strict-mcp-config`): a ship starts at ~28k tokens of context
-  instead of ~60k with every connector of the machine.
-- Auto-compaction: once a ship's history has grown by `ADMIRALTY_COMPACT_TOKENS` (default 40000) since her start,
-  she is compacted between two turns (one quiet line in the chat); she keeps the thread.
-Ships start only when addressed; each keeps one session (prompt cache) per operation; only targeted messages
-wake a ship; tool activity is shown to you but never fed back to anyone; reviews read the delta only (≤400 lines);
-reports are forwarded once; ship-to-ship traffic is capped at 40 messages per Admiral order, and
-`ADMIRALTY_OP_BUDGET_USD` caps an operation's spend. Cheap models for cheap roles.
+The roster and models are seeded into the database on first start (`src/db.rs`); change a model there or in the
+`ships` table if your plan does not include it.
 
-## Run
-    mise use rust && cargo build --release
-    ./target/release/admiralty           # daemon + desktop window
-    ./target/release/admiralty serve     # daemon only, http://127.0.0.1:7341
-    ./target/release/admiralty window    # window on a running daemon
+## Configuration
 
-From other machines of the network: `./lan.sh` (no login: trusted networks only).
+| Variable | Default | Meaning |
+|---|---|---|
+| `ADMIRALTY_ADDR` | `127.0.0.1:7341` | where the daemon listens |
+| `ADMIRALTY_WORKDIR` | `$HOME` | default working directory of new operations |
+| `ADMIRALTY_DB` | `~/.local/share/admiralty/admiralty.db` | the database; sent files are kept in `files/` beside it |
+| `ADMIRALTY_UI` | `ui/` of the source tree it was built from | where the web UI is served from; set it if you move the binary |
+| `ADMIRALTY_COMMANDS` | `~/.config/admiralty/commands` | your own commands |
+| `ADMIRALTY_COMPACT_TOKENS` | `40000` | history growth that triggers a ship's automatic compaction |
+| `ADMIRALTY_OP_BUDGET_USD` | none | stops ship-to-ship traffic in an operation beyond this API-equivalent cost |
+| `ADMIRALTY_TTS` | none | a command that speaks notifications aloud (e.g. `spd-say`) |
 
-Hyprland hotkey: `bind = SUPER, A, exec, /path/to/admiralty window`.
-Env: `ADMIRALTY_WORKDIR`, `ADMIRALTY_DB` (default ~/.local/share/admiralty/admiralty.db), `ADMIRALTY_ADDR`,
-`ADMIRALTY_UI`, `ADMIRALTY_TTS` (a command that speaks its argument, e.g. `spd-say`), `ADMIRALTY_OP_BUDGET_USD`.
+A desktop hotkey can open the window, e.g. on Hyprland: `bind = SUPER, A, exec, /path/to/admiralty window`.
 
-## Art (not in git)
-- Portraits: `ui/portraits/<ship>/<state>.png` (states: standby, docked, thinking, working, waiting, error) and `default.png`.
-- Class icons: `ui/icons/classes/{destroyer,cruiser,battleship,aircarrier}.png`. If you use World of Warships icons,
-  keep it personal and non-commercial; the UI then shows: "This work is unofficial and is not endorsed by Wargaming."
+## Security
+
+- **No login.** Whoever can reach the port commands the ships, and the ships act with your rights. The default
+  address is loopback only; `./lan.sh` opens it to your network.
+- **Other web pages are refused**: requests must name this machine (localhost, an IP address or its hostname, which
+  stops DNS rebinding), must come from Admiralty's own page when they carry an `Origin`, and POSTs must be JSON, so
+  a site you visit cannot drive the daemon or read its WebSocket.
+- **The fleet hub is keyed**: `/api/hub/*` requires a secret generated at each start and passed to the ships' hub
+  processes through their environment.
+- **The flagship's permission requests are granted automatically.** Content she reads (a web page, a file) can steer
+  her like any agent. To approve her requests yourself, remove that rule at the top of `approve` in `src/fleet.rs`.
+- `/pause` stops every process carrying the `ADMIRALTY_CREW` mark, that is everything a ship started, including a
+  long-lived server or `tmux` she may have launched.
+- Sent files are copies kept beside the database until the operation is cleared or deleted.
+
+## How it works
+
+- `src/agent.rs` starts one `claude -p --input-format stream-json --output-format stream-json` process per ship and
+  operation, with the fleet rules appended to the system prompt and `--permission-prompt-tool` pointing at the hub.
+  Text becomes chat messages, tool calls become activity lines, events drive the ship's state.
+- `src/hub.rs` is the fleet hub: a stdio MCP server (`admiralty mcp <ship> <op>`) that forwards each tool call to
+  the daemon; `src/fleet.rs` executes them.
+- `src/context.rs` gives a ship joining an operation the situation (brief, open orders, who does what, last
+  messages) instead of the whole history.
+- `src/review.rs` runs the review passes, `src/pause.rs` the pause, `src/shells.rs` finds running shells,
+  `src/tokens.rs` counts tokens and `src/files.rs` handles sent files.
+- State lives in SQLite; the UI is a single `ui/index.html` served from disk.
+
+## Art
+
+Portraits and class icons are not part of this repository. Put your own images in:
+- `ui/portraits/<ship>/<state>.png` (states: `standby`, `docked`, `thinking`, `working`, `waiting`, `error`) and
+  `ui/portraits/<ship>/default.png`;
+- `ui/icons/classes/{destroyer,cruiser,battleship,aircarrier}.png`.
+
+Without them, ships are shown as coloured silhouettes. If you use World of Warships class icons, keep it personal
+and non-commercial; the UI then shows Wargaming's notice.
+
+## Licence
+
+[MIT](LICENSE)

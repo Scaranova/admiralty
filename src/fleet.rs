@@ -69,6 +69,7 @@ fn find_op(db: &crate::db::Db, name: &str) -> Option<crate::db::Operation> {
 pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) -> R {
     let (ship, op) = (i(&b, "ship"), i(&b, "op"));
     let me = app.db.lock().await.ship(ship).map_err(err)?.ok_or_else(|| err("unknown ship"))?;
+    if app.db.lock().await.operation(op).map_err(err)?.is_none() { return Err(err("unknown operation")); }
     // Command tools belong to the ranks that command: the flagship (of the fleet or of this
     // operation) and the battleships. Escorts, destroyers and carriers report to them.
     const COMMAND: &[&str] = &["reassign_task", "broadcast", "set_brief", "recall_ship", "close_operation", "delete_operation"];
@@ -169,7 +170,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         }
         "send_file" => crate::files::send(&app, &me, op, s(&b, "path"), s(&b, "note")).await.map_err(err)?,
         "ask_admiral" => {
-            let body = json!({"question": s(&b, "question"), "options": b["options"], "ship": me.name});
+            let body = json!({"question": s(&b, "question"), "options": b["options"].as_array().cloned().unwrap_or_default(), "ship": me.name});
             app.post(op, &ship.to_string(), "question", &body.to_string()).await;
             app.asked.lock().unwrap().insert((ship, op));
             app.state(ship, op, "waiting", "question to the Admiral");

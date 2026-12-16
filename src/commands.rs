@@ -335,7 +335,7 @@ mod tests {
     fn only_commands_are_split() {
         assert_eq!(split("/Sortie  do it\nnow"), Some(("sortie".into(), "do it\nnow".into())));
         assert_eq!(split("/status"), Some(("status".into(), String::new())));
-        for s in ["/home/felix is full", "status", "/", "/ x", "a /status", "/-x"] { assert_eq!(split(s), None, "{s}"); }
+        for s in ["/home/x is full", "status", "/", "/ x", "a /status", "/-x"] { assert_eq!(split(s), None, "{s}"); }
     }
 
     #[test]

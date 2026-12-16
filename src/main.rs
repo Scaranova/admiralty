@@ -11,6 +11,7 @@ mod context;
 mod db;
 mod files;
 mod fleet;
+mod guard;
 mod hub;
 mod pause;
 mod review;
@@ -76,6 +77,8 @@ pub struct App {
     pub tokens: std::sync::Mutex<tokens::Tokens>,
     /// Where the files handed to the Admiral are kept, beside the database.
     pub files: std::path::PathBuf,
+    /// Required on /api/hub: only the hub processes of this daemon's ships know it.
+    pub hub_key: String,
     pub home: String,
 }
 
@@ -454,13 +457,16 @@ async fn serve() -> anyhow::Result<()> {
     });
     let ui = std::env::var("ADMIRALTY_UI").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/ui").into());
     let db = Db::open(&data)?;
+    // Requests left unanswered by an earlier run: their ships are gone, their buttons must not answer new ones.
+    db.expire_permissions()?;
     let paused = db.pause()?.and_then(|b| serde_json::from_str(&b).map_err(|e| eprintln!("the saved pause cannot be read: {e}")).ok());
+    // next_id starts at the clock: permission numbers never repeat those of an earlier run.
     let app = Arc::new(App {
         paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
-        pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(1), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), turn: Default::default(),
+        pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), home,
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), home,
     });
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
@@ -485,6 +491,7 @@ async fn serve() -> anyhow::Result<()> {
             .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
                 axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store")))
             .service(ServeDir::new(ui)))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), guard::guard))
         .with_state(app);
     println!("Admiralty listening on {} (local: http://{})", addr(), local_addr());
     axum::serve(tokio::net::TcpListener::bind(addr()).await?, router).await?;

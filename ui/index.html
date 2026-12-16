@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Combined Fleet</title>
+<title>Admiralty</title>
 <style>
 :root{--waves:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='22'%3E%3Cpath d='M0 12 Q30 2 60 12 T120 12 T180 12 T240 12 V22 H0Z' fill='%23164a73' fill-opacity='.85'/%3E%3Cpath d='M0 16 Q30 8 60 16 T120 16 T180 16 T240 16 V22 H0Z' fill='%231d5f8f' fill-opacity='.6'/%3E%3C/svg%3E");--bg:#0f1420;--panel:#161d2c;--panel2:#1c2538;--ink:#e6ebf5;--ink2:#93a0b8;--line:#263149;--acc:#c0392b;--gold:#c9a227}
 *{box-sizing:border-box}
@@ -127,7 +127,7 @@ main{position:relative}
 </head>
 <body>
 <aside>
-  <h1 id="logo">Combined Fleet</h1>
+  <h1 id="logo">Admiralty</h1>
   <div id="usage"><div class="uh" id="utog" title="Show or hide the gauges" role="button" tabindex="0" aria-expanded="false" aria-controls="upanel"><span class="arr">▸</span>Plan usage<button id="uref" title="Ask for the current figures" style="float:right">⟳</button><span id="uat"></span></div><div id="ubars">unknown yet</div>
     <div id="upanel"><div>
       <div class="plate"><svg id="g-rate"></svg><div class="duo"><svg id="g-out"></svg><svg id="g-fuel"></svg></div></div>
@@ -385,9 +385,9 @@ function render(m){
   if(m.kind==='permission'){const p=JSON.parse(m.body)
     body=`<div class="box">Permission request${p.to&&p.to!=='Admiral'?` to @${esc(p.to)}`:''}: <b>${esc(p.summary)}</b>${p.status==='pending'
       ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">✅ Allow</button><button class="ghost" data-perm="${p.id}" data-allow="1" data-always="1" title="Allow ${esc(p.tool)} for this ship in this channel from now on">✅ Always</button><button class="ghost" data-perm="${p.id}" data-allow="0">❌ Deny</button></div>`
-      :` — ${p.status==='allowed'?'✅ allowed':p.status==='paused'?'⏸ stopped by the pause':'❌ denied'}${p.reason?` (${esc(p.reason)})`:''}`}</div>`}
+      :` — ${p.status==='allowed'?'✅ allowed':p.status==='paused'?'⏸ stopped by the pause':p.status==='expired'?'⌛ expired: Admiralty was restarted':'❌ denied'}${p.reason?` (${esc(p.reason)})`:''}`}</div>`}
   if(m.kind==='question'){const q=JSON.parse(m.body)
-    body=`<div class="box">❓ <div class="md">${md(q.question)}</div><div class="btns">${(q.options||[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`}
+    body=`<div class="box">❓ <div class="md">${md(q.question)}</div><div class="btns">${(Array.isArray(q.options)?q.options:[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`}
   if(m.kind==='file'){const f=JSON.parse(m.body),z=f.size
     body=`${f.note?`<div class="body md">${md(f.note)}</div>`:''}<div class="box file"><span class="ic">📄</span><div><div class="nm">${esc(f.name)}</div><div class="sz">${z<1024?z+' B':z<1048576?(z/1024).toFixed(1)+' KB':z<1073741824?(z/1048576).toFixed(1)+' MB':(z/1073741824).toFixed(2)+' GB'}</div></div><a href="/api/files/${m.id}" download="${esc(f.name)}">⬇ Download</a></div>`}
   return `<div class="msg${me}" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span>${badges(s)}<span class="when">${new Date(m.at).toLocaleTimeString()}</span>${body}</div></div>`}

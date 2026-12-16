@@ -90,6 +90,7 @@ impl Db {
         for sql in ["ALTER TABLE operations ADD COLUMN brief TEXT DEFAULT ''",
                     "ALTER TABLE tasks ADD COLUMN after TEXT DEFAULT ''",
                     "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))",
+                    "CREATE TABLE IF NOT EXISTS retired(id INTEGER PRIMARY KEY)",
                     "CREATE TABLE IF NOT EXISTS pause(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT)",
                     "CREATE TABLE IF NOT EXISTS seen(ship INTEGER, op INTEGER, message INTEGER, PRIMARY KEY(ship, op))"] {
             let _ = c.execute(sql, []);
@@ -144,8 +145,10 @@ impl Db {
     }
 
     pub fn create_operation(&self, name: &str, kind: &str, flagship: i64, workdir: &str) -> Result<i64> {
-        self.0.execute("INSERT INTO operations(name,kind,flagship,workdir,status) VALUES(?,?,?,?,'active')",
-                       params![name, kind, flagship, workdir])?;
+        // Numbers are never reused: worktrees and branches are named after them.
+        let next: i64 = self.0.query_row("SELECT MAX(COALESCE((SELECT MAX(id) FROM operations), 0), COALESCE((SELECT MAX(id) FROM retired), 0)) + 1", [], |r| r.get(0))?;
+        self.0.execute("INSERT INTO operations(id,name,kind,flagship,workdir,status) VALUES(?,?,?,?,?,'active')",
+                       params![next, name, kind, flagship, workdir])?;
         Ok(self.0.last_insert_rowid())
     }
 
@@ -158,7 +161,8 @@ impl Db {
 
     /// Forget an operation's conversation: messages, tasks and the ships' sessions.
     pub fn clear_operation(&self, op: i64) -> Result<()> {
-        for t in ["messages", "tasks", "sessions", "seen"] {
+        // "Always" grants belong to this conversation: a later operation with the same number must not inherit them.
+        for t in ["messages", "tasks", "sessions", "seen", "approvals"] {
             self.0.execute(&format!("DELETE FROM {t} WHERE op=?"), [op])?;
         }
         Ok(())
@@ -166,6 +170,7 @@ impl Db {
 
     pub fn delete_operation(&self, op: i64) -> Result<()> {
         self.clear_operation(op)?;
+        self.0.execute("INSERT OR IGNORE INTO retired(id) VALUES(?)", [op])?;
         self.0.execute("DELETE FROM operations WHERE id=?", [op])?;
         Ok(())
     }
@@ -274,6 +279,18 @@ impl Db {
         Ok(())
     }
 
+    pub fn expire_permissions(&self) -> Result<()> {
+        let mut s = self.0.prepare("SELECT id, body FROM messages WHERE kind='permission' AND body LIKE '%\"pending\"%'")?;
+        let rows: Vec<(i64, String)> = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        for (id, body) in rows {
+            let mut v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+            if v["status"] != "pending" { continue; }
+            v["status"] = "expired".into();
+            self.update_message(id, &v.to_string())?;
+        }
+        Ok(())
+    }
+
     pub fn message(&self, id: i64) -> Result<Option<Message>> {
         Ok(self.0.query_row("SELECT id,op,author,kind,body,at FROM messages WHERE id=?", [id], |r| Ok(Message {
             id: r.get(0)?, op: r.get(1)?, author: r.get(2)?, kind: r.get(3)?, body: r.get(4)?, at: r.get(5)? })).optional()?)
@@ -289,5 +306,29 @@ impl Db {
         let mut s = self.0.prepare("SELECT assignee, COUNT(*) FROM tasks WHERE status='done' AND assignee<>'' GROUP BY assignee")?;
         let v = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deleted_operation_leaves_its_number_and_grants_behind() {
+        let db = Db::open(":memory:").unwrap();
+        let a = db.create_operation("a", "op", 1, "/x").unwrap();
+        db.approve_always(a, 3, "Bash").unwrap();
+        db.delete_operation(a).unwrap();
+        let b = db.create_operation("b", "op", 1, "/x").unwrap();
+        assert!(b > a, "operation {a} was deleted, its number must not come back");
+        assert!(!db.approved(a, 3, "Bash").unwrap());
+    }
+
+    #[test]
+    fn a_restart_expires_unanswered_permissions() {
+        let db = Db::open(":memory:").unwrap();
+        let m = db.add_message(1, "3", "permission", r#"{"id":5,"status":"pending"}"#, 0).unwrap();
+        db.expire_permissions().unwrap();
+        assert!(db.message(m.id).unwrap().unwrap().body.contains("expired"));
     }
 }

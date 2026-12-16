@@ -12,7 +12,9 @@ fn post(path: &str, body: &Value) -> Value {
     let b = body.to_string();
     let go = || -> std::io::Result<Value> {
         let mut s = TcpStream::connect(crate::local_addr())?;
-        write!(s, "POST {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len())?;
+        let key = std::env::var(crate::guard::HUB_ENV).unwrap_or_default();
+        write!(s, "POST {path} HTTP/1.1\r\nHost: {}\r\n{}: {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+               crate::local_addr(), crate::guard::HUB_HEADER, b.len())?;
         let mut r = String::new();
         s.read_to_string(&mut r)?;
         let body = r.split_once("\r\n\r\n").map(|x| x.1).unwrap_or("");

@@ -134,6 +134,8 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     if let Some(sid) = &resume { cmd.args(["--resume", sid]); }
     // Inherited by everything she starts: shells that outlive her turn are found by it.
     cmd.env(crate::shells::MARK, crate::shells::mark(ship.id, op));
+    // Passed on to her hub process, which proves with it that the call comes from a ship of this daemon.
+    cmd.env(crate::guard::HUB_ENV, &app.hub_key);
     cmd.current_dir(&dir)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let mut child = cmd.spawn()?;
@@ -278,7 +280,8 @@ async fn auto_compact(app: &Arc<App>, ship: &Ship, op: i64) {
 /// Short channel name from the first order (one cheap one-shot call).
 pub async fn name_operation(text: &str) -> Option<String> {
     let prompt = format!("Give a 2-4 word kebab-case name (lowercase ascii, hyphens, no other text) for this task: {text}");
-    let out = Command::new("claude").args(["-p", "--model", "haiku", &prompt]).output().await.ok()?;
+    let out = Command::new("claude").args(["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--no-session-persistence", &prompt])
+        .current_dir(std::env::temp_dir()).output().await.ok()?;
     let s: String = String::from_utf8_lossy(&out.stdout).trim().to_lowercase()
         .chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
     if s.len() >= 3 { Some(s) } else { None }
