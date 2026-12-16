@@ -12,6 +12,9 @@ mod db;
 mod files;
 mod fleet;
 mod guard;
+mod knowledge;
+mod models;
+mod proof;
 mod hub;
 mod pause;
 mod review;
@@ -77,6 +80,11 @@ pub struct App {
     pub tokens: std::sync::Mutex<tokens::Tokens>,
     /// Where the files handed to the Admiral are kept, beside the database.
     pub files: std::path::PathBuf,
+    /// The model each ship's session runs on now, the one asked for her next order, and the sessions
+    /// whose next turn is the answer to a /model line.
+    pub models: std::sync::Mutex<HashMap<Key, String>>,
+    pub wanted: std::sync::Mutex<HashMap<Key, String>>,
+    pub switching: std::sync::Mutex<std::collections::HashSet<Key>>,
     /// Required on /api/hub: only the hub processes of this daemon's ships know it.
     pub hub_key: String,
     pub home: String,
@@ -109,6 +117,11 @@ pub fn notify(title: &str, body: &str) {
 
 impl App {
     pub fn emit(&self, v: Value) { let _ = self.events.send(v.to_string()); }
+
+    pub fn set_model(&self, key: Key, model: &str) {
+        self.models.lock().unwrap().insert(key, model.to_string());
+        self.emit(json!({"kind": "model", "ship": key.0, "op": key.1, "model": model}));
+    }
 
     pub fn state(&self, ship: i64, op: i64, state: &str, detail: &str) {
         self.states.lock().unwrap().insert((ship, op), (state.into(), detail.into()));
@@ -158,6 +171,8 @@ impl App {
     }
 
     pub async fn post(&self, op: i64, author: &str, kind: &str, body: &str) {
+        // Order board lines: the page's board follows.
+        if author == "system" && ["📋", "✅", "▶ Order", "🔁"].iter().any(|p| body.starts_with(p)) { self.emit(json!({"kind": "tasks", "op": op})); }
         if let Ok(m) = self.db.lock().await.add_message(op, author, kind, body, now()) {
             self.emit(json!({"kind": "message", "message": m}));
         }
@@ -214,7 +229,7 @@ async fn snapshot(State(app): S) -> R {
     let briefs: HashMap<String, String> = db.operations().map_err(err)?.into_iter()
         .filter_map(|o| db.brief(o.id).ok().filter(|b| !b.is_empty()).map(|b| (o.id.to_string(), b))).collect();
     Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?, "briefs": briefs,
-                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "shells": app.running(), "tokens": app.tokens_snapshot()})))
+                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "models": app.models.lock().unwrap().iter().map(|((s, o), m)| json!({"ship": s, "op": o, "model": m})).collect::<Vec<_>>(), "shells": app.running(), "tokens": app.tokens_snapshot()})))
 }
 
 /// Asks the plan usage with the cheapest possible call (Haiku, one word, no tools, no MCP).
@@ -466,7 +481,7 @@ async fn serve() -> anyhow::Result<()> {
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), home,
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), wanted: Default::default(), switching: Default::default(), home,
     });
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
@@ -477,6 +492,7 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations", post(new_operation))
         .route("/api/operations/{id}/messages", get(messages).post(say))
         .route("/api/operations/{id}/tasks", get(tasks))
+        .route("/api/operations/{id}/tasks/{task}", post(fleet::admiral_task))
         .route("/api/operations/{id}/merge/{ship}", post(fleet::merge))
         .route("/api/permissions/{id}", post(fleet::decide))
         .route("/api/operations/{id}/recall/{ship}", post(recall))

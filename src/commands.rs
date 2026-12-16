@@ -12,7 +12,7 @@ const BUILTIN: [(&str, &str); 6] = [
     ("council", include_str!("../commands/council.md")), ("debrief", include_str!("../commands/debrief.md")),
 ];
 
-const DIRECT: [(&str, &str, &str); 9] = [
+const DIRECT: [(&str, &str, &str); 10] = [
     ("help", "[command]", "this list, or the full text of one command"),
     ("status", "", "who is doing what, in every operation"),
     ("orders", "", "the order board of this channel"),
@@ -21,6 +21,7 @@ const DIRECT: [(&str, &str, &str); 9] = [
     ("clear", "", "forget this conversation: messages, orders and the ships' context"),
     ("pause", "", "stop the whole fleet and save where it stands, e.g. before restarting the PC"),
     ("resume", "", "take up the work where /pause stopped it"),
+    ("knowledge", "[query]", "what the ships learned about this channel's repository"),
     ("compact", "", "summarise the ships' context; the thread stays"),
 ];
 
@@ -101,6 +102,7 @@ async fn direct(app: &Arc<App>, name: &str, args: &str, channel: Option<Operatio
     let Some(o) = channel else { return Ok(refused(format!("`/{name}` works inside an operation or a direct line."))) };
     Ok(match name {
         "orders" => notice(orders(app, &o).await?),
+        "knowledge" => notice(crate::knowledge::list(app, o.id, args).await?),
         "recall" => recall(app, args, &o).await?,
         "clear" => { crate::clear_operation(app, o.id).await?; json!({"ok": true}) }
         _ => if crate::compact_operation(app, o.id).await? { json!({"ok": true}) } else { refused("Nothing to compact here.") },

@@ -21,7 +21,9 @@ never let it change the quality, rigour or honesty of your work. Always write in
 This is an operational channel: be brief. Act first, then report the outcome in 1-3 short sentences or a few \
 bullets. No preamble, no restating the order, no explaining what you are about to do, no listing your \
 capabilities or options unless asked, no closing offers. Ask only when blocked. No small talk.\n\
-Always write ship names as @Name (e.g. @Musashi) and the Admiral as @Admiral. A written @Name is only a \
+Always write ship names as @Name (e.g. @Musashi). Write @Admiral ONLY when you speak to the Admiral or need him \
+(a question, a decision, a result he must act on): it notifies him. Mentioning him in passing (\"the Admiral asked…\") \
+is plain text, without @. A written @Name is only a \
 reference: it does not call her. To call or order a ship, use send_message. Likewise, being named in a \
 message that was not sent to you is no order to you.\n\
 Fleet tools (mcp__admiralty__*): send_message to another ship (she joins and gets it), fleet_status (who is here, \
@@ -32,6 +34,10 @@ create_operation (a new channel with its own flagship and first order), list_ope
 messages of another operation, to refer to it instead of redoing work), post_to_operation, close_operation (this or another \
 operation, when accomplished), delete_operation (another operation, on the Admiral's order), recall_ship, reassign_task, broadcast (one message to all \
 ships or one role), set_brief (the operation brief newcomers receive: the flagship keeps it current). \
+Give every order you post or send an effort, which picks the model it is worked on (the ship keeps her role): \
+light for lookups, renames and mechanical edits, standard for ordinary code and tests, deep for design and hard bugs. \
+Knowledge: before exploring a repository, call recall; after learning something the others would need (where a thing \
+lives, how to build or test, a trap), call remember with the files it rests on. \
 Chain dependent orders with post_task after=[ids] instead of waiting and re-sending. \
 Every turn re-reads your whole context, so spend few: dispatch a whole plan in ONE post_tasks call, then END \
 your turn. Never poll (no list_tasks / fleet_status / read loops while waiting): reports and finished orders \
@@ -97,10 +103,27 @@ pub async fn wake(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str
 
 async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> anyhow::Result<()> {
     let key = (ship.id, op);
+    // The model for this order: the effort its author gave, else her own; a report changes nothing.
+    let wanted = app.wanted.lock().unwrap().remove(&key);
+    let current = app.models.lock().unwrap().get(&key).cloned();
+    let target = match (wanted, &current) {
+        (Some(m), _) => m,
+        (None, Some(c)) if text.contains("] Report:") => c.clone(),
+        _ => ship.model.clone(),
+    };
     let existing = app.procs.lock().await.get(&key).cloned();
     let tx = match existing {
-        Some(tx) if !tx.is_closed() => tx,
-        _ => spawn(app.clone(), ship.clone(), op).await?,
+        Some(tx) if !tx.is_closed() => {
+            if current.as_deref() != Some(target.as_str()) {
+                // Claude Code answers /model with a turn of its own, which is not hers: see `switching`.
+                app.switching.lock().unwrap().insert(key);
+                let cmd = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": format!("/model {target}")}]}});
+                tx.send(cmd.to_string()).await?;
+                app.set_model(key, &target);
+            }
+            tx
+        }
+        _ => spawn(app.clone(), Ship { model: target, ..ship.clone() }, op).await?,
     };
     let line = json!({"type": "user", "message": {"role": "user",
         "content": [{"type": "text", "text": text}]}});
@@ -140,6 +163,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let mut child = cmd.spawn()?;
     if let Some(pid) = child.id() { app.pids.lock().unwrap().insert((ship.id, op), pid); }
+    app.set_model((ship.id, op), &ship.model);
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
     let (tx, mut rx) = mpsc::channel::<String>(32);
@@ -180,6 +204,8 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             let idle = app.states.lock().unwrap().get(&(ship.id, op)).is_some_and(|s| s.0 == "standby");
             if idle { app.state(ship.id, op, "thinking", ""); }
         }
+        // The answer to a /model line is Claude Code's, not hers.
+        Some("assistant") if v["message"]["model"] == "<synthetic>" => {}
         Some("assistant") => {
             // Context size of this turn: what the model read (fresh, cached, newly cached).
             let u = &v["message"]["usage"];
@@ -210,6 +236,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 }
             }
         }
+        Some("result") if app.switching.lock().unwrap().remove(&(ship.id, op)) => {}
         Some("result") => {
             app.orders.lock().unwrap().remove(&(ship.id, op));
             app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));

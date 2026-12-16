@@ -16,7 +16,10 @@ a web UI, and an optional desktop window.
 - Operations (channels) and private direct lines with one ship.
 - `@Name` reaches a ship (autocomplete, several at once); any other message goes to the operation's flagship.
 - Markdown messages (tables, lists, code, quotes), `#operation` links, unread dots.
-- Messages that mention `@Admiral` are highlighted.
+- Messages that mention `@Admiral` are highlighted. Ships write `@Admiral` only when they speak to you or need you.
+- Works on a phone: the lists slide in from ☰, the crew becomes a strip above the chat. In a background tab, the
+  title counts unread channels and a notification arrives only when you are called (a question, a permission only
+  you can decide, an explicit `@Admiral`). Browsers allow notifications on `localhost` or HTTPS only.
 - Tool activity folds into one collapsible line per ship between two messages, even when several ships act in turn.
 - A line above the input shows who is thinking, working or waiting for you, and the shells a ship left running, with
   their number and expected time left.
@@ -31,6 +34,16 @@ a web UI, and an optional desktop window.
 - `request_review`: before a ship reports her work done, her branch goes through four read-only review passes
   (security, correctness, load, project rules), each in a fresh Claude Code process, then a fifth pass tries to
   disprove every finding. A failed pass is reported as not covered, never as clean.
+- **Order board** (📋 Orders): the operation's orders in Waiting / Open / Under way / Done columns, with their
+  assignee, effort and dependencies. Reassign an order from its card; drop it on Done to close it.
+- **A model per order, not per ship**: whoever posts an order gives an effort (`light` → Haiku, `standard` → Sonnet,
+  `deep` → Opus, or the ship's own top model). The ship keeps her role and switches model for that order inside her
+  session (`/model`), so her context stays. No effort given: her own model. The card shows the model in use.
+- **Shared knowledge** per repository: ships `recall` what the fleet already learned (where things are, how to build
+  and test, traps) before exploring, and `remember` new facts with the files they rest on. A fact is shown as stale
+  once one of those files changed. `/knowledge [query]` lists them.
+- **Proven fixes**: `prove_fix` runs a test command in clean checkouts of two commits; a fix is proven when the test
+  fails before it and passes with it. `/bug` requires the test committed alone first, then this proof.
 - `send_file`: ask a ship for a file and it arrives in the chat with a download button.
 
 **Permissions**
@@ -41,7 +54,8 @@ a web UI, and an optional desktop window.
 
 **Control and cost**
 - `/pause` stops every ship and every shell they started and saves where the work stands; `/resume` takes it up
-  again, also after a reboot. Messages sent meanwhile wait for the resume.
+  again, also after a reboot, with a recap of who resumes what (stopped mid-turn or not, shells to restart, messages
+  delivered, questions still waiting). Messages sent meanwhile wait for the resume.
 - Plan usage in the side panel (5-hour window and week). Click it for gauges: tokens per minute, tokens written,
   share of the 5-hour window left, and its pace ("holds until the reset" or "empty at 16:40").
 - Ships see the same plan usage, so you can tell the flagship to stay under a given share.
@@ -84,6 +98,7 @@ Type `/` in the chat. Direct commands are answered by the daemon and wake no shi
 | `/help [command]` | the list, or the full text of one command |
 | `/status` | who is doing what, in every operation, and the plan usage |
 | `/orders` | the order board of this channel |
+| `/knowledge [query]` | what the ships learned about this channel's repository |
 | `/recall <@Ship … \| all>` | stop ships of this channel; they resume on their next order |
 | `/close [#operation … \| all]` | close operations |
 | `/pause`, `/resume` | stop the whole fleet and save where it stands; take it up again |

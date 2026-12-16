@@ -166,13 +166,25 @@ pub async fn resume(app: &Arc<App>) -> anyhow::Result<String> {
     let minutes = (crate::now() - p.at).max(0) / 60_000;
     let (mut back, mut failed): (HashMap<i64, Vec<String>>, Pause) = (HashMap::new(), Pause { at: p.at, ..Default::default() });
     let mut why = vec![];
+    // The recap the Admiral reads: who takes up what, where.
+    let names: HashMap<i64, String> = app.db.lock().await.operations()?.into_iter()
+        .map(|o| (o.id, if o.kind == "dm" { "direct line".into() } else { format!("#{}", o.name) })).collect();
+    let mut recap = vec![];
+    let woken: std::collections::HashSet<(i64, i64)> = p.ships.iter().map(|s| (s.ship, s.op)).collect();
     for s in p.ships {
         let Some(ship) = ships.get(&s.ship) else { continue };
+        let waiting = p.mail.iter().filter(|m| m.ship == s.ship && m.op == s.op).count();
+        recap.push(format!("- **@{}** in {}: {}{}{}{}", ship.name, names.get(&s.op).map_or("?", String::as_str),
+            if s.midturn { "stopped mid-turn" } else { "turn over, shells cut" },
+            if s.doing.is_empty() { String::new() } else { format!(", last: {}", s.doing) },
+            if s.shells.is_empty() { String::new() } else { format!(", {} shell{} to restart ({})", s.shells.len(), if s.shells.len() > 1 { "s" } else { "" }, s.shells.join("; ")) },
+            if waiting > 0 { format!(", {waiting} message{} delivered", if waiting > 1 { "s" } else { "" }) } else { String::new() }));
         match agent::wake(app.clone(), ship.clone(), s.op, &s.reply_to, &wake(&s, minutes), &s.orders).await {
             Ok(()) => back.entry(s.op).or_default().push(format!("@{}", ship.name)),
             Err(e) => { why.push(format!("@{}: {e}", ship.name)); failed.ships.push(s); }
         }
     }
+    let others = p.mail.iter().filter(|m| !woken.contains(&(m.ship, m.op))).count();
     for m in p.mail {
         let Some(ship) = ships.get(&m.ship) else { continue };
         if let Err(e) = agent::send(app.clone(), ship.clone(), m.op, &m.from, &m.text).await { why.push(format!("@{}: {e}", ship.name)); failed.mail.push(m); }
@@ -188,8 +200,13 @@ pub async fn resume(app: &Arc<App>) -> anyhow::Result<String> {
     // Erased only now: had the application died during the resume, it could be done again.
     app.save_pause().await?;
     let n: usize = back.values().map(Vec::len).sum();
-    Ok(match n { 0 => "▶ **Fleet resumed.** No ship had work under way.".into(), 1 => "▶ **Fleet resumed.** 1 ship is back to work.".into(),
-                 n => format!("▶ **Fleet resumed.** {n} ships are back to work.") })
+    let head = match n { 0 => "▶ **Fleet resumed.** No ship had work under way.".to_string(), 1 => "▶ **Fleet resumed.** 1 ship is back to work:".into(),
+                         n => format!("▶ **Fleet resumed.** {n} ships are back to work:") };
+    let tail = [
+        (others > 0).then(|| format!("{others} message{} sent during the pause delivered to other ships.", if others > 1 { "s" } else { "" })),
+        (!p.asked.is_empty()).then(|| format!("{} question{} still await{} your answer.", p.asked.len(), if p.asked.len() > 1 { "s" } else { "" }, if p.asked.len() > 1 { "" } else { "s" })),
+    ].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    Ok([head, recap.join("\n"), tail].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n"))
 }
 
 #[cfg(test)]

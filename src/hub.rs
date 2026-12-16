@@ -25,17 +25,19 @@ fn post(path: &str, body: &Value) -> Value {
 
 fn tools() -> Value {
     let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
+    let effort = || json!({"type": "string", "enum": crate::models::EFFORTS,
+        "description": "model the order is worked on: light = Haiku (lookups, renames, mechanical edits), standard = Sonnet (ordinary code, tests), deep = Opus or the ship's own top model (design, hard bugs). Omit for the ship's own model."});
     json!([
         {"name": "send_message", "description": "Send a message to another ship of the fleet (by name) in this operation; she joins it if needed and receives it as an order or report. Use for handoffs, questions, results. No small talk.",
-         "inputSchema": s(json!({"to": {"type": "string"}, "text": {"type": "string"}}), &["to", "text"])},
+         "inputSchema": s(json!({"to": {"type": "string"}, "text": {"type": "string"}, "effort": effort()}), &["to", "text"])},
         {"name": "fleet_status", "description": "Ships in this operation, their state and working directory (worktree), and the whole fleet roster.",
          "inputSchema": s(json!({}), &[])},
         {"name": "post_task", "description": "Add an order to this operation's board, optionally assigned to a ship (she is told). With `after` (order ids) it waits and is handed over automatically when those are done.",
-         "inputSchema": s(json!({"title": {"type": "string"}, "assignee": {"type": "string"},
+         "inputSchema": s(json!({"title": {"type": "string"}, "assignee": {"type": "string"}, "effort": effort(),
                                  "after": {"type": "array", "items": {"type": "integer"}}}), &["title"])},
         {"name": "post_tasks", "description": "Post several orders at once (each with title, assignee, optional after): one call to dispatch a whole plan. Prefer it over several post_task.",
          "inputSchema": s(json!({"tasks": {"type": "array", "items": {"type": "object", "properties": {
-             "title": {"type": "string"}, "assignee": {"type": "string"}, "after": {"type": "array", "items": {"type": "integer"}}},
+             "title": {"type": "string"}, "assignee": {"type": "string"}, "effort": effort(), "after": {"type": "array", "items": {"type": "integer"}}},
              "required": ["title"]}}}), &["tasks"])},
         {"name": "reassign_task", "description": "Give an open order to another ship (she is told).",
          "inputSchema": s(json!({"id": {"type": "integer"}, "assignee": {"type": "string"}}), &["id", "assignee"])},
@@ -49,6 +51,14 @@ fn tools() -> Value {
         {"name": "lock_file", "description": "Reserve a file before editing it so no other ship edits it at the same time. Returns who holds it if taken.",
          "inputSchema": s(json!({"path": {"type": "string"}}), &["path"])},
         {"name": "unlock_file", "description": "Release a file you reserved.", "inputSchema": s(json!({"path": {"type": "string"}}), &["path"])},
+        {"name": "recall", "description": "What the fleet already learned about this repository (where things are, how to build and test, traps), best matches first, each marked fresh or stale. Call it before exploring.",
+         "inputSchema": s(json!({"query": {"type": "string"}}), &["query"])},
+        {"name": "remember", "description": "Record a fact about this repository that other ships would otherwise have to rediscover: one short, precise statement, with the files it rests on (it is shown as stale once they change).",
+         "inputSchema": s(json!({"fact": {"type": "string"}, "files": {"type": "array", "items": {"type": "string"}}}), &["fact", "files"])},
+        {"name": "forget_fact", "description": "Delete a fact recall returned that is wrong.", "inputSchema": s(json!({"id": {"type": "integer"}}), &["id"])},
+        {"name": "prove_fix", "description": "Prove a bug fix: the daemon runs the test command in clean checkouts of red (the commit with the new test, before the fix) and green (with the fix, default HEAD). Proven when it fails on red and passes on green. Answers at once; the verdict comes back as a report.",
+         "inputSchema": s(json!({"test": {"type": "string", "description": "shell command run at the repository root, e.g. cargo test name"},
+                                 "red": {"type": "string"}, "green": {"type": "string"}}), &["test", "red"])},
         {"name": "send_file", "description": "Send the Admiral a file from this machine: it appears in the chat with a download button. A copy is taken now. For a directory or several files, send one archive. Never send credentials or keys unless the Admiral asked for that very file.",
          "inputSchema": s(json!({"path": {"type": "string", "description": "absolute, or relative to your working directory"},
                                  "note": {"type": "string", "description": "one short line on what it is"}}), &["path"])},

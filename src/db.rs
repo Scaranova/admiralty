@@ -89,6 +89,8 @@ impl Db {
         // Later columns: added once, ignored when present.
         for sql in ["ALTER TABLE operations ADD COLUMN brief TEXT DEFAULT ''",
                     "ALTER TABLE tasks ADD COLUMN after TEXT DEFAULT ''",
+                    "ALTER TABLE tasks ADD COLUMN effort TEXT DEFAULT ''",
+                    "CREATE TABLE IF NOT EXISTS knowledge(id INTEGER PRIMARY KEY, repo TEXT, fact TEXT, files TEXT, sha TEXT, author TEXT, at INTEGER)",
                     "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))",
                     "CREATE TABLE IF NOT EXISTS retired(id INTEGER PRIMARY KEY)",
                     "CREATE TABLE IF NOT EXISTS pause(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT)",
@@ -220,18 +222,18 @@ impl Db {
         Ok(())
     }
 
-    pub fn add_task(&self, op: i64, title: &str, assignee: &str, author: &str, after: &str) -> Result<i64> {
+    pub fn add_task(&self, op: i64, title: &str, assignee: &str, author: &str, after: &str, effort: &str) -> Result<i64> {
         let status = if after.is_empty() { "open" } else { "waiting" };
-        self.0.execute("INSERT INTO tasks(op,title,assignee,status,note,author,after) VALUES(?,?,?,?,'',?,?)",
-                       params![op, title, assignee, status, author, after])?;
+        self.0.execute("INSERT INTO tasks(op,title,assignee,status,note,author,after,effort) VALUES(?,?,?,?,'',?,?,?)",
+                       params![op, title, assignee, status, author, after, effort])?;
         Ok(self.0.last_insert_rowid())
     }
 
     pub fn tasks(&self, op: i64) -> Result<Vec<serde_json::Value>> {
-        let mut s = self.0.prepare("SELECT id,title,assignee,status,note,author,COALESCE(after,'') FROM tasks WHERE op=? ORDER BY id")?;
+        let mut s = self.0.prepare("SELECT id,title,assignee,status,note,author,COALESCE(after,''),COALESCE(effort,'') FROM tasks WHERE op=? ORDER BY id")?;
         let v = s.query_map([op], |r| Ok(serde_json::json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?,
             "assignee": r.get::<_, String>(2)?, "status": r.get::<_, String>(3)?, "note": r.get::<_, String>(4)?,
-            "author": r.get::<_, String>(5)?, "after": r.get::<_, String>(6)?})))?.collect::<rusqlite::Result<_>>()?;
+            "author": r.get::<_, String>(5)?, "after": r.get::<_, String>(6)?, "effort": r.get::<_, String>(7)?})))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
 
@@ -265,6 +267,21 @@ impl Db {
     pub fn complete_task(&self, op: i64, id: i64, note: &str) -> Result<usize> {
         Ok(self.0.execute("UPDATE tasks SET status='done', note=? WHERE id=? AND op=?", params![note, id, op])?)
     }
+
+    pub fn add_fact(&self, repo: &str, fact: &str, files: &str, sha: &str, author: &str) -> Result<i64> {
+        self.0.execute("INSERT INTO knowledge(repo,fact,files,sha,author,at) VALUES(?,?,?,?,?,?)",
+                       params![repo, fact, files, sha, author, crate::now()])?;
+        Ok(self.0.last_insert_rowid())
+    }
+
+    /// (id, fact, files, commit, author) of a repository.
+    pub fn facts(&self, repo: &str) -> Result<Vec<(i64, String, String, String, String)>> {
+        let mut s = self.0.prepare("SELECT id,fact,files,sha,author FROM knowledge WHERE repo=? ORDER BY id")?;
+        let v = s.query_map([repo], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    pub fn forget_fact(&self, id: i64) -> Result<usize> { Ok(self.0.execute("DELETE FROM knowledge WHERE id=?", [id])?) }
 
     /// The state of a paused fleet (see pause.rs); none when it is at work.
     pub fn pause(&self) -> Result<Option<String>> {

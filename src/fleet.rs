@@ -20,18 +20,25 @@ async fn ship_by_name(app: &App, name: &str) -> Option<crate::db::Ship> {
     app.db.lock().await.ships().ok()?.into_iter().find(|x| x.name.to_lowercase() == n)
 }
 
+/// The model her next order runs on, from the effort its author gave.
+fn want(app: &App, to: &crate::db::Ship, op: i64, effort: Option<String>) {
+    if let Some(e) = effort { app.wanted.lock().unwrap().insert((to.id, op), crate::models::for_effort(to, &e)); }
+}
+
 /// One order on the board; handed to its assignee now, or later when its prerequisites are done.
 async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> Result<i64, (axum::http::StatusCode, String)> {
     let assignee = s(b, "assignee");
     let after: Vec<String> = b["after"].as_array().into_iter().flatten().filter_map(|v| v.as_i64()).map(|v| v.to_string()).collect();
     let after = after.join(",");
-    let id = app.db.lock().await.add_task(op, s(b, "title"), assignee, &me.name, &after).map_err(err)?;
+    let effort = crate::models::effort_of(b);
+    let id = app.db.lock().await.add_task(op, s(b, "title"), assignee, &me.name, &after, effort.as_deref().unwrap_or("")).map_err(err)?;
     app.post(op, "system", "text", &format!("📋 Order {id}: {}{}{}", s(b, "title"),
         if assignee.is_empty() { String::new() } else { format!(" → @{assignee}") },
         if after.is_empty() { String::new() } else { format!(" (after {after})") })).await;
     if after.is_empty() {
         if let Some(to) = ship_by_name(app, assignee).await {
             if to.id != me.id && app.allow_chatter(op).await {
+                want(app, &to, op, effort);
                 crate::deliver(app.clone(), to, op, &me.name, &format!("Order {id} for you: {}", s(b, "title"))).await.map_err(err)?;
             }
         }
@@ -52,6 +59,7 @@ async fn release_waiting(app: &Arc<App>, op: i64) {
         app.post(op, "system", "text", &format!("▶ Order {id} released: {title}")).await;
         if let Some(to) = ship_by_name(app, t["assignee"].as_str().unwrap_or("")).await {
             let from = t["author"].as_str().unwrap_or("Admiral").to_string();
+            want(app, &to, op, crate::models::effort_of(t));
             let _ = crate::deliver(app.clone(), to, op, &from, &format!("Order {id} assigned to you (its prerequisites are done): {title}")).await;
         }
     }
@@ -95,6 +103,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             }
             app.turn.lock().unwrap().entry((ship, op)).or_default().1.insert(to.name.clone());
             app.post(op, &ship.to_string(), "text", &format!("→ @{}: {}", to.name, s(&b, "text"))).await;
+            want(&app, &to, op, crate::models::effort_of(&b));
             crate::deliver(app.clone(), to, op, &me.name, s(&b, "text")).await.map_err(err)?;
             json!({"ok": true})
         }
@@ -126,6 +135,8 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             let n = app.db.lock().await.reassign_task(op, i(&b, "id"), &to.name).map_err(err)?;
             if n == 0 { return Ok(Json(json!({"error": "no open order with that id"}))); }
             app.post(op, "system", "text", &format!("🔁 Order {} reassigned to @{} by @{}.", i(&b, "id"), to.name, me.name)).await;
+            let effort = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == i(&b, "id")).and_then(|t| crate::models::effort_of(&t));
+            want(&app, &to, op, effort);
             crate::deliver(app.clone(), to, op, &me.name, &format!("Order {} is now yours (reassigned). Check list_tasks.", i(&b, "id"))).await.map_err(err)?;
             json!({"ok": true})
         }
@@ -167,6 +178,15 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             let mut l = app.locks.lock().await;
             if l.get(s(&b, "path")).is_some_and(|h| h.0 == me.name) { l.remove(s(&b, "path")); }
             json!({"ok": true})
+        }
+        "remember" => crate::knowledge::remember(&app, &me, op, &b).await.map_err(err)?,
+        "recall" => crate::knowledge::recall(&app, me.id, op, s(&b, "query")).await.map_err(err)?,
+        "forget_fact" => crate::knowledge::forget(&app, i(&b, "id")).await.map_err(err)?,
+        "prove_fix" => {
+            // It runs a shell command: the same permission as Bash, from the same supervisor.
+            let Json(ok) = approve(app.clone(), me.clone(), op, json!({"tool_name": "Bash", "input": {"command": s(&b, "test")}})).await?;
+            if ok["allow"] != true { return Ok(Json(json!({"error": "permission to run the test was refused"}))); }
+            crate::proof::prove(app.clone(), me.clone(), op, &b).await.map_err(err)?
         }
         "send_file" => crate::files::send(&app, &me, op, s(&b, "path"), s(&b, "note")).await.map_err(err)?,
         "ask_admiral" => {
@@ -236,6 +256,27 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         _ => return Err(err("unknown tool")),
     };
     Ok(Json(r))
+}
+
+/// The Admiral's hand on the order board: reassign an order, or mark it done.
+pub async fn admiral_task(State(app): S, Path((op, id)): Path<(i64, i64)>, Json(b): Json<Value>) -> R {
+    if let Some(name) = b["assignee"].as_str() {
+        let to = ship_by_name(&app, name).await.ok_or_else(|| err("no such ship"))?;
+        if app.db.lock().await.reassign_task(op, id, &to.name).map_err(err)? == 0 { return Err(err("no open order with that number")); }
+        let task = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == id).unwrap_or_default();
+        app.post(op, "system", "text", &format!("🔁 Order {id} reassigned to @{} by the Admiral.", to.name)).await;
+        if task["status"] == "open" {
+            want(&app, &to, op, crate::models::effort_of(&task));
+            crate::deliver(app.clone(), to, op, "Admiral", &format!("Order {id} is now yours: {}", task["title"].as_str().unwrap_or(""))).await.map_err(err)?;
+        }
+    } else if b["done"] == true {
+        if app.db.lock().await.complete_task(op, id, "closed by the Admiral").map_err(err)? > 0 {
+            app.post(op, "system", "text", &format!("✅ Order {id} closed by the Admiral.")).await;
+            release_waiting(&app, op).await;
+        }
+    }
+    app.emit(json!({"kind": "tasks", "op": op}));
+    Ok(Json(json!({"ok": true})))
 }
 
 /// Who answers a ship's permission requests in an operation: the escort leader for the escorts and
