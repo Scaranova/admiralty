@@ -34,6 +34,11 @@ a web UI, and an optional desktop window.
 - `request_review`: before a ship reports her work done, her branch goes through four read-only review passes
   (security, correctness, load, project rules), each in a fresh Claude Code process, then a fifth pass tries to
   disprove every finding. A failed pass is reported as not covered, never as clean.
+- **Live portraits** (🎭): the stage portraits are puppets. The picture is cut into strips that move on their own: the
+  head sways, leans toward the cursor and nods, the chest breathes. Eyelids blink over the painting, the mouth moves
+  while a message arrives, and a finished order or a proven fix makes her smile and blush. A state without its own
+  picture gets drawn effects (zZ, thinking dots, sparks, a sweat drop). Eyes and mouth come from an optional
+  `ui/portraits/<name>/rig.json` (see `ui/RIG.md`); without one, only the body moves.
 - **Folders**: operations can be stored in folders that fold in the sidebar (click to unfold; drag an operation onto a
   folder, or use its 📁 button). The flagship and the battleships manage them: move, rename, merge or dissolve folders,
   rename, reopen, close or delete operations. A ship asked to open an operation first offers the Admiral the folder
