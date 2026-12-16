@@ -31,8 +31,10 @@ async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> R
     let after: Vec<String> = b["after"].as_array().into_iter().flatten().filter_map(|v| v.as_i64()).map(|v| v.to_string()).collect();
     let after = after.join(",");
     let effort = crate::models::effort_of(b);
-    let id = app.db.lock().await.add_task(op, s(b, "title"), assignee, &me.name, &after, effort.as_deref().unwrap_or("")).map_err(err)?;
-    app.post(op, "system", "text", &format!("📋 Order {id}: {}{}{}", s(b, "title"),
+    // The headline the board and the chat show; the ship receives the whole order.
+    let summary = headline(s(b, "summary"), s(b, "title"));
+    let id = app.db.lock().await.add_task(op, s(b, "title"), &summary, assignee, &me.name, &after, effort.as_deref().unwrap_or("")).map_err(err)?;
+    app.post(op, "system", "text", &format!("📋 Order {id}: {summary}{}{}",
         if assignee.is_empty() { String::new() } else { format!(" → @{assignee}") },
         if after.is_empty() { String::new() } else { format!(" (after {after})") })).await;
     if after.is_empty() {
@@ -46,6 +48,17 @@ async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> R
     Ok(id)
 }
 
+/// A short headline for an order: the one its author gave, else its first sentence, clipped.
+pub fn headline(summary: &str, title: &str) -> String {
+    const MAX: usize = 80;
+    let base = if summary.trim().is_empty() {
+        let t = title.trim();
+        let end = t.find(|c| c == '\n' || c == ':').or_else(|| t.find(". ")).unwrap_or(t.len());
+        t[..end].trim().to_string()
+    } else { summary.trim().to_string() };
+    if base.chars().count() <= MAX { base } else { format!("{}…", base.chars().take(MAX - 1).collect::<String>().trim_end()) }
+}
+
 /// Orders waiting on others are handed over once every prerequisite is done.
 async fn release_waiting(app: &Arc<App>, op: i64) {
     let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
@@ -56,7 +69,8 @@ async fn release_waiting(app: &Arc<App>, op: i64) {
         let id = t["id"].as_i64().unwrap_or(0);
         let _ = app.db.lock().await.set_task_status(op, id, "open");
         let title = t["title"].as_str().unwrap_or("");
-        app.post(op, "system", "text", &format!("▶ Order {id} released: {title}")).await;
+        let head = headline(t["summary"].as_str().unwrap_or(""), title);
+        app.post(op, "system", "text", &format!("▶ Order {id} released: {head}")).await;
         if let Some(to) = ship_by_name(app, t["assignee"].as_str().unwrap_or("")).await {
             let from = t["author"].as_str().unwrap_or("Admiral").to_string();
             want(app, &to, op, crate::models::effort_of(t));
@@ -403,4 +417,14 @@ pub async fn merge(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
     app.post(op, "system", "text", &if ok { format!("⚓ {} merged into the main line. {tail}", branch) }
                                     else { format!("⚠ Merge of {branch} refused, nothing changed: {tail}") }).await;
     Ok(Json(json!({"ok": ok})))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_order_gets_a_short_headline() {
+        assert_eq!(super::headline("Fix login", "long text"), "Fix login");
+        assert_eq!(super::headline("", "Read test.sh. Then report every line of it"), "Read test.sh");
+        assert!(super::headline("", &"word ".repeat(50)).chars().count() <= 80);
+    }
 }

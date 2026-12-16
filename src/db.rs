@@ -90,6 +90,7 @@ impl Db {
         for sql in ["ALTER TABLE operations ADD COLUMN brief TEXT DEFAULT ''",
                     "ALTER TABLE tasks ADD COLUMN after TEXT DEFAULT ''",
                     "ALTER TABLE tasks ADD COLUMN effort TEXT DEFAULT ''",
+                    "ALTER TABLE tasks ADD COLUMN summary TEXT DEFAULT ''",
                     "CREATE TABLE IF NOT EXISTS knowledge(id INTEGER PRIMARY KEY, repo TEXT, fact TEXT, files TEXT, sha TEXT, author TEXT, at INTEGER)",
                     "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))",
                     "CREATE TABLE IF NOT EXISTS retired(id INTEGER PRIMARY KEY)",
@@ -222,18 +223,18 @@ impl Db {
         Ok(())
     }
 
-    pub fn add_task(&self, op: i64, title: &str, assignee: &str, author: &str, after: &str, effort: &str) -> Result<i64> {
+    pub fn add_task(&self, op: i64, title: &str, summary: &str, assignee: &str, author: &str, after: &str, effort: &str) -> Result<i64> {
         let status = if after.is_empty() { "open" } else { "waiting" };
-        self.0.execute("INSERT INTO tasks(op,title,assignee,status,note,author,after,effort) VALUES(?,?,?,?,'',?,?,?)",
-                       params![op, title, assignee, status, author, after, effort])?;
+        self.0.execute("INSERT INTO tasks(op,title,assignee,status,note,author,after,effort,summary) VALUES(?,?,?,?,'',?,?,?,?)",
+                       params![op, title, assignee, status, author, after, effort, summary])?;
         Ok(self.0.last_insert_rowid())
     }
 
     pub fn tasks(&self, op: i64) -> Result<Vec<serde_json::Value>> {
-        let mut s = self.0.prepare("SELECT id,title,assignee,status,note,author,COALESCE(after,''),COALESCE(effort,'') FROM tasks WHERE op=? ORDER BY id")?;
+        let mut s = self.0.prepare("SELECT id,title,assignee,status,note,author,COALESCE(after,''),COALESCE(effort,''),COALESCE(summary,'') FROM tasks WHERE op=? ORDER BY id")?;
         let v = s.query_map([op], |r| Ok(serde_json::json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?,
             "assignee": r.get::<_, String>(2)?, "status": r.get::<_, String>(3)?, "note": r.get::<_, String>(4)?,
-            "author": r.get::<_, String>(5)?, "after": r.get::<_, String>(6)?, "effort": r.get::<_, String>(7)?})))?.collect::<rusqlite::Result<_>>()?;
+            "author": r.get::<_, String>(5)?, "after": r.get::<_, String>(6)?, "effort": r.get::<_, String>(7)?, "summary": r.get::<_, String>(8)?})))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
 

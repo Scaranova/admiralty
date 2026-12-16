@@ -25,6 +25,7 @@ fn post(path: &str, body: &Value) -> Value {
 
 fn tools() -> Value {
     let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
+    let summary = || json!({"type": "string", "description": "headline of the order for the board, at most 8 words (e.g. \"Fix the login redirect\")"});
     let effort = || json!({"type": "string", "enum": crate::models::EFFORTS,
         "description": "model the order is worked on: light = Haiku (lookups, renames, mechanical edits), standard = Sonnet (ordinary code, tests), deep = Opus or the ship's own top model (design, hard bugs). Omit for the ship's own model."});
     json!([
@@ -33,12 +34,13 @@ fn tools() -> Value {
         {"name": "fleet_status", "description": "Ships in this operation, their state and working directory (worktree), and the whole fleet roster.",
          "inputSchema": s(json!({}), &[])},
         {"name": "post_task", "description": "Add an order to this operation's board, optionally assigned to a ship (she is told). With `after` (order ids) it waits and is handed over automatically when those are done.",
-         "inputSchema": s(json!({"title": {"type": "string"}, "assignee": {"type": "string"}, "effort": effort(),
-                                 "after": {"type": "array", "items": {"type": "integer"}}}), &["title"])},
+         "inputSchema": s(json!({"title": {"type": "string", "description": "the whole order, as the ship must receive it"}, "summary": summary(),
+                                 "assignee": {"type": "string"}, "effort": effort(),
+                                 "after": {"type": "array", "items": {"type": "integer"}}}), &["title", "summary"])},
         {"name": "post_tasks", "description": "Post several orders at once (each with title, assignee, optional after): one call to dispatch a whole plan. Prefer it over several post_task.",
          "inputSchema": s(json!({"tasks": {"type": "array", "items": {"type": "object", "properties": {
-             "title": {"type": "string"}, "assignee": {"type": "string"}, "effort": effort(), "after": {"type": "array", "items": {"type": "integer"}}},
-             "required": ["title"]}}}), &["tasks"])},
+             "title": {"type": "string"}, "summary": summary(), "assignee": {"type": "string"}, "effort": effort(), "after": {"type": "array", "items": {"type": "integer"}}},
+             "required": ["title", "summary"]}}}), &["tasks"])},
         {"name": "reassign_task", "description": "Give an open order to another ship (she is told).",
          "inputSchema": s(json!({"id": {"type": "integer"}, "assignee": {"type": "string"}}), &["id", "assignee"])},
         {"name": "broadcast", "description": "One message to every ship of this operation, or to one role (battleship, escort, destroyer, carrier). Cheaper than several send_message.",

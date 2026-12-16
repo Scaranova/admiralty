@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Admiralty</title>
 <style>
-:root{--waves:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='22'%3E%3Cpath d='M0 12 Q30 2 60 12 T120 12 T180 12 T240 12 V22 H0Z' fill='%23164a73' fill-opacity='.85'/%3E%3Cpath d='M0 16 Q30 8 60 16 T120 16 T180 16 T240 16 V22 H0Z' fill='%231d5f8f' fill-opacity='.6'/%3E%3C/svg%3E");--bg:#0f1420;--panel:#161d2c;--panel2:#1c2538;--ink:#e6ebf5;--ink2:#93a0b8;--line:#263149;--acc:#c0392b;--gold:#c9a227}
+:root{color-scheme:dark;--waves:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='22'%3E%3Cpath d='M0 12 Q30 2 60 12 T120 12 T180 12 T240 12 V22 H0Z' fill='%23164a73' fill-opacity='.85'/%3E%3Cpath d='M0 16 Q30 8 60 16 T120 16 T180 16 T240 16 V22 H0Z' fill='%231d5f8f' fill-opacity='.6'/%3E%3C/svg%3E");--bg:#0f1420;--panel:#161d2c;--panel2:#1c2538;--ink:#e6ebf5;--ink2:#93a0b8;--line:#263149;--acc:#c0392b;--gold:#c9a227}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;height:100vh;overflow:hidden;display:grid;grid-template:minmax(0,1fr)/250px minmax(0,1fr);background:radial-gradient(ellipse at 50% 120%,#123a5c 0%,#0c1e33 45%,#0a1220 100%);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
@@ -79,7 +79,7 @@ header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
 .msg.me,.sys.me{background:rgba(250,200,60,.10);border-left:3px solid #f0b232;margin-left:-12px;padding:4px 8px 4px 9px;border-radius:0 4px 4px 0}
 .av{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;color:#fff;object-fit:cover}
 .who{font-weight:600}.when{color:var(--ink2);font-size:11px;margin-left:6px}
-.body{word-wrap:break-word}
+.body{overflow-wrap:anywhere}.body code{overflow-wrap:anywhere;word-break:break-word}.col{min-width:0}
 .md ul,.md ol{margin:2px 0;padding-left:20px}.md li{margin:1px 0}.md .gap{height:6px}.md .h{font-weight:700;margin-top:4px}
 .md code{background:var(--panel2);border-radius:4px;padding:0 4px;font-size:.92em}
 .md pre{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:8px;overflow:auto;font-size:12px;margin:4px 0;white-space:pre}
@@ -128,10 +128,11 @@ main{position:relative}
 .col{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px;min-height:140px}
 .col h3{margin:0 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);font-weight:600}.col h3 i{font-style:normal;float:right}
 .col.over{outline:2px dashed var(--gold);outline-offset:-3px}
-.tk{background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--c,#58a6ff);border-radius:6px;padding:6px 8px;margin:6px 0;font-size:13px;cursor:grab}
+.tk{overflow-wrap:anywhere;min-width:0;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--c,#58a6ff);border-radius:6px;padding:6px 8px;margin:6px 0;font-size:13px;cursor:grab}
 .tk.done{opacity:.6;cursor:default}.tk .n{color:var(--ink2);font-size:11px}
 .tk .m{font-size:11px;color:var(--ink2);display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:5px}
-.tk select{font-size:11px;padding:1px 2px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px}
+.tk select{font-size:11px;padding:1px 2px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;color-scheme:dark}.tk select option{background:var(--panel);color:var(--ink)}
+.tk .hd{font-weight:600}.tk .full{font-size:12px;color:var(--ink2);margin-top:3px;white-space:pre-wrap}.tk .full summary{cursor:pointer;font-size:11px}
 .tk .ef{border:1px solid var(--line);border-radius:9px;padding:0 6px}.tk .note{font-size:11px;color:var(--ink2);margin-top:3px;white-space:pre-wrap}
 #menu{display:none}
 /* Phone: the lists slide in from the left, the crew becomes a strip above the chat. */
@@ -339,12 +340,13 @@ function stage(){typing();const dm=!!(S.pendingDm||op()?.kind==='dm'),ships=pres
   document.querySelectorAll('[data-recall]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/recall/${b.dataset.recall}`,{}))}
 // The order board.
 const EFFORT={light:'Haiku',standard:'Sonnet',deep:'Opus'}
+const head=t=>{const x=(t.summary||'').trim()||t.title.trim().split(/\n|:|\. /)[0].trim();return x.length>80?x.slice(0,79).trimEnd()+'…':x}
 const COLS=[['waiting','Waiting'],['open','Open'],['under','Under way'],['done','Done']]
 async function board(fetchIt){if(!S.board||!S.cur)return;if(fetchIt)S.tasks=await api(`/api/operations/${S.cur}/tasks`)
   const col=t=>t.status==='open'&&['thinking','working'].includes(stOf(S.ships.find(x=>x.name===t.assignee)?.id,S.cur).state)?'under':t.status
   const sel=t=>`<select data-re="${t.id}" title="Reassign">${S.ships.map(x=>`<option${x.name===t.assignee?' selected':''}>${esc(x.name)}</option>`).join('')}</select>`
   const card=t=>{const a=S.ships.find(x=>x.name===t.assignee);return `<div class="tk ${t.status==='done'?'done':''}" ${t.status==='done'?'':`draggable="true" data-tk="${t.id}"`} style="--c:${a?.color||'#58a6ff'}">
-    <span class="n">#${t.id}</span> ${esc(t.title)}<div class="m">${t.status==='done'?'@'+esc(t.assignee||'—'):sel(t)}${t.effort?`<span class="ef" title="Worked on ${EFFORT[t.effort]}">${esc(t.effort)}</span>`:''}${t.after?`<span title="Starts after these orders">after ${esc(t.after)}</span>`:''}<span>by ${esc(t.author)}</span></div>
+    <span class="n">#${t.id}</span> <b class="hd">${esc(head(t))}</b>${head(t)!==t.title.trim()?`<details class="full"><summary>details</summary>${esc(t.title)}</details>`:''}<div class="m">${t.status==='done'?'@'+esc(t.assignee||'—'):sel(t)}${t.effort?`<span class="ef" title="Worked on ${EFFORT[t.effort]}">${esc(t.effort)}</span>`:''}${t.after?`<span title="Starts after these orders">after ${esc(t.after)}</span>`:''}<span>by ${esc(t.author)}</span></div>
     ${t.note?`<div class="note">${esc(t.note.length>160?t.note.slice(0,160)+'…':t.note)}</div>`:''}</div>`}
   const by=Object.fromEntries(COLS.map(([k])=>[k,[]]));(S.tasks||[]).forEach(t=>(by[col(t)]||by.open).push(t))
   draw($('board'),COLS.map(([k,l])=>`<div class="col" data-col="${k}" data-key="${k}"><h3>${l}<i>${by[k].length}</i></h3>${(k==='done'?by[k].slice().reverse():by[k]).map(card).join('')||'<div class="n" style="font-size:12px;color:var(--ink2)">—</div>'}</div>`).join(''))
