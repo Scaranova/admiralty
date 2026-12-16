@@ -24,6 +24,8 @@ pub struct Operation {
     pub flagship: i64,
     pub workdir: String,
     pub status: String,
+    /// The folder it is stored in, "" for none.
+    pub folder: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -94,6 +96,7 @@ impl Db {
                     "ALTER TABLE tasks ADD COLUMN effort TEXT DEFAULT ''",
                     "ALTER TABLE tasks ADD COLUMN summary TEXT DEFAULT ''",
                     "ALTER TABLE messages ADD COLUMN thread INTEGER DEFAULT 0",
+                    "ALTER TABLE operations ADD COLUMN folder TEXT DEFAULT ''",
                     "CREATE TABLE IF NOT EXISTS knowledge(id INTEGER PRIMARY KEY, repo TEXT, fact TEXT, files TEXT, sha TEXT, author TEXT, at INTEGER)",
                     "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))",
                     "CREATE TABLE IF NOT EXISTS retired(id INTEGER PRIMARY KEY)",
@@ -139,9 +142,9 @@ impl Db {
     }
 
     pub fn operations(&self) -> Result<Vec<Operation>> {
-        let mut s = self.0.prepare("SELECT id,name,kind,flagship,workdir,status FROM operations ORDER BY id DESC")?;
+        let mut s = self.0.prepare("SELECT id,name,kind,flagship,workdir,status,COALESCE(folder,'') FROM operations ORDER BY id DESC")?;
         let v = s.query_map([], |r| Ok(Operation { id: r.get(0)?, name: r.get(1)?, kind: r.get(2)?,
-            flagship: r.get(3)?, workdir: r.get(4)?, status: r.get(5)? }))?
+            flagship: r.get(3)?, workdir: r.get(4)?, status: r.get(5)?, folder: r.get(6)? }))?
             .collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
@@ -184,6 +187,16 @@ impl Db {
     pub fn set_operation_status(&self, id: i64, status: &str) -> Result<()> {
         self.0.execute("UPDATE operations SET status=? WHERE id=?", params![status, id])?;
         Ok(())
+    }
+
+    pub fn set_folder(&self, id: i64, folder: &str) -> Result<()> {
+        self.0.execute("UPDATE operations SET folder=? WHERE id=?", params![folder.trim(), id])?;
+        Ok(())
+    }
+
+    /// Rename a folder (or empty it with ""): every operation in it follows. Returns how many moved.
+    pub fn rename_folder(&self, from: &str, to: &str) -> Result<usize> {
+        Ok(self.0.execute("UPDATE operations SET folder=? WHERE folder=? COLLATE NOCASE", params![to.trim(), from.trim()])?)
     }
 
     pub fn rename_operation(&self, id: i64, name: &str) -> Result<()> {

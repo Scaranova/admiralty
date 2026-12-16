@@ -94,7 +94,8 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
     if app.db.lock().await.operation(op).map_err(err)?.is_none() { return Err(err("unknown operation")); }
     // Command tools belong to the ranks that command: the flagship (of the fleet or of this
     // operation) and the battleships. Escorts, destroyers and carriers report to them.
-    const COMMAND: &[&str] = &["reassign_task", "broadcast", "set_brief", "recall_ship", "close_operation", "delete_operation"];
+    const COMMAND: &[&str] = &["reassign_task", "broadcast", "set_brief", "recall_ship", "close_operation", "delete_operation",
+        "move_operation", "rename_operation", "rename_folder", "reopen_operation"];
     if COMMAND.contains(&tool.as_str()) && !matches!(me.role.as_str(), "flagship" | "battleship" | "escort-lead")
         && !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == ship) {
         return Ok(Json(json!({"error": "a command tool: ask your flagship or a battleship to do it"})));
@@ -216,12 +217,56 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "create_operation" => {
             let id = crate::open_operation(app.clone(), s(&b, "order"), b["workdir"].as_str().map(String::from), None,
                 b["name"].as_str().map(String::from), b["flagship"].as_str().map(String::from), &me.name).await.map_err(err)?;
+            let folder = s(&b, "folder").trim().to_string();
+            if !folder.is_empty() { app.db.lock().await.set_folder(id, &folder).map_err(err)?; app.emit(json!({"kind": "operations"})); }
             let name = app.db.lock().await.operation(id).map_err(err)?.map(|o| o.name).unwrap_or_default();
-            app.post(op, "system", "text", &format!("🚩 {} opened #{name}.", me.name)).await;
+            app.post(op, "system", "text", &format!("🚩 {} opened #{name}{}.", me.name,
+                if folder.is_empty() { String::new() } else { format!(" in 📁 {folder}") })).await;
             json!({"id": id, "name": name, "note": "The operation's channel name may be refined in a few seconds."})
         }
-        "list_operations" => json!(app.db.lock().await.operations().map_err(err)?.into_iter()
-            .map(|o| json!({"name": o.name, "kind": o.kind, "status": o.status})).collect::<Vec<_>>()),
+        "list_operations" => {
+            let ops = app.db.lock().await.operations().map_err(err)?;
+            let mut folders: Vec<String> = ops.iter().filter(|o| !o.folder.is_empty()).map(|o| o.folder.clone()).collect();
+            folders.sort_by_key(|f| f.to_lowercase()); folders.dedup();
+            json!({"folders": folders, "operations": ops.into_iter()
+                .map(|o| json!({"name": o.name, "kind": o.kind, "status": o.status, "folder": o.folder})).collect::<Vec<_>>()})
+        }
+        "move_operation" | "rename_operation" | "reopen_operation" => {
+            let o = find_op(&*app.db.lock().await, s(&b, "name")).filter(|o| o.kind == "op").ok_or_else(|| err("no such operation"))?;
+            let line = match tool.as_str() {
+                "move_operation" => {
+                    let f = s(&b, "folder").trim();
+                    app.db.lock().await.set_folder(o.id, f).map_err(err)?;
+                    if f.is_empty() { format!("📁 @{} took #{} out of its folder.", me.name, o.name) }
+                    else { format!("📁 @{} stored #{} in {f}.", me.name, o.name) }
+                }
+                "rename_operation" => {
+                    let n: String = s(&b, "new_name").trim().to_lowercase().chars()
+                        .map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+                    let n = n.trim_matches('-').to_string();
+                    if n.is_empty() { return Err(err("empty name")); }
+                    if find_op(&*app.db.lock().await, &n).is_some() { return Err(err("that name is taken")); }
+                    app.db.lock().await.rename_operation(o.id, &n).map_err(err)?;
+                    format!("✏️ @{} renamed #{} to #{n}.", me.name, o.name)
+                }
+                _ => {
+                    app.db.lock().await.set_operation_status(o.id, "active").map_err(err)?;
+                    format!("↩ @{} reopened #{}.", me.name, o.name)
+                }
+            };
+            app.emit(json!({"kind": "operations"}));
+            app.post(op, "system", "text", &line).await;
+            json!({"ok": true})
+        }
+        "rename_folder" => {
+            let (from, to) = (s(&b, "name").trim(), s(&b, "new_name").trim());
+            let n = app.db.lock().await.rename_folder(from, to).map_err(err)?;
+            if n == 0 { return Err(err("no operation is in that folder")); }
+            app.emit(json!({"kind": "operations"}));
+            app.post(op, "system", "text", &if to.is_empty() { format!("📁 @{} dissolved the folder {from}.", me.name) }
+                else { format!("📁 @{} renamed the folder {from} to {to}.", me.name) }).await;
+            json!({"ok": true, "moved": n})
+        }
         "read_operation" => {
             let db = app.db.lock().await;
             let o = find_op(&db, s(&b, "name")).ok_or_else(|| err("no such operation"))?;

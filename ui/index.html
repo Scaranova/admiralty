@@ -35,6 +35,9 @@ h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2
 .item{padding:5px 8px;border-radius:6px;cursor:pointer;color:var(--ink2);display:flex;gap:8px;align-items:center}
 .pill{margin-left:auto;width:8px;height:8px;border-radius:50%;background:#fff;flex:none;box-shadow:0 0 4px #fff8}
 .item.unread{color:var(--ink);font-weight:600}
+.fold .fh{font-weight:600}.fold .fh .n{margin-left:auto;font-size:11px;opacity:.6;font-weight:400}.fold .fb{margin-left:12px;border-left:1px solid var(--line);padding-left:4px}
+.item .mv{margin-left:auto;opacity:0;font-size:12px}.item:hover .mv{opacity:.7}.item .mv:hover{opacity:1}
+.fold.drop .fh,#ops.drop{outline:1px dashed var(--gold)}
 .oplink{color:#7fb2ff;cursor:pointer;background:#7fb2ff22;border-radius:4px;padding:0 3px}
 #brief{font-size:12px;color:var(--ink);white-space:pre-wrap;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--gold);border-radius:6px;padding:6px 8px}
 .task.waiting{opacity:.75}
@@ -299,8 +302,22 @@ setInterval(()=>{if(!document.hidden)gauges()},2000)
 function saveUnread(){badge();try{localStorage.setItem('admiralty-unread',JSON.stringify([...S.unread]))}catch(e){}}
 function side(){
   // Closed operations leave the list.
-  $('ops').innerHTML=S.ops.filter(o=>o.kind==='op'&&o.status!=='done')
-    .map(o=>`<div class="item ${S.cur===o.id?'on':''} ${S.unread.has(o.id)?'unread':''}" data-op="${o.id}"># ${esc(o.name)}${S.unread.has(o.id)?'<span class="pill"></span>':''}</div>`).join('')
+  // Folders first (folded unless opened), then the operations in none.
+  const live=S.ops.filter(o=>o.kind==='op'&&o.status!=='done'),open_=S.openFolders??=new Set(JSON.parse(localStorage.getItem('admiralty-folders')||'[]'))
+  const item=o=>`<div class="item ${S.cur===o.id?'on':''} ${S.unread.has(o.id)?'unread':''}" data-op="${o.id}" draggable="true"># ${esc(o.name)}${S.unread.has(o.id)?'<span class="pill"></span>':''}<span class="mv" data-mv="${o.id}" title="Store in a folder">📁</span></div>`
+  const names=[...new Set(live.filter(o=>o.folder).map(o=>o.folder))].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}))
+  $('ops').innerHTML=names.map(f=>{const in_=live.filter(o=>o.folder===f),u=in_.some(o=>S.unread.has(o.id)),on=open_.has(f)
+    return `<div class="fold" data-folder="${esc(f)}"><div class="item fh ${u?'unread':''}">${on?'▾':'▸'} 📁 ${esc(f)}${u&&!on?'<span class="pill"></span>':''}<span class="n">${in_.length}</span></div>${on?`<div class="fb">${in_.map(item).join('')}</div>`:''}</div>`}).join('')
+    +live.filter(o=>!o.folder).map(item).join('')
+  document.querySelectorAll('.fold .fh').forEach(e=>e.onclick=()=>{const f=e.parentNode.dataset.folder;open_.has(f)?open_.delete(f):open_.add(f)
+    try{localStorage.setItem('admiralty-folders',JSON.stringify([...open_]))}catch(x){};side()})
+  const move=(id,f)=>api(`/api/operations/${id}/folder`,{folder:f})
+  document.querySelectorAll('[data-mv]').forEach(e=>e.onclick=ev=>{ev.stopPropagation();const o=S.ops.find(o=>o.id===+e.dataset.mv)
+    const f=prompt(`Folder for #${o.name} (empty: none)${names.length?'\nExisting: '+names.join(', '):''}`,o.folder||'');if(f!==null)move(o.id,f.trim())})
+  document.querySelectorAll('#ops [draggable]').forEach(e=>e.ondragstart=ev=>ev.dataTransfer.setData('op',e.dataset.op))
+  const target=(el,f)=>{el.ondragover=ev=>{ev.preventDefault();ev.stopPropagation();el.classList.add('drop')};el.ondragleave=()=>el.classList.remove('drop')
+    el.ondrop=ev=>{ev.preventDefault();ev.stopPropagation();el.classList.remove('drop');const id=+ev.dataTransfer.getData('op');if(id)move(id,f(el))}}
+  document.querySelectorAll('.fold').forEach(e=>target(e,el=>el.dataset.folder));target($('ops'),()=>'')
   draw($('dms'),S.ships.map(s=>{const o=S.ops.find(o=>o.kind==='dm'&&o.flagship===s.id)
     const u=o&&S.unread.has(o.id)
     return `<div class="item ${o&&S.cur===o.id?'on':''} ${u?'unread':''}" data-dm="${s.id}" data-key="${s.id}">${pfp(s)}${s.name}<span style="margin-left:auto">${badges(s,false,true,true)}</span>${u?'<span class="pill" style="margin-left:6px"></span>':''}</div>`}).join(''))

@@ -388,6 +388,13 @@ pub async fn give_order(app: Arc<App>, op: i64, shown: &str, sent: &str, from: &
 
 /// Delete: stop the operation's ships and remove it with its conversation.
 /// Worktrees and their branches are kept: committed work is never thrown away here.
+/// The Admiral stores an operation in a folder ("" takes it out).
+async fn folder(State(app): S, Path(op): Path<i64>, Json(b): Json<Value>) -> R {
+    app.db.lock().await.set_folder(op, b["folder"].as_str().unwrap_or("")).map_err(err)?;
+    app.emit(json!({"kind": "operations"}));
+    Ok(Json(json!({"ok": true})))
+}
+
 async fn delete(State(app): S, Path(op): Path<i64>) -> R {
     remove_operation(&app, op).await.map_err(err)?;
     Ok(Json(json!({"ok": true})))
@@ -514,6 +521,7 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations/{id}/recall/{ship}", post(recall))
         .route("/api/operations/{id}/clear", post(clear))
         .route("/api/operations/{id}/delete", post(delete))
+        .route("/api/operations/{id}/folder", post(folder))
         .route("/api/operations/{id}/compact", post(compact))
         .route("/api/files/{id}", get(files::download))
         .route("/api/hub/{tool}", post(fleet::hub))
