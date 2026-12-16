@@ -21,8 +21,10 @@ async fn ship_by_name(app: &App, name: &str) -> Option<crate::db::Ship> {
 }
 
 /// The model her next order runs on, from the effort its author gave.
-fn want(app: &App, to: &crate::db::Ship, op: i64, effort: Option<String>) {
-    if let Some(e) = effort { app.wanted.lock().unwrap().insert((to.id, op), crate::models::for_effort(to, &e)); }
+/// The model and the effort of the assignee's next turn, read from an order (or a message) and its `effort` / `think`.
+fn want(app: &App, to: &crate::db::Ship, op: i64, order: &Value) {
+    if let Some(e) = crate::models::effort_of(order) { app.wanted.lock().unwrap().insert((to.id, op), crate::models::for_effort(to, &e)); }
+    if let Some(t) = crate::models::think_of(order) { app.wanted_think.lock().unwrap().insert((to.id, op), t); }
 }
 
 /// One order on the board; handed to its assignee now, or later when its prerequisites are done.
@@ -33,14 +35,15 @@ async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> R
     let effort = crate::models::effort_of(b);
     // The headline the board and the chat show; the ship receives the whole order.
     let summary = headline(s(b, "summary"), s(b, "title"));
-    let id = app.db.lock().await.add_task(op, s(b, "title"), &summary, assignee, &me.name, &after, effort.as_deref().unwrap_or("")).map_err(err)?;
+    let id = app.db.lock().await.add_task(op, s(b, "title"), &summary, assignee, &me.name, &after, effort.as_deref().unwrap_or(""),
+        crate::models::think_of(b).as_deref().unwrap_or("")).map_err(err)?;
     app.post_by(op, me.id, &format!("📋 Order {id}: {summary}{}{}",
         if assignee.is_empty() { String::new() } else { format!(" → @{assignee}") },
         if after.is_empty() { String::new() } else { format!(" (after {after})") })).await;
     if after.is_empty() {
         if let Some(to) = ship_by_name(app, assignee).await {
             if to.id != me.id && app.allow_chatter(op).await {
-                want(app, &to, op, effort);
+                want(app, &to, op, b);
                 crate::deliver(app.clone(), to, op, &me.name, &format!("Order {id} for you: {}", s(b, "title"))).await.map_err(err)?;
             }
         }
@@ -73,7 +76,7 @@ async fn release_waiting(app: &Arc<App>, op: i64) {
         app.post(op, "system", "text", &format!("▶ Order {id} released: {head}")).await;
         if let Some(to) = ship_by_name(app, t["assignee"].as_str().unwrap_or("")).await {
             let from = t["author"].as_str().unwrap_or("Admiral").to_string();
-            want(app, &to, op, crate::models::effort_of(t));
+            want(app, &to, op, t);
             let _ = crate::deliver(app.clone(), to, op, &from, &format!("Order {id} assigned to you (its prerequisites are done): {title}")).await;
         }
     }
@@ -118,7 +121,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             }
             app.turn.lock().unwrap().entry((ship, op)).or_default().1.insert(to.name.clone());
             app.post(op, &ship.to_string(), "text", &format!("→ @{}: {}", to.name, s(&b, "text"))).await;
-            want(&app, &to, op, crate::models::effort_of(&b));
+            want(&app, &to, op, &b);
             crate::deliver(app.clone(), to, op, &me.name, s(&b, "text")).await.map_err(err)?;
             json!({"ok": true})
         }
@@ -134,7 +137,8 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
                     .map(|m| m.body.chars().take(300).collect::<String>());
                 json!({"name": x.name, "class": x.class, "role": x.role, "in_operation": st.is_some(),
                        "state": st.map(|v| &v.0), "doing": st.map(|v| &v.1).filter(|d| !d.is_empty()),
-                       "shells": app.shells_line(x.id, op), "last_message": last, "workdir": wt.get(&(x.id, op))})
+                       "shells": app.shells_line(x.id, op), "last_message": last, "workdir": wt.get(&(x.id, op)),
+                       "model": app.models.lock().unwrap().get(&(x.id, op)), "think": app.thinks.lock().unwrap().get(&(x.id, op))})
             }).collect();
             json!({"operation": db.operation(op).map_err(err)?, "fleet": roster, "admiral_plan_usage": app.usage_line()})
         }
@@ -150,8 +154,8 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             let n = app.db.lock().await.reassign_task(op, i(&b, "id"), &to.name).map_err(err)?;
             if n == 0 { return Ok(Json(json!({"error": "no open order with that id"}))); }
             app.post_by(op, me.id, &format!("🔁 Order {} reassigned to @{} by @{}.", i(&b, "id"), to.name, me.name)).await;
-            let effort = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == i(&b, "id")).and_then(|t| crate::models::effort_of(&t));
-            want(&app, &to, op, effort);
+            let task = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == i(&b, "id")).unwrap_or_default();
+            want(&app, &to, op, &task);
             crate::deliver(app.clone(), to, op, &me.name, &format!("Order {} is now yours (reassigned). Check list_tasks.", i(&b, "id"))).await.map_err(err)?;
             json!({"ok": true})
         }
@@ -211,6 +215,21 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             app.state(ship, op, "waiting", "question to the Admiral");
             notify(&format!("{} — question for the Admiral", me.name), s(&b, "question"));
             json!({"ok": true, "note": "The Admiral's answer will arrive as a message. End your turn now."})
+        }
+        "set_effort" => {
+            let t = crate::models::think_of(&json!({"think": s(&b, "think")})).ok_or_else(|| err("think: low, medium, high, xhigh or max"))?;
+            // Another ship's effort is a command: the flagship's or a battleship's.
+            let who = if s(&b, "name").is_empty() || s(&b, "name").eq_ignore_ascii_case(&me.name) { me.clone() } else {
+                if !matches!(me.role.as_str(), "flagship" | "battleship" | "escort-lead")
+                    && !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == me.id) {
+                    return Ok(Json(json!({"error": "only the flagship and the battleships set another ship's effort"})));
+                }
+                ship_by_name(&app, s(&b, "name")).await.ok_or_else(|| err("no such ship"))?
+            };
+            app.wanted_think.lock().unwrap().insert((who.id, op), t.clone());
+            if who.id != me.id { app.post_by(op, me.id, &format!("🎚 @{} sets @{}'s effort to {t}.", me.name, who.name)).await; }
+            json!({"ok": true, "note": format!("{} thinks at {t} from {} next turn", who.name, if who.id == me.id { "your" } else { "her" }),
+                   "admiral_plan_usage": app.usage_line()})
         }
         "checkpoint" => return crate::review::checkpoint(app, me, op, s(&b, "summary")).await,
         "request_review" => return crate::review::request_review(app, me, op, s(&b, "summary"), s(&b, "tests")).await,
@@ -325,7 +344,7 @@ pub async fn admiral_task(State(app): S, Path((op, id)): Path<(i64, i64)>, Json(
         let task = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == id).unwrap_or_default();
         app.post(op, "system", "text", &format!("🔁 Order {id} reassigned to @{} by the Admiral.", to.name)).await;
         if task["status"] == "open" {
-            want(&app, &to, op, crate::models::effort_of(&task));
+            want(&app, &to, op, &task);
             crate::deliver(app.clone(), to, op, "Admiral", &format!("Order {id} is now yours: {}", task["title"].as_str().unwrap_or(""))).await.map_err(err)?;
         }
     } else if b["done"] == true {

@@ -28,18 +28,22 @@ fn tools() -> Value {
     let summary = || json!({"type": "string", "description": "headline of the order for the board, at most 8 words (e.g. \"Fix the login redirect\")"});
     let effort = || json!({"type": "string", "enum": crate::models::EFFORTS,
         "description": "model the order is worked on: light = Haiku (lookups, renames, mechanical edits), standard = Sonnet (ordinary code, tests), deep = Opus or the ship's own top model (design, hard bugs). Omit for the ship's own model."});
+    let think = || json!({"type": "string", "enum": crate::models::THINKS,
+        "description": "how hard the assignee thinks, apart from the model: low = fast (mechanical, obvious), medium = ordinary, high = careful (subtle logic, reviews), xhigh/max = the hardest bugs, proofs, security. Omit to follow effort (light→low, standard→medium, deep→high)."});
     json!([
         {"name": "send_message", "description": "Send a message to another ship of the fleet (by name) in this operation; she joins it if needed and receives it as an order or report. Use for handoffs, questions, results. No small talk.",
-         "inputSchema": s(json!({"to": {"type": "string"}, "text": {"type": "string"}, "effort": effort()}), &["to", "text"])},
+         "inputSchema": s(json!({"to": {"type": "string"}, "text": {"type": "string"}, "effort": effort(), "think": think()}), &["to", "text"])},
+        {"name": "set_effort", "description": "Set how hard a ship thinks from her next turn on (low, medium, high, xhigh, max): yourself by default; another ship (name) if you are the flagship or a battleship. Lower it for routine work or when the Admiral's plan usage runs high (see fleet_status), raise it before subtle work. An order's think overrides it.",
+         "inputSchema": s(json!({"think": think(), "name": {"type": "string", "description": "another ship's name; omit for yourself"}}), &["think"])},
         {"name": "fleet_status", "description": "Ships in this operation, their state and working directory (worktree), and the whole fleet roster.",
          "inputSchema": s(json!({}), &[])},
         {"name": "post_task", "description": "Add an order to this operation's board, optionally assigned to a ship (she is told). With `after` (order ids) it waits and is handed over automatically when those are done.",
          "inputSchema": s(json!({"title": {"type": "string", "description": "the whole order, as the ship must receive it"}, "summary": summary(),
-                                 "assignee": {"type": "string"}, "effort": effort(),
+                                 "assignee": {"type": "string"}, "effort": effort(), "think": think(),
                                  "after": {"type": "array", "items": {"type": "integer"}}}), &["title", "summary"])},
         {"name": "post_tasks", "description": "Post several orders at once (each with title, assignee, optional after): one call to dispatch a whole plan. Prefer it over several post_task.",
          "inputSchema": s(json!({"tasks": {"type": "array", "items": {"type": "object", "properties": {
-             "title": {"type": "string"}, "summary": summary(), "assignee": {"type": "string"}, "effort": effort(), "after": {"type": "array", "items": {"type": "integer"}}},
+             "title": {"type": "string"}, "summary": summary(), "assignee": {"type": "string"}, "effort": effort(), "think": think(), "after": {"type": "array", "items": {"type": "integer"}}},
              "required": ["title", "summary"]}}}), &["tasks"])},
         {"name": "reassign_task", "description": "Give an open order to another ship (she is told).",
          "inputSchema": s(json!({"id": {"type": "integer"}, "assignee": {"type": "string"}}), &["id", "assignee"])},

@@ -34,6 +34,11 @@ a web UI, and an optional desktop window.
 - `request_review`: before a ship reports her work done, her branch goes through four read-only review passes
   (security, correctness, load, project rules), each in a fresh Claude Code process, then a fifth pass tries to
   disprove every finding. A failed pass is reported as not covered, never as clean.
+- **Effort per order and per ship**: besides the model (effort light/standard/deep), an order or a message can carry
+  `think` — how hard the assignee thinks (Claude Code's `--effort`: low, medium, high, xhigh, max). By default it
+  follows the effort (light→low, standard→medium, deep→high). A ship tunes her own with `set_effort`; the flagship and
+  the battleships tune the others', watching each ship's model and effort and the Admiral's plan usage in
+  `fleet_status`. A running session switches with `/effort`, no restart. The stage card and the order board show it.
 - **Live portraits** (🎭): the stage portraits are puppets. The picture is cut into strips that move on their own: the
   head sways, leans toward the cursor and nods, the chest breathes. Eyelids blink over the painting, the mouth moves
   while a message arrives, and a finished order or a proven fix makes her smile and blush. A state without its own

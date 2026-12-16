@@ -41,6 +41,12 @@ folder, options in this order: the existing folder that fits best, a new folder 
 then pass his choice as folder. \
 Give every order you post or send an effort, which picks the model it is worked on (the ship keeps her role): \
 light for lookups, renames and mechanical edits, standard for ordinary code and tests, deep for design and hard bugs. \
+Add think (how hard she thinks, apart from the model) when speed or precision matters more than the effort says: \
+low when it must be fast and is obvious, high or xhigh when a mistake would be costly (subtle logic, reviews, security, \
+data migrations), max only for the hardest problem. Manage your own the same way with set_effort: lower it for a run of \
+routine steps, raise it before delicate work. The flagship and the battleships also set other ships' effort \
+(set_effort with name) and watch fleet_status (each ship's model and effort, the Admiral's plan usage): when the usage \
+climbs past about 70 % of the 5-hour window, keep high efforts for what truly needs them. \
 Knowledge: before exploring a repository, call recall; after learning something the others would need (where a thing \
 lives, how to build or test, a trap), call remember with the files it rests on. \
 Chain dependent orders with post_task after=[ids] instead of waiting and re-sending. \
@@ -125,19 +131,32 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
         (None, Some(c)) if text.contains("] Report:") => c.clone(),
         _ => ship.model.clone(),
     };
+    // The effort: the order's, else the one she set herself; nothing asked leaves it where it is.
+    // A report keeps the effort for the next real order: it must not use it up.
+    let think = if text.contains("] Report:") { None } else { app.wanted_think.lock().unwrap().remove(&key) };
+    let cur_think = app.thinks.lock().unwrap().get(&key).cloned();
     let existing = app.procs.lock().await.get(&key).cloned();
     let tx = match existing {
         Some(tx) if !tx.is_closed() => {
+            // Claude Code answers /model and /effort with a turn of its own, which is not hers: see `switching`.
+            let switch = |cmd: String| {
+                *app.switching.lock().unwrap().entry(key).or_default() += 1;
+                json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": cmd}]}}).to_string()
+            };
             if current.as_deref() != Some(target.as_str()) {
-                // Claude Code answers /model with a turn of its own, which is not hers: see `switching`.
-                app.switching.lock().unwrap().insert(key);
-                let cmd = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": format!("/model {target}")}]}});
-                tx.send(cmd.to_string()).await?;
+                tx.send(switch(format!("/model {target}"))).await?;
                 app.set_model(key, &target);
+            }
+            if let Some(t) = think.filter(|t| cur_think.as_deref() != Some(t.as_str())) {
+                tx.send(switch(format!("/effort {t}"))).await?;
+                app.set_think(key, &t);
             }
             tx
         }
-        _ => spawn(app.clone(), Ship { model: target, ..ship.clone() }, op).await?,
+        _ => {
+            if let Some(t) = think.or(cur_think) { app.set_think(key, &t); }
+            spawn(app.clone(), Ship { model: target, ..ship.clone() }, op).await?
+        }
     };
     let line = json!({"type": "user", "message": {"role": "user",
         "content": [{"type": "text", "text": text}]}});
@@ -168,6 +187,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
               "--mcp-config", &mcp, "--strict-mcp-config", "--allowedTools", "mcp__admiralty__*",
               "--permission-prompt-tool", "mcp__admiralty__approve",
               "--append-system-prompt", &prompt]);
+    if let Some(t) = app.thinks.lock().unwrap().get(&(ship.id, op)) { cmd.args(["--effort", t]); }
     if let Some(sid) = &resume { cmd.args(["--resume", sid]); }
     // Inherited by everything she starts: shells that outlive her turn are found by it.
     cmd.env(crate::shells::MARK, crate::shells::mark(ship.id, op));
@@ -250,7 +270,10 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 }
             }
         }
-        Some("result") if app.switching.lock().unwrap().remove(&(ship.id, op)) => {}
+        Some("result") if {
+            let mut sw = app.switching.lock().unwrap();
+            match sw.get_mut(&(ship.id, op)) { Some(n) if *n > 1 => { *n -= 1; true } Some(_) => { sw.remove(&(ship.id, op)); true } None => false }
+        } => {}
         Some("result") => {
             app.orders.lock().unwrap().remove(&(ship.id, op));
             app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));

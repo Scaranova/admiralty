@@ -4,6 +4,7 @@
 //!   admiralty serve      daemon only
 //!   admiralty window     window on a running daemon
 //!   admiralty mcp S O    hub MCP server for ship S in operation O (spawned by the daemon)
+#![recursion_limit = "256"]
 
 mod agent;
 mod commands;
@@ -86,7 +87,10 @@ pub struct App {
     /// The thread each ship's current turn belongs to (see `post`).
     pub threads: std::sync::Mutex<HashMap<Key, i64>>,
     pub wanted: std::sync::Mutex<HashMap<Key, String>>,
-    pub switching: std::sync::Mutex<std::collections::HashSet<Key>>,
+    pub switching: std::sync::Mutex<HashMap<Key, u32>>,
+    /// The effort (--effort) wanted for a ship's next turn, and the one her session runs at.
+    pub wanted_think: std::sync::Mutex<HashMap<Key, String>>,
+    pub thinks: std::sync::Mutex<HashMap<Key, String>>,
     /// Required on /api/hub: only the hub processes of this daemon's ships know it.
     pub hub_key: String,
     pub home: String,
@@ -119,6 +123,11 @@ pub fn notify(title: &str, body: &str) {
 
 impl App {
     pub fn emit(&self, v: Value) { let _ = self.events.send(v.to_string()); }
+
+    pub fn set_think(&self, key: Key, think: &str) {
+        self.thinks.lock().unwrap().insert(key, think.to_string());
+        self.emit(json!({"kind": "think", "ship": key.0, "op": key.1, "think": think}));
+    }
 
     pub fn set_model(&self, key: Key, model: &str) {
         self.models.lock().unwrap().insert(key, model.to_string());
@@ -245,7 +254,7 @@ async fn snapshot(State(app): S) -> R {
     let briefs: HashMap<String, String> = db.operations().map_err(err)?.into_iter()
         .filter_map(|o| db.brief(o.id).ok().filter(|b| !b.is_empty()).map(|b| (o.id.to_string(), b))).collect();
     Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?, "briefs": briefs,
-                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "models": app.models.lock().unwrap().iter().map(|((s, o), m)| json!({"ship": s, "op": o, "model": m})).collect::<Vec<_>>(), "shells": app.running(), "tokens": app.tokens_snapshot()})))
+                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "thinks": app.thinks.lock().unwrap().iter().map(|((s, o), t)| json!({"ship": s, "op": o, "think": t})).collect::<Vec<_>>(), "models": app.models.lock().unwrap().iter().map(|((s, o), m)| json!({"ship": s, "op": o, "model": m})).collect::<Vec<_>>(), "shells": app.running(), "tokens": app.tokens_snapshot()})))
 }
 
 /// Asks the plan usage with the cheapest possible call (Haiku, one word, no tools, no MCP).
@@ -504,7 +513,7 @@ async fn serve() -> anyhow::Result<()> {
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), switching: Default::default(), home,
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), switching: Default::default(), wanted_think: Default::default(), thinks: Default::default(), home,
     });
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
