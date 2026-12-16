@@ -132,7 +132,7 @@ main{position:relative}
 .tk.done{opacity:.6;cursor:default}.tk .n{color:var(--ink2);font-size:11px}
 .tk .m{font-size:11px;color:var(--ink2);display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:5px}
 .tk select{font-size:11px;padding:1px 2px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;color-scheme:dark}.tk select option{background:var(--panel);color:var(--ink)}
-.tk .hd{font-weight:600}.tk .full{font-size:12px;color:var(--ink2);margin-top:3px;white-space:pre-wrap}.tk .full summary{cursor:pointer;font-size:11px}
+.tk{cursor:pointer;padding:5px 8px;margin:4px 0}.tk .l1{display:flex;gap:6px;align-items:baseline;min-width:0}.tk .hd{font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tk .who{font-size:11px;color:var(--c);flex:none}.tk.on .hd{white-space:normal}.tk .dg{font-size:12px;color:var(--ink);margin-top:4px;opacity:.85}.tk .full{font-size:12px;color:var(--ink2);margin-top:3px;white-space:pre-wrap}.tk .full summary{cursor:pointer;font-size:11px}
 .tk .ef{border:1px solid var(--line);border-radius:9px;padding:0 6px}.tk .note{font-size:11px;color:var(--ink2);margin-top:3px;white-space:pre-wrap}
 #menu{display:none}
 /* Phone: the lists slide in from the left, the crew becomes a strip above the chat. */
@@ -340,17 +340,25 @@ function stage(){typing();const dm=!!(S.pendingDm||op()?.kind==='dm'),ships=pres
   document.querySelectorAll('[data-recall]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/recall/${b.dataset.recall}`,{}))}
 // The order board.
 const EFFORT={light:'Haiku',standard:'Sonnet',deep:'Opus'}
-const head=t=>{const x=(t.summary||'').trim()||t.title.trim().split(/\n|:|\. /)[0].trim();return x.length>80?x.slice(0,79).trimEnd()+'…':x}
+const shortHex=x=>x.replace(/\b([0-9a-f]{8})[0-9a-f]{12,}\b/gi,'$1…')
+const head=t=>{const x=shortHex((t.summary||'').trim()||t.title.trim().split(/\n|:|\. /)[0].trim());return x.length>80?x.slice(0,79).trimEnd()+'…':x}
+// A digest of a text: its first two sentences, at most 200 characters, without what the headline already says.
+const digest=(x,h)=>{let t=shortHex(String(x||'').replace(/\s+/g,' ').trim());if(h&&t.startsWith(h))t=t.slice(h.length).replace(/^[\s:.,;—-]+/,'')
+  const m=t.match(/^(.+?[.!?])(\s+.+?[.!?])?(\s|$)/);t=m?(m[1]+(m[2]||'')):t;return t.length>200?t.slice(0,199).trimEnd()+'…':t}
 const COLS=[['waiting','Waiting'],['open','Open'],['under','Under way'],['done','Done']]
 async function board(fetchIt){if(!S.board||!S.cur)return;if(fetchIt)S.tasks=await api(`/api/operations/${S.cur}/tasks`)
   const col=t=>t.status==='open'&&['thinking','working'].includes(stOf(S.ships.find(x=>x.name===t.assignee)?.id,S.cur).state)?'under':t.status
   const sel=t=>`<select data-re="${t.id}" title="Reassign">${S.ships.map(x=>`<option${x.name===t.assignee?' selected':''}>${esc(x.name)}</option>`).join('')}</select>`
-  const card=t=>{const a=S.ships.find(x=>x.name===t.assignee);return `<div class="tk ${t.status==='done'?'done':''}" ${t.status==='done'?'':`draggable="true" data-tk="${t.id}"`} style="--c:${a?.color||'#58a6ff'}">
-    <span class="n">#${t.id}</span> <b class="hd">${esc(head(t))}</b>${head(t)!==t.title.trim()?`<details class="full"><summary>details</summary>${esc(t.title)}</details>`:''}<div class="m">${t.status==='done'?'@'+esc(t.assignee||'—'):sel(t)}${t.effort?`<span class="ef" title="Worked on ${EFFORT[t.effort]}">${esc(t.effort)}</span>`:''}${t.after?`<span title="Starts after these orders">after ${esc(t.after)}</span>`:''}<span>by ${esc(t.author)}</span></div>
-    ${t.note?`<div class="note">${esc(t.note.length>160?t.note.slice(0,160)+'…':t.note)}</div>`:''}</div>`}
+  // Folded: one line. Unfolded: a few lines, still a digest; the whole text stays in the tooltip.
+  const card=t=>{const a=S.ships.find(x=>x.name===t.assignee),on=S.unfold?.has(t.id),d=t.status==='done'
+    return `<div class="tk${d?' done':''}${on?' on':''}" data-id="${t.id}" ${d?'':`draggable="true" data-tk="${t.id}"`} style="--c:${a?.color||'#58a6ff'}" title="${esc(t.title)}">
+    <div class="l1"><span class="n">#${t.id}</span><b class="hd">${esc(head(t))}</b><span class="who">${esc(t.assignee||'—')}</span></div>
+    ${on?`${digest(t.title,head(t))?`<div class="dg">${esc(digest(t.title,head(t)))}</div>`:''}${t.note?`<div class="note">↳ ${esc(digest(t.note,''))}</div>`:''}
+    <div class="m">${d?'':sel(t)}${t.effort?`<span class="ef" title="Worked on ${EFFORT[t.effort]}">${esc(t.effort)}</span>`:''}${t.after?`<span title="Starts after these orders">after ${esc(t.after)}</span>`:''}<span>by ${esc(t.author)}</span></div>`:''}</div>`}
   const by=Object.fromEntries(COLS.map(([k])=>[k,[]]));(S.tasks||[]).forEach(t=>(by[col(t)]||by.open).push(t))
   draw($('board'),COLS.map(([k,l])=>`<div class="col" data-col="${k}" data-key="${k}"><h3>${l}<i>${by[k].length}</i></h3>${(k==='done'?by[k].slice().reverse():by[k]).map(card).join('')||'<div class="n" style="font-size:12px;color:var(--ink2)">—</div>'}</div>`).join(''))
   $('board').querySelectorAll('[data-re]').forEach(x=>x.onchange=()=>api(`/api/operations/${S.cur}/tasks/${x.dataset.re}`,{assignee:x.value}).catch(()=>board(true)))
+  $('board').querySelectorAll('.tk').forEach(x=>x.onclick=e=>{if(e.target.closest('select'))return;const id=+x.dataset.id,u=S.unfold??=new Set();u.has(id)?u.delete(id):u.add(id);board()})
   $('board').querySelectorAll('[data-tk]').forEach(x=>x.ondragstart=e=>e.dataTransfer.setData('text/plain',x.dataset.tk))
   const done=$('board').querySelector('[data-col="done"]')
   done.ondragover=e=>{e.preventDefault();done.classList.add('over')};done.ondragleave=()=>done.classList.remove('over')
