@@ -124,7 +124,7 @@ mod tests {
     use super::*;
 
     fn m(id: i64, author: &str, kind: &str, body: &str) -> Message {
-        Message { id, op: 1, author: author.into(), kind: kind.into(), body: body.into(), at: 0 }
+        Message { id, op: 1, author: author.into(), kind: kind.into(), body: body.into(), at: 0, thread: 0 }
     }
     fn ids(v: Vec<&Message>) -> Vec<i64> { v.iter().map(|m| m.id).collect() }
 

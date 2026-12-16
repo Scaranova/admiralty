@@ -150,6 +150,10 @@ main{position:relative}
   #board{grid-template-columns:1fr}
   textarea{font-size:16px}  /* below 16px, phones zoom on focus */
 }
+/* Compact mode: the answers to an order fold under it. */
+.thr{margin:2px 0 8px 44px}.thr .ts{cursor:pointer;font-size:12px;color:var(--ink2);display:inline-flex;gap:6px;align-items:center;padding:2px 8px;border:1px solid var(--line);border-radius:10px;background:rgba(22,29,44,.6);user-select:none}
+.thr .ts:hover{color:var(--ink);border-color:var(--gold)}.thr .tb{border-left:2px solid var(--line);margin:6px 0 0 6px;padding-left:10px}
+#thrbtn.on,#boardbtn.on{border-color:var(--gold);color:var(--gold)}
 </style>
 </head>
 <body>
@@ -166,7 +170,7 @@ main{position:relative}
   <p id="wg" hidden style="font-size:10px;color:var(--ink2);margin-top:20px">Class icons: World of Warships © Wargaming. This work is unofficial and is not endorsed by Wargaming.</p>
 </aside>
 <main>
-  <header><button class="ghost" id="menu" title="Operations">☰</button><span id="title">Naval base — awaiting orders</span><span id="tools" hidden style="float:right;display:flex;gap:6px"><button class="ghost" id="boardbtn" title="The orders of this operation, by state">📋 Orders</button><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays">🗜 Compact</button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context">🧹 Clear</button><button class="ghost" id="del" title="Delete this channel">🗑 Delete</button></span></header>
+  <header><button class="ghost" id="menu" title="Operations">☰</button><span id="title">Naval base — awaiting orders</span><span id="tools" hidden style="float:right;display:flex;gap:6px"><button class="ghost" id="thrbtn" title="Compact mode: the answers to an order fold under it">🧵 Threads</button><button class="ghost" id="boardbtn" title="The orders of this operation, by state">📋 Orders</button><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays">🗜 Compact</button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context">🧹 Clear</button><button class="ghost" id="del" title="Delete this channel">🗑 Delete</button></span></header>
   <div id="paused" hidden><span></span><button>▶ Resume</button></div>
   <div id="wdbar">Home port <input id="wd"></div>
   <div id="pane"><div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div><div id="stage"></div><div id="board" hidden></div></div>
@@ -378,6 +382,19 @@ function refresh(){stage();side();board();$('boardbtn').hidden=op()?.kind!=='op'
 // Tool activity folds into one collapsed line per ship between two messages.
 const actSummary=(g,last)=>{const n=g.querySelectorAll('.act').length
   return `⚙ ${esc(ship(g.dataset.ship)?.name||'')} · ${n} action${n>1?'s':''} · ${esc(last)}`}
+// Compact mode: a message of a thread goes under the order that opened it, if that order is on screen.
+function place(m,l){const root=S.compact&&m.thread&&l.querySelector(`.msg[data-id="${m.thread}"]`)
+  if(!root)return addToLog(m,l)
+  let t=l.querySelector(`.thr[data-thr="${m.thread}"]`)
+  if(!t){root.insertAdjacentHTML('afterend',`<div class="thr" data-thr="${m.thread}"><div class="ts"></div><div class="tb" hidden></div></div>`);t=root.nextElementSibling
+    t.querySelector('.ts').onclick=()=>{const o=S.openThr??=new Set(),id=m.thread;o.has(id)?o.delete(id):o.add(id);t.querySelector('.tb').hidden=!o.has(id);thrSum(t);if(o.has(id))t.scrollIntoView({block:'nearest',behavior:'smooth'})}}
+  const tb=t.querySelector('.tb');tb.hidden=!S.openThr?.has(m.thread);addToLog(m,tb);thrSum(t)}
+function thrSum(t){const tb=t.querySelector('.tb'),msgs=[...tb.querySelectorAll(':scope>.msg')],acts=tb.querySelectorAll('.act').length
+  const who=[...new Set(msgs.map(x=>x.querySelector('.who')?.textContent).filter(Boolean))]
+  t.querySelector('.ts').innerHTML=`${tb.hidden?'▸':'▾'} ${msgs.length} answer${msgs.length===1?'':'s'}${who.length?' · '+who.map(n=>mention(n)||esc(n)).join(' '):''}${acts?` · ${acts} action${acts>1?'s':''}`:''}`}
+function relog(){const l=$('log');l.innerHTML='';S.msgs.forEach(m=>place(m,l))}
+$('thrbtn').onclick=()=>{S.compact=!S.compact;try{localStorage.setItem('admiralty-threads',S.compact?'1':'')}catch(e){};$('thrbtn').classList.toggle('on',S.compact);relog()}
+try{S.compact=!!localStorage.getItem('admiralty-threads');$('thrbtn').classList.toggle('on',S.compact)}catch(e){}
 function addToLog(m,box){
   if(m.kind!=='activity'){box.insertAdjacentHTML('beforeend',render(m));return}
   // Two ships acting in turn keep one line each, until a message comes between.
@@ -459,7 +476,7 @@ document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if
   if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1',always:b.dataset.always==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
 async function open(id){S.cur=id;document.body.classList.remove('nav');if(S.board)board(true);S.pendingDm=null;S.unread.delete(id);saveUnread();const o=op();$('title').textContent=o.kind==='dm'?'Direct line — '+ship(o.flagship).name:'# '+o.name
-  S.msgs=await api(`/api/operations/${id}/messages`);$('log').innerHTML='';S.msgs.forEach(m=>addToLog(m,$('log')));refresh();$('log').scrollTop=1e9}
+  S.msgs=await api(`/api/operations/${id}/messages`);relog();refresh();$('log').scrollTop=1e9}
 $('uref').onclick=e=>{e.stopPropagation();$('uat').textContent='…';api('/api/usage/refresh',{})}
 function fold(open){$('usage').classList.toggle('open',open);$('utog').setAttribute('aria-expanded',open);try{localStorage.setItem('admiralty-gauges',open?1:'')}catch(e){};gauges()}
 const toggle=()=>fold(!$('usage').classList.contains('open'))
@@ -523,7 +540,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
     if(v.kind==='message'&&v.message.op!==S.cur&&v.message.author!=='admiral'&&v.message.kind!=='activity'){S.unread.add(v.message.op);saveUnread();side()}
     if(v.kind==='brief')load()
     if(v.kind==='message'&&v.message.op===S.cur){const l=$('log'),end=v.message.author==='admiral'||l.scrollHeight-l.scrollTop-l.clientHeight<80
-      S.msgs.push(v.message);addToLog(v.message,l);if(end)l.scrollTop=1e9  // an older passage being read stays in place
+      S.msgs.push(v.message);place(v.message,l);if(end)l.scrollTop=1e9  // an older passage being read stays in place
       stage()}}}
 document.getElementById('logo').insertAdjacentHTML('afterbegin',KIKU)
 try{if(localStorage.getItem('admiralty-gauges'))fold(true)}catch(e){}

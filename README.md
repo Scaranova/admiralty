@@ -34,6 +34,9 @@ a web UI, and an optional desktop window.
 - `request_review`: before a ship reports her work done, her branch goes through four read-only review passes
   (security, correctness, load, project rules), each in a fresh Claude Code process, then a fifth pass tries to
   disprove every finding. A failed pass is reported as not covered, never as clean.
+- **Threads** (🧵, compact mode): everything said for one of the Admiral's orders (the flagship's answer, her
+  orders to other ships, their replies and reports) folds under the first answer. Folded, it shows the number of
+  answers and who answered; a click unfolds it. Questions and permission requests stay in the main line.
 - **Order board** (📋 Orders): the operation's orders in Waiting / Open / Under way / Done columns, with their
   assignee, effort and dependencies. Reassign an order from its card; drop it on Done to close it.
 - **A model per order, not per ship**: whoever posts an order gives an effort (`light` → Haiku, `standard` → Sonnet,

@@ -83,6 +83,8 @@ pub struct App {
     /// The model each ship's session runs on now, the one asked for her next order, and the sessions
     /// whose next turn is the answer to a /model line.
     pub models: std::sync::Mutex<HashMap<Key, String>>,
+    /// The thread each ship's current turn belongs to (see `post`).
+    pub threads: std::sync::Mutex<HashMap<Key, i64>>,
     pub wanted: std::sync::Mutex<HashMap<Key, String>>,
     pub switching: std::sync::Mutex<std::collections::HashSet<Key>>,
     /// Required on /api/hub: only the hub processes of this daemon's ships know it.
@@ -173,14 +175,28 @@ impl App {
     pub async fn post(&self, op: i64, author: &str, kind: &str, body: &str) {
         // Order board lines: the page's board follows.
         if author == "system" && ["📋", "✅", "▶ Order", "🔁"].iter().any(|p| body.starts_with(p)) { self.emit(json!({"kind": "tasks", "op": op})); }
-        if let Ok(m) = self.db.lock().await.add_message(op, author, kind, body, now()) {
+        // A ship's message joins the thread of her current order; the first one of a turn the Admiral
+        // started opens a thread. Questions and permission requests stay out: they wait for the Admiral.
+        let ship = author.parse::<i64>().ok().filter(|_| !["question", "permission"].contains(&kind));
+        let thread = ship.and_then(|s| self.threads.lock().unwrap().get(&(s, op)).copied()).unwrap_or(0);
+        if let Ok(m) = self.db.lock().await.add_message(op, author, kind, body, now(), thread) {
+            if let (Some(s), 0, "text") = (ship, thread, kind) { self.threads.lock().unwrap().insert((s, op), m.id); }
+            self.emit(json!({"kind": "message", "message": m}));
+        }
+    }
+
+    /// A line of the daemon's about something a ship did: in her thread, if she is in one.
+    pub async fn post_by(&self, op: i64, ship: i64, body: &str) {
+        if body.starts_with(['📋', '✅', '🔁']) { self.emit(json!({"kind": "tasks", "op": op})); }
+        let thread = self.threads.lock().unwrap().get(&(ship, op)).copied().unwrap_or(0);
+        if let Ok(m) = self.db.lock().await.add_message(op, "system", "text", body, now(), thread) {
             self.emit(json!({"kind": "message", "message": m}));
         }
     }
 
     /// The answer of a one-shot officer, shown under a ship's name.
     pub async fn post_aside(&self, op: i64, ship: i64, body: &str) {
-        if let Ok(m) = self.db.lock().await.add_message(op, &ship.to_string(), "text", body, now()) {
+        if let Ok(m) = self.db.lock().await.add_message(op, &ship.to_string(), "text", body, now(), 0) {
             self.asides.lock().unwrap().insert(m.id);
             self.emit(json!({"kind": "message", "message": m}));
         }
@@ -481,7 +497,7 @@ async fn serve() -> anyhow::Result<()> {
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), wanted: Default::default(), switching: Default::default(), home,
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), switching: Default::default(), home,
     });
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));

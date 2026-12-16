@@ -34,6 +34,8 @@ pub struct Message {
     pub kind: String,   // "text", "activity", "permission", "question" or "file"
     pub body: String,
     pub at: i64,
+    /// The message that opened its thread (an order of the flagship's), 0 when it opens one or stands alone.
+    pub thread: i64,
 }
 
 pub struct Db(Connection);
@@ -91,6 +93,7 @@ impl Db {
                     "ALTER TABLE tasks ADD COLUMN after TEXT DEFAULT ''",
                     "ALTER TABLE tasks ADD COLUMN effort TEXT DEFAULT ''",
                     "ALTER TABLE tasks ADD COLUMN summary TEXT DEFAULT ''",
+                    "ALTER TABLE messages ADD COLUMN thread INTEGER DEFAULT 0",
                     "CREATE TABLE IF NOT EXISTS knowledge(id INTEGER PRIMARY KEY, repo TEXT, fact TEXT, files TEXT, sha TEXT, author TEXT, at INTEGER)",
                     "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))",
                     "CREATE TABLE IF NOT EXISTS retired(id INTEGER PRIMARY KEY)",
@@ -188,17 +191,17 @@ impl Db {
         Ok(())
     }
 
-    pub fn add_message(&self, op: i64, author: &str, kind: &str, body: &str, at: i64) -> Result<Message> {
-        self.0.execute("INSERT INTO messages(op,author,kind,body,at) VALUES(?,?,?,?,?)",
-                       params![op, author, kind, body, at])?;
+    pub fn add_message(&self, op: i64, author: &str, kind: &str, body: &str, at: i64, thread: i64) -> Result<Message> {
+        self.0.execute("INSERT INTO messages(op,author,kind,body,at,thread) VALUES(?,?,?,?,?,?)",
+                       params![op, author, kind, body, at, thread])?;
         Ok(Message { id: self.0.last_insert_rowid(), op, author: author.into(), kind: kind.into(),
-                     body: body.into(), at })
+                     body: body.into(), at, thread })
     }
 
     pub fn messages(&self, op: i64) -> Result<Vec<Message>> {
-        let mut s = self.0.prepare("SELECT id,op,author,kind,body,at FROM messages WHERE op=? ORDER BY id")?;
+        let mut s = self.0.prepare("SELECT id,op,author,kind,body,at,COALESCE(thread,0) FROM messages WHERE op=? ORDER BY id")?;
         let v = s.query_map([op], |r| Ok(Message { id: r.get(0)?, op: r.get(1)?, author: r.get(2)?,
-            kind: r.get(3)?, body: r.get(4)?, at: r.get(5)? }))?
+            kind: r.get(3)?, body: r.get(4)?, at: r.get(5)?, thread: r.get(6)? }))?
             .collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
@@ -310,8 +313,8 @@ impl Db {
     }
 
     pub fn message(&self, id: i64) -> Result<Option<Message>> {
-        Ok(self.0.query_row("SELECT id,op,author,kind,body,at FROM messages WHERE id=?", [id], |r| Ok(Message {
-            id: r.get(0)?, op: r.get(1)?, author: r.get(2)?, kind: r.get(3)?, body: r.get(4)?, at: r.get(5)? })).optional()?)
+        Ok(self.0.query_row("SELECT id,op,author,kind,body,at,COALESCE(thread,0) FROM messages WHERE id=?", [id], |r| Ok(Message {
+            id: r.get(0)?, op: r.get(1)?, author: r.get(2)?, kind: r.get(3)?, body: r.get(4)?, at: r.get(5)?, thread: r.get(6)? })).optional()?)
     }
 
     pub fn update_message(&self, id: i64, body: &str) -> Result<()> {
@@ -345,7 +348,7 @@ mod tests {
     #[test]
     fn a_restart_expires_unanswered_permissions() {
         let db = Db::open(":memory:").unwrap();
-        let m = db.add_message(1, "3", "permission", r#"{"id":5,"status":"pending"}"#, 0).unwrap();
+        let m = db.add_message(1, "3", "permission", r#"{"id":5,"status":"pending"}"#, 0, 0).unwrap();
         db.expire_permissions().unwrap();
         assert!(db.message(m.id).unwrap().unwrap().body.contains("expired"));
     }

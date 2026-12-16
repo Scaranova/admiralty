@@ -84,6 +84,15 @@ pub fn command(app: Arc<App>, ship: Ship, op: i64, cmd: &str)
 }
 
 pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) -> anyhow::Result<()> {
+    // Threads: an order of the Admiral's starts a new one; a ship's message carries hers along.
+    if from == "Admiral" { app.threads.lock().unwrap().remove(&(ship.id, op)); }
+    else {
+        let sender = app.db.lock().await.ships()?.into_iter().find(|s| s.name == from).map(|s| s.id);
+        let t = sender.and_then(|s| app.threads.lock().unwrap().get(&(s, op)).copied());
+        // No thread on the sender's side: hers from an older turn must not catch this answer.
+        match t { Some(t) => { app.threads.lock().unwrap().insert((ship.id, op), t); }
+                  None => { app.threads.lock().unwrap().remove(&(ship.id, op)); } }
+    }
     if app.queued(ship.id, op, from, text).await? { return Ok(()); }
     // A report is an answer, not an order: answering it back would start a ping-pong.
     let reply_to = if text.starts_with("Report:") { "" } else { from };

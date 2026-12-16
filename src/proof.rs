@@ -43,7 +43,7 @@ pub async fn prove(app: Arc<App>, me: Ship, op: i64, b: &Value) -> anyhow::Resul
         (Err(e), _) | (_, Err(e)) => return Ok(json!({"error": format!("{e}. red = the commit with the test but without the fix, green = with the fix")})),
     };
     if red == green { return Ok(json!({"error": "red and green are the same commit"})); }
-    app.post(op, "system", "text", &format!("🧪 @{} asks for proof: `{test}` must fail on {} and pass on {}.", me.name, &red[..8], &green[..8])).await;
+    app.post_by(op, me.id, &format!("🧪 @{} asks for proof: `{test}` must fail on {} and pass on {}.", me.name, &red[..8], &green[..8])).await;
     tokio::spawn(async move {
         let before = run(&app, me.id, op, &dir, &red, &test).await;
         let after = run(&app, me.id, op, &dir, &green, &test).await;
@@ -53,7 +53,7 @@ pub async fn prove(app: Arc<App>, me: Ship, op: i64, b: &Value) -> anyhow::Resul
             (_, Ok((false, out))) => (format!("⚠ Not proven for @{}: the test still fails on {}, with the fix.", me.name, &green[..8]), out.clone()),
             (Err(e), _) | (_, Err(e)) => (format!("⚠ Proof for @{} could not run: {e}", me.name), String::new()),
         };
-        app.post(op, "system", "text", &verdict).await;
+        app.post_by(op, me.id, &verdict).await;
         let report = if detail.is_empty() { verdict } else { format!("{verdict}\nLast lines:\n{detail}") };
         let _ = crate::agent::send(app.clone(), me, op, "Admiralty", &format!("Report: {report}")).await;
     });

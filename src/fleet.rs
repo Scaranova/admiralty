@@ -34,7 +34,7 @@ async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> R
     // The headline the board and the chat show; the ship receives the whole order.
     let summary = headline(s(b, "summary"), s(b, "title"));
     let id = app.db.lock().await.add_task(op, s(b, "title"), &summary, assignee, &me.name, &after, effort.as_deref().unwrap_or("")).map_err(err)?;
-    app.post(op, "system", "text", &format!("📋 Order {id}: {summary}{}{}",
+    app.post_by(op, me.id, &format!("📋 Order {id}: {summary}{}{}",
         if assignee.is_empty() { String::new() } else { format!(" → @{assignee}") },
         if after.is_empty() { String::new() } else { format!(" (after {after})") })).await;
     if after.is_empty() {
@@ -148,7 +148,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             let to = ship_by_name(&app, s(&b, "assignee")).await.ok_or_else(|| err("no such ship"))?;
             let n = app.db.lock().await.reassign_task(op, i(&b, "id"), &to.name).map_err(err)?;
             if n == 0 { return Ok(Json(json!({"error": "no open order with that id"}))); }
-            app.post(op, "system", "text", &format!("🔁 Order {} reassigned to @{} by @{}.", i(&b, "id"), to.name, me.name)).await;
+            app.post_by(op, me.id, &format!("🔁 Order {} reassigned to @{} by @{}.", i(&b, "id"), to.name, me.name)).await;
             let effort = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == i(&b, "id")).and_then(|t| crate::models::effort_of(&t));
             want(&app, &to, op, effort);
             crate::deliver(app.clone(), to, op, &me.name, &format!("Order {} is now yours (reassigned). Check list_tasks.", i(&b, "id"))).await.map_err(err)?;
@@ -175,7 +175,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "complete_task" => {
             let n = app.db.lock().await.complete_task(op, i(&b, "id"), s(&b, "note")).map_err(err)?;
             if n > 0 {
-                app.post(op, "system", "text", &format!("✅ Order {} done by @{}. {}", i(&b, "id"), me.name, s(&b, "note"))).await;
+                app.post_by(op, me.id, &format!("✅ Order {} done by @{}. {}", i(&b, "id"), me.name, s(&b, "note"))).await;
                 release_waiting(&app, op).await;
             }
             json!({"ok": n > 0})
@@ -325,7 +325,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     let summary = agent::activity(s(&b, "tool_name"), &b["input"]);
     let to = sup.as_ref().map(|x| x.name.clone()).unwrap_or_else(|| "Admiral".into());
     let body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending", "to": to});
-    let msg = app.db.lock().await.add_message(op, &me.id.to_string(), "permission", &body.to_string(), crate::now()).map_err(err)?;
+    let msg = app.db.lock().await.add_message(op, &me.id.to_string(), "permission", &body.to_string(), crate::now(), 0).map_err(err)?;
     app.emit(json!({"kind": "message", "message": msg}));
     app.state(me.id, op, "waiting", &format!("asks @{to}: {summary}"));
     match &sup {
