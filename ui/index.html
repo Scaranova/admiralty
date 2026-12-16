@@ -157,6 +157,7 @@ main{position:relative}
 .thr{margin:2px 0 8px 44px}.thr .ts{cursor:pointer;font-size:12px;color:var(--ink2);display:inline-flex;gap:6px;align-items:center;padding:2px 8px;border:1px solid var(--line);border-radius:10px;background:rgba(22,29,44,.6);user-select:none}
 .thr .ts:hover{color:var(--ink);border-color:var(--gold)}.thr .tb{border-left:2px solid var(--line);margin:6px 0 0 6px;padding-left:10px}
 #thrbtn.on,#boardbtn.on{border-color:var(--gold);color:var(--gold)}
+.anc{width:1em;height:1em;flex:none;vertical-align:-.14em;margin-right:5px;opacity:.85}.item .anc{margin-right:-3px}
 </style>
 </head>
 <body>
@@ -211,6 +212,8 @@ const badges=(s,full,compact,icons)=>!s.id?'':`<span class="bdg${icons?' ico':''
   +(compact?'':`<span class="bdg rank" title="Rank (orders completed: ${S.service[s.name]||0})">${rank(s)}</span>`)
   +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?`<span class="bdg flag${icons?' ico':''}" title="Flagship">${KIKU.replace('class="kiku"','class="kiku-s"')}${icons?'':' Flagship'}</span>`:'')
 const stOf=(s,op)=>S.states[`${s}:${op}`]||{state:'docked',detail:''}
+// Operations wear a monochrome anchor instead of a hash.
+const ANCHOR='<svg class="anc" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><path d="M12 7.2V21M7.5 11h9M4 13.5c0 4.2 3.6 7.5 8 7.5s8-3.3 8-7.5"/><path d="M2.5 15l1.5-1.5L5.5 15M18.5 15l1.5-1.5 1.5 1.5"/></g></svg>'
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
 const api=(u,b)=>fetch(u,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json())
 // Portraits: ui/portraits/<name>/<state>.png, then default.png, then a coloured silhouette.
@@ -304,7 +307,7 @@ function side(){
   // Closed operations leave the list.
   // Folders first (folded unless opened), then the operations in none.
   const live=S.ops.filter(o=>o.kind==='op'&&o.status!=='done'),open_=S.openFolders??=new Set(JSON.parse(localStorage.getItem('admiralty-folders')||'[]'))
-  const item=o=>`<div class="item ${S.cur===o.id?'on':''} ${S.unread.has(o.id)?'unread':''}" data-op="${o.id}" draggable="true"># ${esc(o.name)}${S.unread.has(o.id)?'<span class="pill"></span>':''}<span class="mv" data-mv="${o.id}" title="Store in a folder">📁</span></div>`
+  const item=o=>`<div class="item ${S.cur===o.id?'on':''} ${S.unread.has(o.id)?'unread':''}" data-op="${o.id}" draggable="true">${ANCHOR}${esc(o.name)}${S.unread.has(o.id)?'<span class="pill"></span>':''}<span class="mv" data-mv="${o.id}" title="Store in a folder">📁</span></div>`
   const names=[...new Set(live.filter(o=>o.folder).map(o=>o.folder))].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}))
   $('ops').innerHTML=names.map(f=>{const in_=live.filter(o=>o.folder===f),u=in_.some(o=>S.unread.has(o.id)),on=open_.has(f)
     return `<div class="fold" data-folder="${esc(f)}"><div class="item fh ${u?'unread':''}">${on?'▾':'▸'} 📁 ${esc(f)}${u&&!on?'<span class="pill"></span>':''}<span class="n">${in_.length}</span></div>${on?`<div class="fb">${in_.map(item).join('')}</div>`:''}</div>`}).join('')
@@ -492,7 +495,7 @@ document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if
   const b=e.target.closest('[data-perm],[data-answer]');if(!b)return
   if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1',always:b.dataset.always==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
-async function open(id){S.cur=id;document.body.classList.remove('nav');if(S.board)board(true);S.pendingDm=null;S.unread.delete(id);saveUnread();const o=op();$('title').textContent=o.kind==='dm'?'Direct line — '+ship(o.flagship).name:'# '+o.name
+async function open(id){S.cur=id;document.body.classList.remove('nav');if(S.board)board(true);S.pendingDm=null;S.unread.delete(id);saveUnread();const o=op();$('title').innerHTML=o.kind==='dm'?'Direct line — '+esc(ship(o.flagship).name):ANCHOR+esc(o.name)
   S.msgs=await api(`/api/operations/${id}/messages`);relog();refresh();$('log').scrollTop=1e9}
 $('uref').onclick=e=>{e.stopPropagation();$('uat').textContent='…';api('/api/usage/refresh',{})}
 function fold(open){$('usage').classList.toggle('open',open);$('utog').setAttribute('aria-expanded',open);try{localStorage.setItem('admiralty-gauges',open?1:'')}catch(e){};gauges()}
