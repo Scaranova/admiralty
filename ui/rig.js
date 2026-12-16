@@ -35,13 +35,44 @@ class Puppet{
     if(st==='error'&&was!=='error')this.p.shake=1
     // The state's own picture when there is one (its painted effects included), else the default one.
     // A rig may show another picture for a state, e.g. the open-eyed default for standby, so she blinks and looks around.
-    this.rig=this.rig||await rigOf(this.name)||{};const pic=this.rig.use?.[st]||st
+    this.rig=this.rig||await rigOf(this.name)||{}
+    // A layered portrait (portraits/<name>/layers/, from tools/portrait-kit) has one base and its expressions:
+    // states are moods drawn from them, not pictures.
+    if(this.rig.layers){if(!this.cur)await this.layered();return}
+    const pic=this.rig.use?.[st]||st
     let r=await load(`portraits/${this.name}/${pic}.png`),own=r.ok&&pic===st,found=r.ok
     if(!r.ok)r=await load(`portraits/${this.name}/default.png`)
     if(!r.ok||this.state!==st)return
     if(this.cur?.img===r.img)return
     this.prev=this.cur;this.cur={img:r.img,state:st,pic:found?pic:'default',own};this.fade=this.prev?0:1
     this.sample(r.img)}
+  async layered(){
+    const L=this.rig.layers,dir=`portraits/${this.name}/layers`,base=await load(`${dir}/base.png`)
+    if(!base.ok){this.rig.layers=null;return this.setState(this.state)}
+    this.lay={};await Promise.all(Object.keys(L).map(async k=>{const r=await load(`${dir}/${k}.png`);if(r.ok)this.lay[k]=r.img}))
+    const i=base.img,face=document.createElement('canvas');face.width=i.naturalWidth;face.height=i.naturalHeight
+    this.face=face;this.cur={img:face,base:i,state:'layered',pic:'layered',own:false,layered:true};this.fade=1}
+  // The expression of this frame: each layer's weight, from the mood, the blink, the speech and the gaze.
+  weights(){
+    const p=this.p,st=this.state,L=this.lay,b=this.blink,wide=st==='waiting'
+    const closed=Math.max(clamp(b*2-1,0,1),p.close),half=Math.max(clamp(b*2,0,1),st==='thinking'?.35:0,p.close)
+    const t=p.talk,w={
+      eyes_left:clamp(-p.yaw*1.6,0,1),eyes_right:clamp(p.yaw*1.6,0,1),eyes_up:st==='thinking'?1:clamp(-p.pitch*1.5-.3,0,1),
+      eyes_half:wide?clamp(b*2,0,1):half,eyes_closed:closed,eyes_smile:p.happy,
+      brows_worried:st==='error'?1:wide?.6:0,brows_focus:st==='working'?1:st==='thinking'?.5:0,
+      mouth_half:Math.max(clamp(t*2,0,1),wide?.7:0),mouth_open:clamp(t*2-1,0,1),mouth_smile:p.happy*(1-clamp(t*3,0,1)),
+      blush:p.blush}
+    // A missing layer falls back on its neighbour: no eyes_half, the closed eyes come in at half a blink.
+    if(!L.eyes_half&&L.eyes_closed)w.eyes_closed=Math.max(w.eyes_closed,clamp(b*2-.6,0,1))
+    if(!L.mouth_half&&L.mouth_open)w.mouth_open=Math.max(w.mouth_open,clamp(t*1.4-.2,0,1))
+    return w}
+  compose(){
+    const f=this.face,g=f.getContext('2d'),w=this.weights()
+    g.clearRect(0,0,f.width,f.height);g.globalAlpha=1;g.drawImage(this.cur.base,0,0)
+    // Eyelids and lips snap rather than fade: a half-transparent closed eye over an open one reads as a ghost.
+    for(const k of ORDER){let a=w[k];if(!SNAP.has(k)||k==='eyes_smile'||k==='mouth_smile'){}else a=smooth(.3,.7,a)
+      if(a>.02&&this.lay[k]){g.globalAlpha=Math.min(1,a);g.drawImage(this.lay[k],0,0)}}
+    g.globalAlpha=1}
   // Skin and lash colours, read once per picture, so the eyelids match the painting.
   sample(img){
     const e=this.rig?.eyes;if(!e||img.samples)return
@@ -100,11 +131,12 @@ class Puppet{
     return{dx,y:v*H+dy}}
   body(f,t){
     const x=this.x,img=f.img,W=this.c.width,H=this.c.height
-    const side=Math.min(img.naturalWidth,img.naturalHeight),sx=(img.naturalWidth-side)/2,N=96
+    if(f.layered)this.compose()
+    const iw=img.naturalWidth||img.width,ih=img.naturalHeight||img.height,side=Math.min(iw,ih),sx=(iw-side)/2,N=96
     for(let i=0;i<N;i++){const v0=i/N,v1=(i+1)/N,a=this.warp(v0),b=this.warp(v1)
       // The vertical squash of a nod: the head's rows thin or thicken a little.
       x.drawImage(img,sx,v0*side,side,side/N,a.dx,a.y,W,b.y-a.y+.8)}
-    if(!this.rig?.eyes||!(this.rig.eyesIn||['default']).includes(f.pic))return
+    if(f.layered||!this.rig?.eyes||!(this.rig.eyesIn||['default']).includes(f.pic))return
     const s=W/side,pt=(px,py)=>{const v=py/side,w=this.warp(v);return[(px-sx)*s+w.dx,w.y]}
     const close=Math.max(this.blink,this.p.close,this.p.happy>.05?.0:0)
     this.rig.eyes.forEach((e,i)=>{const sm=img.samples?.[i];if(!sm)return
@@ -130,7 +162,9 @@ class Puppet{
       this.rig.eyes.forEach(e=>{const[X,Y]=pt(e.x,e.y+e.ry*2.6);x.beginPath();x.ellipse(X,Y,e.rx*s*.9,e.ry*s*.45,0,0,7);x.fillStyle='#ff6f8a';x.fill()});x.restore()}}
   // Effects only for a state that has no picture of its own (a painted one already carries them).
   effects(t){
+    if(this.p.happy>.3&&this.sprite('happy',t))return
     const fx=(MOOD[this.state]||{}).fx;if(!fx||this.cur?.own)return
+    if(this.sprite(fx,t))return
     const x=this.x,W=this.c.width,H=this.c.height,u=W/100
     x.save();x.font=`700 ${12*u}px system-ui`;x.textAlign='center';x.fillStyle='#e8ecf4';x.strokeStyle='rgba(0,0,0,.5)';x.lineWidth=u
     if(fx==='z')for(let i=0;i<3;i++){const k=((t/1800)+i/3)%1;x.globalAlpha=Math.sin(k*Math.PI);x.font=`700 ${(8+k*8)*u}px system-ui`;x.strokeText('z',78*u+k*12*u,30*u-k*22*u);x.fillText('z',78*u+k*12*u,30*u-k*22*u)}
@@ -140,6 +174,21 @@ class Puppet{
     if(fx==='sweat'){const k=(t/1400)%1;x.globalAlpha=1-k*.7;x.fillStyle='#8fd3ff';x.beginPath();const X=74*u,Y=(26+k*10)*u;x.moveTo(X,Y-5*u);x.quadraticCurveTo(X+4*u,Y,X,Y+3*u);x.quadraticCurveTo(X-4*u,Y,X,Y-5*u);x.fill()}
     x.restore()}
 }
+// Effect sprites drawn by hand (portraits/_fx/, from tools/portrait-kit), shared by every ship.
+const FX={z:'zzz',dots:'think','?':'question',spark:'sparkle',sweat:'sweat'},sprites={}
+;['zzz','think','question','sparkle','sweat','heart','exclaim','anger'].forEach(n=>load(`portraits/_fx/${n}.png`).then(r=>{if(r.ok)sprites[n]=r.img}))
+const SNAP=new Set(['eyes_half','eyes_closed','mouth_half','mouth_open'])
+const ORDER=['eyes_left','eyes_right','eyes_up','eyes_half','eyes_closed','eyes_smile','brows_worried','brows_focus','mouth_half','mouth_open','mouth_smile','blush']
+Puppet.prototype.sprite=function(fx,t){
+  const img=sprites[fx==='happy'?'heart':FX[fx]];if(!img)return false
+  const x=this.x,W=this.c.width,u=W/100,sz=26*u,k=img.width/img.height
+  // Each sprite has its own motion: the Zs rise and fade, the question mark bounces, the drop slides, the rest pulse.
+  let X=72*u,Y=6*u,a=1,s=1
+  if(fx==='z'){const q=(t/2200)%1;Y=14*u-q*10*u;X+=q*6*u;a=Math.sin(q*Math.PI)}
+  else if(fx==='?')Y-=Math.abs(Math.sin(t/300))*4*u
+  else if(fx==='sweat'){const q=(t/1600)%1;Y=18*u+q*8*u;a=1-q*.6;s=.7}
+  else s=1+.06*Math.sin(t/260)
+  x.save();x.globalAlpha=a;x.drawImage(img,X,Y,sz*s*Math.min(1,k),sz*s/Math.max(1,k));x.restore();return true}
 // One loop for every puppet on the page; it rests while the tab is hidden.
 let last=0
 function loop(t){if(t-last<31){requestAnimationFrame(loop);return}  // 30 frames a second are enough

@@ -44,6 +44,10 @@ a web UI, and an optional desktop window.
   while a message arrives, and a finished order or a proven fix makes her smile and blush. A state without its own
   picture gets drawn effects (zZ, thinking dots, sparks, a sweat drop). Eyes and mouth come from an optional
   `ui/portraits/<name>/rig.json` (see `ui/RIG.md`); without one, only the body moves.
+  **Layered portraits**: `tools/portrait-kit/` holds the prompts to generate a ship's base picture and its edits (eyes
+  half-closed, closed, smiling, looking aside or up; mouth half-open, open, smiling; worried or focused brows; blush)
+  plus shared effect sprites, and `import.py`, which aligns each edit on the base and keeps only what changed as a
+  layer. The page then blends those layers live: blinks, gaze following the cursor, speech, smiles, worry, focus.
 - **Folders**: operations can be stored in folders that fold in the sidebar (click to unfold; drag an operation onto a
   folder, or use its 📁 button). The flagship and the battleships manage them: move, rename, merge or dissolve folders,
   rename, reopen, close or delete operations. A ship asked to open an operation first offers the Admiral the folder

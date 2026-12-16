@@ -11,6 +11,9 @@ Optional, one per ship folder. Coordinates are pixels of the ship's pictures (al
  "openMouth":["waiting"]}
 ```
 
+Portraits imported with `tools/portrait-kit/import.py` get a generated rig.json with a `layers` list: they blend
+drawn expressions instead of painting eyelids. The fields below are for single pictures.
+
 - `eyes`: centre, half-width, half-height and tilt (degrees) of each eye. The eyelid takes the skin colour found
   `skin` × `ry` below the eye (default 2.2) and the lash colour from the eye's top edge.
 - `mouth`: where speech is drawn, its width and tilt.
