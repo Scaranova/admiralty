@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, op INTEGER, author T
   body TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, op INTEGER, title TEXT, assignee TEXT,
   status TEXT, note TEXT, author TEXT);
+CREATE TABLE IF NOT EXISTS pins(msg INTEGER PRIMARY KEY, op INTEGER, by TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS sessions(ship INTEGER, op INTEGER, session_id TEXT, PRIMARY KEY(ship, op));
 ";
 
@@ -172,7 +173,7 @@ impl Db {
     /// Forget an operation's conversation: messages, tasks and the ships' sessions.
     pub fn clear_operation(&self, op: i64) -> Result<()> {
         // "Always" grants belong to this conversation: a later operation with the same number must not inherit them.
-        for t in ["messages", "tasks", "sessions", "seen", "approvals"] {
+        for t in ["messages", "tasks", "sessions", "seen", "approvals", "pins"] {
             self.0.execute(&format!("DELETE FROM {t} WHERE op=?"), [op])?;
         }
         Ok(())
@@ -198,6 +199,32 @@ impl Db {
     /// Rename a folder (or empty it with ""): every operation in it follows. Returns how many moved.
     pub fn rename_folder(&self, from: &str, to: &str) -> Result<usize> {
         Ok(self.0.execute("UPDATE operations SET folder=? WHERE folder=? COLLATE NOCASE", params![to.trim(), from.trim()])?)
+    }
+
+    /// Pin a message of an operation (again: no change). Returns false when it is not in that operation.
+    pub fn pin(&self, op: i64, msg: i64, by: &str, at: i64) -> Result<bool> {
+        if self.message(msg)?.map(|m| m.op) != Some(op) { return Ok(false); }
+        self.0.execute("INSERT OR IGNORE INTO pins(msg,op,by,at) VALUES(?,?,?,?)", params![msg, op, by, at])?;
+        Ok(true)
+    }
+
+    pub fn unpin(&self, op: i64, msg: i64) -> Result<bool> {
+        Ok(self.0.execute("DELETE FROM pins WHERE op=? AND msg=?", params![op, msg])? > 0)
+    }
+
+    /// The pinned messages of an operation, newest pin first, with who pinned them.
+    pub fn pins(&self, op: i64) -> Result<Vec<(Message, String, i64)>> {
+        let mut s = self.0.prepare("SELECT m.id,m.op,m.author,m.kind,m.body,m.at,COALESCE(m.thread,0),p.by,p.at FROM pins p
+                                    JOIN messages m ON m.id=p.msg WHERE p.op=? ORDER BY p.at DESC")?;
+        let v = s.query_map([op], |r| Ok((Message { id: r.get(0)?, op: r.get(1)?, author: r.get(2)?, kind: r.get(3)?,
+            body: r.get(4)?, at: r.get(5)?, thread: r.get(6)? }, r.get(7)?, r.get(8)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    /// A ship's latest message (text or file) in an operation: what she means by "pin my message".
+    pub fn last_of(&self, op: i64, author: &str) -> Result<Option<i64>> {
+        Ok(self.0.query_row("SELECT id FROM messages WHERE op=? AND author=? AND kind IN ('text','file') ORDER BY id DESC LIMIT 1",
+                            params![op, author], |r| r.get(0)).optional()?)
     }
 
     pub fn rename_operation(&self, id: i64, name: &str) -> Result<()> {

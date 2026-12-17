@@ -16,13 +16,42 @@ impl App {
         let msgs = self.db.lock().await.messages(op).unwrap_or_default();
         for m in msgs.iter().filter(|m| m.kind == "file") {
             let v: Value = serde_json::from_str(&m.body).unwrap_or_default();
-            if let Some(f) = v["stored"].as_str() { let _ = tokio::fs::remove_file(self.files.join(f)).await; }
+            for f in stored_files(&v) { let _ = tokio::fs::remove_file(self.files.join(f["stored"].as_str().unwrap_or(""))).await; }
         }
     }
 }
 
 /// The send_file tool.
-pub async fn send(app: &App, me: &Ship, op: i64, path: &str, note: &str) -> anyhow::Result<Value> {
+/// The files of a file message: `files` (several in one message), or the single one of an older message.
+pub fn stored_files(v: &Value) -> Vec<Value> {
+    match v["files"].as_array() { Some(a) if !a.is_empty() => a.clone(), _ => vec![v.clone()] }
+}
+
+/// Several files in one message (at most 10): all are copied, or none is sent.
+pub async fn send(app: &App, me: &Ship, op: i64, paths: &[String], note: &str) -> anyhow::Result<Value> {
+    if paths.is_empty() { return Ok(json!({"error": "give path or paths"})); }
+    if paths.len() > 10 { return Ok(json!({"error": "at most 10 files in one message: send an archive, or several messages"})); }
+    let mut files = Vec::new();
+    for p in paths {
+        match copy_in(app, me, op, p).await? {
+            Ok(f) => files.push(f),
+            Err(why) => {
+                for f in &files { let _ = tokio::fs::remove_file(app.files.join(f["stored"].as_str().unwrap_or(""))).await; }
+                return Ok(json!({"error": format!("{why} (nothing was sent)")}));
+            }
+        }
+    }
+    let mut body = files[0].clone();
+    body["note"] = json!(note);
+    if files.len() > 1 { body["files"] = json!(files); }
+    app.post(op, &me.id.to_string(), "file", &body.to_string()).await;
+    let id = app.db.lock().await.last_of(op, &me.id.to_string()).ok().flatten();
+    let names: Vec<_> = files.iter().map(|f| f["name"].clone()).collect();
+    Ok(json!({"ok": true, "sent": names, "message": id}))
+}
+
+/// One file copied into Admiralty's store; Err is the reason it cannot be sent.
+async fn copy_in(app: &App, me: &Ship, op: i64, path: &str) -> anyhow::Result<Result<Value, String>> {
     let base = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned();
     let base = match base { Some(b) => b, None => app.db.lock().await.operation(op)?.map(|o| o.workdir).unwrap_or_default() };
     let path = path.trim();
@@ -30,7 +59,7 @@ pub async fn send(app: &App, me: &Ship, op: i64, path: &str, note: &str) -> anyh
         Some(rest) => PathBuf::from(std::env::var("HOME")?).join(rest),
         None => PathBuf::from(base).join(path), // an absolute path replaces the base
     };
-    let refused = |why: String| Ok(json!({"error": why}));
+    let refused = |why: String| Ok(Err(why));
     let meta = match tokio::fs::metadata(&from).await { Ok(m) => m, Err(e) => return refused(format!("{}: {e}", from.display())) };
     if meta.is_dir() { return refused("this is a directory: make an archive of it first (tar or zip), then send that".into()); }
     if !meta.is_file() { return refused("not a regular file".into()); }
@@ -41,8 +70,7 @@ pub async fn send(app: &App, me: &Ship, op: i64, path: &str, note: &str) -> anyh
         Ok(n) => n,
         Err(e) => { let _ = tokio::fs::remove_file(app.files.join(&stored)).await; return refused(format!("not sent: {e}")); }
     };
-    app.post(op, &me.id.to_string(), "file", &json!({"name": name, "size": size, "note": note, "stored": stored}).to_string()).await;
-    Ok(json!({"ok": true, "sent": name, "bytes": size}))
+    Ok(Ok(json!({"name": name, "size": size, "stored": stored})))
 }
 
 /// RFC 6266: a plain fallback, and the exact name percent-encoded.
@@ -56,6 +84,9 @@ pub async fn download(State(app): S, Path(id): Path<i64>, req: Request) -> Resul
     let gone = || (StatusCode::NOT_FOUND, "this file is no longer here".to_string());
     let m = app.db.lock().await.message(id).map_err(err)?.filter(|m| m.kind == "file").ok_or_else(gone)?;
     let v: Value = serde_json::from_str(&m.body).map_err(err)?;
+    // ?i=N: the Nth file of a message that carries several.
+    let n: usize = req.uri().query().unwrap_or("").split('&').find_map(|p| p.strip_prefix("i=")).and_then(|x| x.parse().ok()).unwrap_or(0);
+    let v = stored_files(&v).into_iter().nth(n).ok_or_else(gone)?;
     let path = app.files.join(v["stored"].as_str().ok_or_else(gone)?);
     if !path.is_file() { return Err(gone()); }
     // ?view: a raster picture shown in the chat. Its type comes from its first bytes, not its name, and SVG is

@@ -54,7 +54,11 @@ a web UI, and an optional desktop window.
   that fits best.
 - **Pictures in the chat**: a PNG, JPEG, GIF, WebP or AVIF a ship sends with `send_file` shows in the chat; a click
   opens it full screen (Esc or a click beside it closes, ← → go through the channel's pictures, a click on a large
-  one shows it at full size). The type is read from the file's bytes; SVG and anything else stay downloads.
+  one shows it at full size). The type is read from the file's bytes; SVG and anything else stay downloads. A ship can send up to 10
+  files in one message (`paths`): pictures show as a gallery, the others as download boxes; all are copied or none.
+- **Pins**: 📌 Pins in the header opens the channel's pinned messages, newest first; a click jumps to the message (a
+  folded thread opens). Pin or unpin any message from its 📌 button. Ships pin with `pin_message` (or `send_file` with
+  `pin: true`) and read them back with `list_pins`, e.g. "at every big step, send a screenshot of the app and pin it".
 - **Threads** (🧵, compact mode): everything said for one of the Admiral's orders (the flagship's answer, her
   orders to other ships, their replies and reports) folds under the first answer. Folded, it shows the number of
   answers and who answered; a click unfolds it. Questions and permission requests stay in the main line.

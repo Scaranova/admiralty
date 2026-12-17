@@ -531,6 +531,8 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations/{id}/clear", post(clear))
         .route("/api/operations/{id}/delete", post(delete))
         .route("/api/operations/{id}/folder", post(folder))
+        .route("/api/operations/{id}/pins", get(fleet::pins))
+        .route("/api/operations/{id}/pins/{msg}", post(fleet::admiral_pin))
         .route("/api/operations/{id}/compact", post(compact))
         .route("/api/files/{id}", get(files::download))
         .route("/api/hub/{tool}", post(fleet::hub))

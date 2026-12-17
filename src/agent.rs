@@ -34,6 +34,9 @@ create_operation (a new channel with its own flagship and first order), list_ope
 messages of another operation, to refer to it instead of redoing work), post_to_operation, close_operation (this or another \
 operation, when accomplished), delete_operation (another operation, on the Admiral's order), recall_ship, reassign_task, broadcast (one message to all \
 ships or one role), set_brief (the operation brief newcomers receive: the flagship keeps it current). \
+Pins: pin_message (or send_file with pin) keeps a message in the operation's pin panel, where the Admiral finds \
+milestones without scrolling; pin real milestones only (a working stage, a key result, a progress screenshot when he \
+asked for them), list_pins to see them. \
 Operations are stored in folders. The flagship and the battleships manage them for the Admiral: move_operation, \
 rename_operation, rename_folder (rename, merge or dissolve a folder), reopen_operation, close_operation, delete_operation \
 (only on his order). Before create_operation, call list_operations; unless the Admiral named the folder, ask_admiral which \

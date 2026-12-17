@@ -156,7 +156,7 @@ main{position:relative}
 /* Compact mode: the answers to an order fold under it. */
 .thr{margin:2px 0 8px 44px}.thr .ts{cursor:pointer;font-size:12px;color:var(--ink2);display:inline-flex;gap:6px;align-items:center;padding:2px 8px;border:1px solid var(--line);border-radius:10px;background:rgba(22,29,44,.6);user-select:none}
 .thr .ts:hover{color:var(--ink);border-color:var(--gold)}.thr .tb{border-left:2px solid var(--line);margin:6px 0 0 6px;padding-left:10px}
-#livebtn.on,#thrbtn.on,#boardbtn.on{border-color:var(--gold);color:var(--gold)}
+#pinbtn.on,#livebtn.on,#thrbtn.on,#boardbtn.on{border-color:var(--gold);color:var(--gold)}
 .anc{width:1em;height:1em;flex:none;vertical-align:-.14em;margin-right:4px;opacity:.85}.item .anc{margin:0 -4px 0 -1px}
 .bust.live{display:block;height:auto;animation:none!important}
 /* Pictures in the chat, and full screen on a click (the file box only shows if the picture cannot be shown). */
@@ -168,6 +168,23 @@ main{position:relative}
 #lb .bar{display:flex;gap:14px;align-items:center;color:var(--ink2);font-size:13px}#lb .bar a{color:var(--ink);text-decoration:none}#lb .bar a:hover{text-decoration:underline}
 #lb .x{position:absolute;top:14px;right:18px;font-size:22px;color:var(--ink2);cursor:pointer;background:none;border:none}
 @keyframes lbin{from{opacity:0}to{opacity:1}}
+/* Pins: a popout under the header, a pin button on every message, a mark on pinned ones. */
+#pane{position:relative}#pinbtn .n:not(:empty){margin-left:5px;font-size:11px;background:var(--gold);color:#111;border-radius:8px;padding:0 6px}
+#pins{position:absolute;top:8px;right:16px;z-index:30;width:min(440px,calc(100% - 32px));max-height:70%;overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 14px 40px rgba(0,0,0,.55);padding:10px}
+#pins h3{margin:2px 4px 8px;font-size:14px;display:flex;align-items:center}#pins h3 span{margin-left:auto;font-weight:400;font-size:12px;color:var(--ink2)}
+#pins .pn{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0;background:var(--panel2);cursor:pointer}
+#pins .pn:hover{border-color:var(--gold)}#pins .pn .hd{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink2)}
+#pins .pn .hd b{color:var(--ink);font-size:13px}#pins .pn .hd .u{margin-left:auto;opacity:.6;background:none;border:none;color:var(--ink2);cursor:pointer}#pins .pn .hd .u:hover{opacity:1;color:#ff7b7b}
+#pins .pn .tx{margin-top:4px;font-size:13px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#pins .pn img{display:block;margin-top:6px;max-width:100%;max-height:160px;border-radius:6px}
+#pins .none{color:var(--ink2);font-size:13px;padding:6px 4px}
+.msg{position:relative}.msg .pinme{position:absolute;top:-6px;right:6px;display:none;background:var(--panel2);border:1px solid var(--line);border-radius:6px;cursor:pointer;font-size:13px;padding:1px 6px;color:var(--ink2)}
+.msg:hover .pinme{display:block}.msg .pinme:hover{color:var(--ink);border-color:var(--gold)}.msg .pinned{margin-left:6px;font-size:12px}
+.msg.flash{animation:flash 1.6s ease-out}@keyframes flash{0%,30%{background:rgba(255,209,102,.16)}100%{background:transparent}}
+/* Several files in one message: a gallery of pictures, then the other files. */
+.atts{display:flex;flex-direction:column;gap:6px}.atts.gal{flex-direction:row;flex-wrap:wrap;max-width:560px}
+.atts.gal .attw{margin:0}.atts.gal .att{width:180px;height:140px;object-fit:cover}.atts.gal>.box{flex-basis:100%}
+#pins .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:4px;margin-top:6px}#pins .pgrid img{margin:0;width:100%;height:80px;object-fit:cover}
 </style>
 </head>
 <body>
@@ -184,10 +201,10 @@ main{position:relative}
   <p id="wg" hidden style="font-size:10px;color:var(--ink2);margin-top:20px">Class icons: World of Warships © Wargaming. This work is unofficial and is not endorsed by Wargaming.</p>
 </aside>
 <main>
-  <header><button class="ghost" id="menu" title="Operations">☰</button><span id="title">Naval base — awaiting orders</span><span id="tools" hidden style="float:right;display:flex;gap:6px"><button class="ghost" id="livebtn" title="Live portraits: the ships move, blink, look at the cursor and talk">🎭 Live</button><button class="ghost" id="thrbtn" title="Compact mode: the answers to an order fold under it">🧵 Threads</button><button class="ghost" id="boardbtn" title="The orders of this operation, by state">📋 Orders</button><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays">🗜 Compact</button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context">🧹 Clear</button><button class="ghost" id="del" title="Delete this channel">🗑 Delete</button></span></header>
+  <header><button class="ghost" id="menu" title="Operations">☰</button><span id="title">Naval base — awaiting orders</span><span id="tools" hidden style="float:right;display:flex;gap:6px"><button class="ghost" id="pinbtn" title="Pinned messages of this channel">📌 Pins<span class="n"></span></button><button class="ghost" id="livebtn" title="Live portraits: the ships move, blink, look at the cursor and talk">🎭 Live</button><button class="ghost" id="thrbtn" title="Compact mode: the answers to an order fold under it">🧵 Threads</button><button class="ghost" id="boardbtn" title="The orders of this operation, by state">📋 Orders</button><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays">🗜 Compact</button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context">🧹 Clear</button><button class="ghost" id="del" title="Delete this channel">🗑 Delete</button></span></header>
   <div id="paused" hidden><span></span><button>▶ Resume</button></div>
   <div id="wdbar">Home port <input id="wd"></div>
-  <div id="pane"><div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div><div id="stage"></div><div id="board" hidden></div></div>
+  <div id="pane"><div id="pins" hidden></div><div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div><div id="stage"></div><div id="board" hidden></div></div>
   <div id="typing"></div><div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship, / for commands)"></textarea><button>Send</button></form>
 </main>
 <script src="rig.js"></script>
@@ -439,6 +456,32 @@ function liven(m){if(!S.live)return;const sh=ship(m.author)
   else if(sh)Rig.each(sh.name.toLowerCase(),p=>p.react('ping'))
   if(m.author==='system'&&/^(✅|🔴→🟢|⚓ .* merged)/u.test(m.body)){const n=(m.body.match(/@(\w+)/)||[])[1]
     if(n)Rig.each(n.toLowerCase(),p=>p.react('happy'))}}
+// Pins of the open channel: the button's count, the popout, the marks in the log.
+async function loadPins(redraw){const op=S.cur;if(!op){S.pins=[];S.pinned=new Set();pinUI();return}
+  const p=await api(`/api/operations/${op}/pins`);if(S.cur!==op)return
+  const was=S.pinned;S.pins=Array.isArray(p)?p:[];S.pinned=new Set(S.pins.map(x=>x.message.id));pinUI()
+  // Only the messages whose mark changed are drawn again.
+  if(redraw)new Set([...(was||[]),...S.pinned]).forEach(id=>{if(was?.has(id)!==S.pinned.has(id)){const el=$('log').querySelector(`.msg[data-id="${id}"]`),m=S.msgs.find(x=>x.id===id)
+    if(el&&m){const t=document.createElement('template');t.innerHTML=render(m);el.replaceWith(t.content.firstElementChild)}}})}
+function pinUI(){$('pinbtn').querySelector('.n').textContent=S.pins?.length||'';$('pinbtn').hidden=!S.cur;if(!$('pins').hidden)pinPanel()}
+function pinPanel(){const box=$('pins'),ps=S.pins||[]
+  box.innerHTML=`<h3>📌 Pinned messages<span>${ps.length||''}</span></h3>`+(ps.length?ps.map(({message:m,by})=>{const s=ship(m.author)||{name:m.author==='admiral'?'Admiral':m.author==='system'?'Admiralty':m.author}
+    const who=by==='admiral'?'the Admiral':ship(by)?.name||by
+    let tx=''
+    if(m.kind==='file'){const f=JSON.parse(m.body),fs=f.files?.length?f.files:[f],pics=fs.map((x,k)=>[x,k]).filter(([x])=>PIC.test(x.name)),docs=fs.filter(x=>!PIC.test(x.name))
+      tx=(f.note?`<div class="tx">${esc(f.note)}</div>`:'')+(pics.length?`<div class="pgrid">${pics.slice(0,4).map(([x,k])=>`<img src="/api/files/${m.id}?view&i=${k}" alt="${esc(x.name)}" loading="lazy">`).join('')}</div>`:'')+(docs.length?`<div class="tx">📄 ${docs.map(x=>esc(x.name)).join(', ')}</div>`:'')}
+    else tx=`<div class="tx">${esc(m.body)}</div>`
+    return `<div class="pn" data-jump="${m.id}"><div class="hd"><b style="color:${s.color||'var(--ink)'}">${esc(s.name)}</b>${new Date(m.at).toLocaleString()} · pinned by ${esc(who)}<button class="u" data-unpin="${m.id}" title="Unpin">✕</button></div>${tx}</div>`}).join('')
+    :'<div class="none">Nothing pinned here yet. Pin a message with its 📌 button, or ask a ship to pin her milestones.</div>')}
+$('pinbtn').onclick=()=>{const b=$('pins');b.hidden=!b.hidden;$('pinbtn').classList.toggle('on',!b.hidden);if(!b.hidden)pinPanel()}
+// Jump to a pinned message: a folded thread opens, the message is centred and flashes.
+function jump(id){const l=$('log');let el=l.querySelector(`.msg[data-id="${id}"]`);if(!el)return
+  const t=el.closest('.thr');if(t){(S.openThr??=new Set()).add(+t.dataset.thr);t.querySelector('.tb').hidden=false;thrSum(t)}
+  el.scrollIntoView({block:'center',behavior:'smooth'});el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash')}
+document.addEventListener('click',e=>{const u=e.target.closest('[data-unpin]');if(u){e.stopPropagation();return api(`/api/operations/${S.cur}/pins/${u.dataset.unpin}`,{pinned:false})}
+  const j=e.target.closest('[data-jump]');if(j){$('pins').hidden=true;$('pinbtn').classList.remove('on');return jump(+j.dataset.jump)}
+  const p=e.target.closest('[data-pin]');if(p)return api(`/api/operations/${S.cur}/pins/${p.dataset.pin}`,{pinned:!S.pinned?.has(+p.dataset.pin)})
+  if(!$('pins').hidden&&!e.target.closest('#pins,#pinbtn')){$('pins').hidden=true;$('pinbtn').classList.remove('on')}})
 function relog(){const l=$('log');l.innerHTML='';S.msgs.forEach(m=>place(m,l))}
 $('thrbtn').onclick=()=>{S.compact=!S.compact;try{localStorage.setItem('admiralty-threads',S.compact?'1':'')}catch(e){};$('thrbtn').classList.toggle('on',S.compact);relog()}
 try{S.compact=!!localStorage.getItem('admiralty-threads');$('thrbtn').classList.toggle('on',S.compact)}catch(e){}
@@ -515,14 +558,20 @@ function render(m){
       :` — ${p.status==='allowed'?'✅ allowed':p.status==='paused'?'⏸ stopped by the pause':p.status==='expired'?'⌛ expired: Admiralty was restarted':'❌ denied'}${p.reason?` (${esc(p.reason)})`:''}`}</div>`}
   if(m.kind==='question'){const q=JSON.parse(m.body)
     body=`<div class="box">❓ <div class="md">${md(q.question)}</div><div class="btns">${(Array.isArray(q.options)?q.options:[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`}
-  if(m.kind==='file'){const f=JSON.parse(m.body),z=f.size,pic=/\.(png|jpe?g|gif|webp|avif)$/i.test(f.name)
-    body=`${f.note?`<div class="body md">${md(f.note)}</div>`:''}${pic?`<div class="attw"><img class="att" src="/api/files/${m.id}?view" loading="lazy" alt="${esc(f.name)}" data-full="${m.id}" data-name="${esc(f.name)}" onerror="this.parentNode.classList.add('bad')">`:''}<div class="box file"><span class="ic">📄</span><div><div class="nm">${esc(f.name)}</div><div class="sz">${z<1024?z+' B':z<1048576?(z/1024).toFixed(1)+' KB':z<1073741824?(z/1048576).toFixed(1)+' MB':(z/1073741824).toFixed(2)+' GB'}</div></div><a href="/api/files/${m.id}" download="${esc(f.name)}">⬇ Download</a></div>${pic?'</div>':''}`}
-  return `<div class="msg${me}" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span>${badges(s)}<span class="when">${new Date(m.at).toLocaleTimeString()}</span>${body}</div></div>`}
+  if(m.kind==='file'){const f=JSON.parse(m.body),fs=f.files?.length?f.files:[f],many=fs.filter(x=>PIC.test(x.name)).length>1
+    // One file box per file; a picture shows instead of its box (the box comes back if the picture cannot be shown).
+    const one=(x,k)=>{const z=x.size,pic=PIC.test(x.name),url=`/api/files/${m.id}${k?'?i='+k:''}`
+      const box=`<div class="box file"><span class="ic">📄</span><div><div class="nm">${esc(x.name)}</div><div class="sz">${z<1024?z+' B':z<1048576?(z/1024).toFixed(1)+' KB':z<1073741824?(z/1048576).toFixed(1)+' MB':(z/1073741824).toFixed(2)+' GB'}</div></div><a href="${url}" download="${esc(x.name)}">⬇ Download</a></div>`
+      return pic?`<div class="attw"><img class="att" src="/api/files/${m.id}?view&i=${k}" loading="lazy" alt="${esc(x.name)}" data-full="${m.id}:${k}" data-dl="${url}" data-name="${esc(x.name)}" onerror="this.parentNode.classList.add('bad')">${box}</div>`:box}
+    body=`${f.note?`<div class="body md">${md(f.note)}</div>`:''}<div class="atts${many?' gal':''}">${fs.map(one).join('')}</div>`}
+  const pinned=S.pinned?.has(m.id)
+  return `<div class="msg${me}" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span>${badges(s)}<span class="when">${new Date(m.at).toLocaleTimeString()}</span>${pinned?'<span class="pinned" title="Pinned">📌</span>':''}${body}</div>${m.kind==='text'||m.kind==='file'?`<button class="pinme" data-pin="${m.id}" title="${pinned?'Unpin':'Pin'} this message">${pinned?'Unpin':'📌 Pin'}</button>`:''}</div>`}
 // Full-screen picture: Escape, a click beside it or × closes; ← → go through the pictures of this channel.
 document.body.insertAdjacentHTML('beforeend','<div id="lb"><button class="x" title="Close (Esc)">✕</button><img alt=""><div class="bar"><span class="nm"></span><a target="_blank" class="orig">Open original</a><a class="dl">⬇ Download</a></div></div>')
+const PIC=/\.(png|jpe?g|gif|webp|avif)$/i
 function lightbox(id){const l=$('lb'),i=l.querySelector('img'),a=document.querySelector(`[data-full="${id}"]`);if(!a)return
   l.dataset.id=id;i.src=a.src;i.classList.remove('big');l.classList.remove('zoom');l.querySelector('.nm').textContent=a.dataset.name
-  l.querySelector('.orig').href=a.src;const d=l.querySelector('.dl');d.href=`/api/files/${id}`;d.download=a.dataset.name;l.classList.add('on')}
+  l.querySelector('.orig').href=a.src;const d=l.querySelector('.dl');d.href=a.dataset.dl;d.download=a.dataset.name;l.classList.add('on')}
 const lbClose=()=>$('lb').classList.remove('on')
 $('lb').onclick=e=>{const l=$('lb'),i=l.querySelector('img')
   // A picture bigger than the screen: a click shows it at full size, another fits it back.
@@ -537,8 +586,8 @@ document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if
   const b=e.target.closest('[data-perm],[data-answer]');if(!b)return
   if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1',always:b.dataset.always==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
-async function open(id){S.cur=id;document.body.classList.remove('nav');if(S.board)board(true);S.pendingDm=null;S.unread.delete(id);saveUnread();const o=op();$('title').innerHTML=o.kind==='dm'?'Direct line — '+esc(ship(o.flagship).name):ANCHOR+esc(o.name)
-  S.msgs=await api(`/api/operations/${id}/messages`);relog();refresh();$('log').scrollTop=1e9}
+async function open(id){S.cur=id;S.pins=[];S.pinned=new Set();pinUI();document.body.classList.remove('nav');if(S.board)board(true);S.pendingDm=null;S.unread.delete(id);saveUnread();const o=op();$('title').innerHTML=o.kind==='dm'?'Direct line — '+esc(ship(o.flagship).name):ANCHOR+esc(o.name)
+  S.msgs=await api(`/api/operations/${id}/messages`);relog();loadPins(true);refresh();$('log').scrollTop=1e9}
 $('uref').onclick=e=>{e.stopPropagation();$('uat').textContent='…';api('/api/usage/refresh',{})}
 function fold(open){$('usage').classList.toggle('open',open);$('utog').setAttribute('aria-expanded',open);try{localStorage.setItem('admiralty-gauges',open?1:'')}catch(e){};gauges()}
 const toggle=()=>fold(!$('usage').classList.contains('open'))
@@ -596,6 +645,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
     if(v.kind==='reload'&&v.op===S.cur)return open(S.cur)
     if(v.kind==='state'){S.states[`${v.ship}:${v.op}`]=v;if(v.op===S.cur){stage();board()}}
     if(v.kind==='tasks'&&v.op===S.cur)return board(true)
+    if(v.kind==='pins'){if(v.op===S.cur)loadPins(true);return}
     if(v.kind==='think'){(S.thinks??={})[`${v.ship}:${v.op}`]=v.think;if(v.op===S.cur)stage();return}
     if(v.kind==='model'){(S.models??={})[`${v.ship}:${v.op}`]=v.model;if(v.op===S.cur)stage();return}
     if(v.kind==='message')notify(v.message)

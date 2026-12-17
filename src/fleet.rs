@@ -207,7 +207,34 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             if ok["allow"] != true { return Ok(Json(json!({"error": "permission to run the test was refused"}))); }
             crate::proof::prove(app.clone(), me.clone(), op, &b).await.map_err(err)?
         }
-        "send_file" => crate::files::send(&app, &me, op, s(&b, "path"), s(&b, "note")).await.map_err(err)?,
+        "send_file" => {
+            let mut paths: Vec<String> = b["paths"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(String::from)).collect();
+            if !s(&b, "path").is_empty() { paths.insert(0, s(&b, "path").to_string()); }
+            let r = crate::files::send(&app, &me, op, &paths, s(&b, "note")).await.map_err(err)?;
+            if b["pin"].as_bool() == Some(true) { if let Some(id) = r["message"].as_i64() { pin(&app, op, id, &me).await; } }
+            r
+        }
+        "pin_message" => {
+            // Her latest message unless she names one; a message of this operation only.
+            let id = match b["message"].as_i64() { Some(id) => Some(id), None => app.db.lock().await.last_of(op, &me.id.to_string()).map_err(err)? };
+            let id = id.ok_or_else(|| err("you have no message here to pin"))?;
+            if !pin(&app, op, id, &me).await { return Err(err("no such message in this operation")); }
+            json!({"ok": true, "pinned": id})
+        }
+        "unpin_message" => {
+            if !app.db.lock().await.unpin(op, i(&b, "message")).map_err(err)? { return Err(err("that message is not pinned")); }
+            app.emit(json!({"kind": "pins", "op": op}));
+            json!({"ok": true})
+        }
+        "list_pins" => {
+            let ships = app.db.lock().await.ships().map_err(err)?;
+            let who = |a: &str| ships.iter().find(|x| x.id.to_string() == a).map(|x| x.name.clone()).unwrap_or_else(|| a.to_string());
+            json!(app.db.lock().await.pins(op).map_err(err)?.into_iter().map(|(m, by, _)| {
+                let body = if m.kind == "file" { serde_json::from_str::<Value>(&m.body).ok()
+                    .map(|v| format!("[files {}] {}", crate::files::stored_files(&v).iter().map(|f| s(f, "name")).collect::<Vec<_>>().join(", "), s(&v, "note"))).unwrap_or_default() } else { m.body.clone() };
+                json!({"message": m.id, "author": who(&m.author), "pinned_by": who(&by), "text": body.chars().take(400).collect::<String>()})
+            }).collect::<Vec<_>>())
+        }
         "ask_admiral" => {
             let body = json!({"question": s(&b, "question"), "options": b["options"].as_array().cloned().unwrap_or_default(), "ship": me.name});
             app.post(op, &ship.to_string(), "question", &body.to_string()).await;
@@ -334,6 +361,31 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         _ => return Err(err("unknown tool")),
     };
     Ok(Json(r))
+}
+
+/// Pin a message and say so in the channel.
+async fn pin(app: &Arc<App>, op: i64, msg: i64, me: &crate::db::Ship) -> bool {
+    if !app.db.lock().await.pin(op, msg, &me.id.to_string(), crate::now()).unwrap_or(false) { return false; }
+    app.post_by(op, me.id, &format!("📌 @{} pinned a message.", me.name)).await;
+    app.emit(json!({"kind": "pins", "op": op}));
+    true
+}
+
+/// The Admiral pins or unpins from the page.
+pub async fn admiral_pin(State(app): S, Path((op, msg)): Path<(i64, i64)>, Json(b): Json<Value>) -> R {
+    let on = b["pinned"].as_bool().unwrap_or(true);
+    let ok = if on { app.db.lock().await.pin(op, msg, "admiral", crate::now()).map_err(err)? }
+             else { app.db.lock().await.unpin(op, msg).map_err(err)? };
+    if !ok { return Err(err("no such message here")); }
+    if on { app.post(op, "system", "text", "📌 The Admiral pinned a message.").await; }
+    app.emit(json!({"kind": "pins", "op": op}));
+    Ok(Json(json!({"ok": true})))
+}
+
+/// The pinned messages of an operation, for the page's pin panel.
+pub async fn pins(State(app): S, Path(op): Path<i64>) -> R {
+    Ok(Json(json!(app.db.lock().await.pins(op).map_err(err)?.into_iter()
+        .map(|(m, by, at)| json!({"message": m, "by": by, "at": at})).collect::<Vec<_>>())))
 }
 
 /// The Admiral's hand on the order board: reassign an order, or mark it done.
