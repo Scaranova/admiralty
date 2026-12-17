@@ -58,17 +58,57 @@ pub async fn download(State(app): S, Path(id): Path<i64>, req: Request) -> Resul
     let v: Value = serde_json::from_str(&m.body).map_err(err)?;
     let path = app.files.join(v["stored"].as_str().ok_or_else(gone)?);
     if !path.is_file() { return Err(gone()); }
+    // ?view: a raster picture shown in the chat. Its type comes from its first bytes, not its name, and SVG is
+    // never one (it can carry script): anything else stays a download.
+    let view = req.uri().query().is_some_and(|q| q.split('&').any(|p| p == "view"));
+    let kind = if view { image_kind(&path) } else { None };
     let mut r = tower_http::services::ServeFile::new(path).oneshot(req).await.map_err(err)?.into_response();
-    // Always saved, never opened as a page of this origin.
     let h = r.headers_mut();
+    if let Some(k) = kind {
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_static(k));
+        h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
+        h.insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("inline"));
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400"));
+        return Ok(r);
+    }
+    // Always saved, never opened as a page of this origin.
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(header::CONTENT_DISPOSITION, HeaderValue::from_str(&disposition(v["name"].as_str().unwrap_or("file"))).map_err(err)?);
     Ok(r)
 }
 
+/// The picture formats a browser shows safely, by their magic bytes.
+fn image_kind(path: &std::path::Path) -> Option<&'static str> {
+    use std::io::Read;
+    let mut b = [0u8; 12];
+    std::fs::File::open(path).ok()?.read_exact(&mut b).ok()?;
+    match b {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P'] => Some("image/webp"),
+        [_, _, _, _, b'f', b't', b'y', b'p', b'a', b'v', b'i', b'f'] => Some("image/avif"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_raster_pictures_are_shown() {
+        let d = std::env::temp_dir().join(format!("adm-img-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let w = |n: &str, b: &[u8]| { let p = d.join(n); std::fs::write(&p, b).unwrap(); super::image_kind(&p) };
+        assert_eq!(w("a.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"), Some("image/png"));
+        assert_eq!(w("a.jpg", b"\xFF\xD8\xFF\xE0\0\x10JFIF\0\x01"), Some("image/jpeg"));
+        assert_eq!(w("b.png", b"<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>"), None);
+        assert_eq!(w("c.png", b"<html><script>alert(1)</script></html>"), None);
+        assert_eq!(w("d.gif", b"GIF"), None);  // too short to be a picture
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_file_name_cannot_break_the_header() {
         assert_eq!(super::disposition("a\"b\r\né.txt"), "attachment; filename=\"a_b___.txt\"; filename*=UTF-8''a%22b%0D%0A%C3%A9.txt");

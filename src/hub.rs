@@ -65,7 +65,7 @@ fn tools() -> Value {
         {"name": "prove_fix", "description": "Prove a bug fix: the daemon runs the test command in clean checkouts of red (the commit with the new test, before the fix) and green (with the fix, default HEAD). Proven when it fails on red and passes on green. Answers at once; the verdict comes back as a report.",
          "inputSchema": s(json!({"test": {"type": "string", "description": "shell command run at the repository root, e.g. cargo test name"},
                                  "red": {"type": "string"}, "green": {"type": "string"}}), &["test", "red"])},
-        {"name": "send_file", "description": "Send the Admiral a file from this machine: it appears in the chat with a download button. A copy is taken now. For a directory or several files, send one archive. Never send credentials or keys unless the Admiral asked for that very file.",
+        {"name": "send_file", "description": "Send the Admiral a file from this machine: it appears in the chat with a download button; a PNG, JPEG, GIF, WebP or AVIF picture is shown in the chat itself (the Admiral can open it full screen), so use it to show screenshots, charts and diagrams. A copy is taken now. For a directory or several files, send one archive. Never send credentials or keys unless the Admiral asked for that very file.",
          "inputSchema": s(json!({"path": {"type": "string", "description": "absolute, or relative to your working directory"},
                                  "note": {"type": "string", "description": "one short line on what it is"}}), &["path"])},
         {"name": "ask_admiral", "description": "Ask the Admiral a question with optional choices; the answer comes back later as a message. Use only when you are blocked on a decision that is theirs.",

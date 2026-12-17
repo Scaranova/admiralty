@@ -159,6 +159,15 @@ main{position:relative}
 #livebtn.on,#thrbtn.on,#boardbtn.on{border-color:var(--gold);color:var(--gold)}
 .anc{width:1em;height:1em;flex:none;vertical-align:-.14em;margin-right:4px;opacity:.85}.item .anc{margin:0 -4px 0 -1px}
 .bust.live{display:block;height:auto;animation:none!important}
+/* Pictures in the chat, and full screen on a click (the file box only shows if the picture cannot be shown). */
+.attw{margin-top:6px}.attw:not(.bad) .file{display:none}.attw.bad .att{display:none}
+.att{display:block;max-width:min(420px,100%);max-height:320px;border-radius:8px;cursor:zoom-in;background:rgba(255,255,255,.04);border:1px solid var(--line)}
+#lb{position:fixed;inset:0;z-index:100;background:rgba(5,8,14,.9);display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;animation:lbin .12s ease-out}
+#lb.on{display:flex}#lb img{max-width:94vw;max-height:84vh;object-fit:contain;border-radius:4px;box-shadow:0 10px 40px rgba(0,0,0,.6);cursor:zoom-out}
+#lb img.big{max-width:none;max-height:none;cursor:zoom-out}#lb.zoom{overflow:auto;justify-content:flex-start;align-items:flex-start}
+#lb .bar{display:flex;gap:14px;align-items:center;color:var(--ink2);font-size:13px}#lb .bar a{color:var(--ink);text-decoration:none}#lb .bar a:hover{text-decoration:underline}
+#lb .x{position:absolute;top:14px;right:18px;font-size:22px;color:var(--ink2);cursor:pointer;background:none;border:none}
+@keyframes lbin{from{opacity:0}to{opacity:1}}
 </style>
 </head>
 <body>
@@ -506,10 +515,25 @@ function render(m){
       :` — ${p.status==='allowed'?'✅ allowed':p.status==='paused'?'⏸ stopped by the pause':p.status==='expired'?'⌛ expired: Admiralty was restarted':'❌ denied'}${p.reason?` (${esc(p.reason)})`:''}`}</div>`}
   if(m.kind==='question'){const q=JSON.parse(m.body)
     body=`<div class="box">❓ <div class="md">${md(q.question)}</div><div class="btns">${(Array.isArray(q.options)?q.options:[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`}
-  if(m.kind==='file'){const f=JSON.parse(m.body),z=f.size
-    body=`${f.note?`<div class="body md">${md(f.note)}</div>`:''}<div class="box file"><span class="ic">📄</span><div><div class="nm">${esc(f.name)}</div><div class="sz">${z<1024?z+' B':z<1048576?(z/1024).toFixed(1)+' KB':z<1073741824?(z/1048576).toFixed(1)+' MB':(z/1073741824).toFixed(2)+' GB'}</div></div><a href="/api/files/${m.id}" download="${esc(f.name)}">⬇ Download</a></div>`}
+  if(m.kind==='file'){const f=JSON.parse(m.body),z=f.size,pic=/\.(png|jpe?g|gif|webp|avif)$/i.test(f.name)
+    body=`${f.note?`<div class="body md">${md(f.note)}</div>`:''}${pic?`<div class="attw"><img class="att" src="/api/files/${m.id}?view" loading="lazy" alt="${esc(f.name)}" data-full="${m.id}" data-name="${esc(f.name)}" onerror="this.parentNode.classList.add('bad')">`:''}<div class="box file"><span class="ic">📄</span><div><div class="nm">${esc(f.name)}</div><div class="sz">${z<1024?z+' B':z<1048576?(z/1024).toFixed(1)+' KB':z<1073741824?(z/1048576).toFixed(1)+' MB':(z/1073741824).toFixed(2)+' GB'}</div></div><a href="/api/files/${m.id}" download="${esc(f.name)}">⬇ Download</a></div>${pic?'</div>':''}`}
   return `<div class="msg${me}" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span>${badges(s)}<span class="when">${new Date(m.at).toLocaleTimeString()}</span>${body}</div></div>`}
+// Full-screen picture: Escape, a click beside it or × closes; ← → go through the pictures of this channel.
+document.body.insertAdjacentHTML('beforeend','<div id="lb"><button class="x" title="Close (Esc)">✕</button><img alt=""><div class="bar"><span class="nm"></span><a target="_blank" class="orig">Open original</a><a class="dl">⬇ Download</a></div></div>')
+function lightbox(id){const l=$('lb'),i=l.querySelector('img'),a=document.querySelector(`[data-full="${id}"]`);if(!a)return
+  l.dataset.id=id;i.src=a.src;i.classList.remove('big');l.classList.remove('zoom');l.querySelector('.nm').textContent=a.dataset.name
+  l.querySelector('.orig').href=a.src;const d=l.querySelector('.dl');d.href=`/api/files/${id}`;d.download=a.dataset.name;l.classList.add('on')}
+const lbClose=()=>$('lb').classList.remove('on')
+$('lb').onclick=e=>{const l=$('lb'),i=l.querySelector('img')
+  // A picture bigger than the screen: a click shows it at full size, another fits it back.
+  if(e.target===i){if(i.naturalWidth>i.clientWidth+2||i.classList.contains('big')){i.classList.toggle('big');l.classList.toggle('zoom')}else lbClose();return}
+  if(!e.target.closest('.bar')||e.target.closest('.x'))lbClose()}
+document.addEventListener('keydown',e=>{const l=$('lb');if(!l.classList.contains('on'))return
+  if(e.key==='Escape'){lbClose();e.preventDefault();return}
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){const all=[...document.querySelectorAll('#log [data-full]')].filter(x=>!x.closest('.bad')),k=all.findIndex(x=>x.dataset.full===l.dataset.id)
+    const n=all[k+(e.key==='ArrowLeft'?-1:1)];if(n)lightbox(n.dataset.full);e.preventDefault()}})
 document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if(g)return open(+g.dataset.goto)
+  const pic=e.target.closest('[data-full]');if(pic)return lightbox(pic.dataset.full)
   const b=e.target.closest('[data-perm],[data-answer]');if(!b)return
   if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1',always:b.dataset.always==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
