@@ -29,6 +29,10 @@ pub fn stored_files(v: &Value) -> Vec<Value> {
 
 /// Several files in one message (at most 10): all are copied, or none is sent.
 pub async fn send(app: &App, me: &Ship, op: i64, paths: &[String], note: &str) -> anyhow::Result<Value> {
+    let base = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned();
+    let base = match base { Some(b) => b, None => app.db.lock().await.operation(op)?.map(|o| o.workdir).unwrap_or_default() };
+    let paths = match expand(&base, paths) { Ok(p) => p, Err(why) => return Ok(json!({"error": why})) };
+    let paths = &paths[..];
     if paths.is_empty() { return Ok(json!({"error": "give path or paths"})); }
     if paths.len() > 10 { return Ok(json!({"error": "at most 10 files in one message: send an archive, or several messages"})); }
     let mut files = Vec::new();
@@ -48,6 +52,59 @@ pub async fn send(app: &App, me: &Ship, op: i64, paths: &[String], note: &str) -
     let id = app.db.lock().await.last_of(op, &me.id.to_string()).ok().flatten();
     let names: Vec<_> = files.iter().map(|f| f["name"].clone()).collect();
     Ok(json!({"ok": true, "sent": names, "message": id}))
+}
+
+/// What a ship means by a path: a JSON list in one string, a * or ? in the file name, or a folder of files all
+/// stand for several files (a ship whose tool description predates `paths` tries those).
+fn expand(base: &str, paths: &[String]) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for p in paths {
+        let p = p.trim();
+        if p.starts_with('[') {
+            if let Ok(v) = serde_json::from_str::<Vec<String>>(p) { out.extend(expand(base, &v)?); continue; }
+        }
+        let full = match p.strip_prefix("~/") {
+            Some(r) => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(r),
+            None => PathBuf::from(base).join(p),
+        };
+        let name = full.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let dir = full.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+        let list = |d: &std::path::Path, keep: &dyn Fn(&str) -> bool| -> Result<Vec<String>, String> {
+            let mut v: Vec<String> = std::fs::read_dir(d).map_err(|e| format!("{}: {e}", d.display()))?.flatten()
+                .filter(|e| e.path().is_file() && keep(&e.file_name().to_string_lossy()))
+                .map(|e| e.path().to_string_lossy().to_string()).collect();
+            v.sort();
+            Ok(v)
+        };
+        if name.contains(['*', '?']) {
+            let v = list(&dir, &|n| wild(&name, n))?;
+            if v.is_empty() { return Err(format!("{p}: no file matches")); }
+            out.extend(v);
+        } else if full.is_dir() {
+            let v = list(&full, &|n| !n.starts_with('.'))?;
+            if v.is_empty() || v.len() > 10 {
+                return Err(format!("{p} is a folder of {} files: send up to 10 with paths, or an archive", v.len()));
+            }
+            out.extend(v);
+        } else {
+            out.push(p.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// A file-name wildcard: * any run, ? one character.
+fn wild(pat: &str, s: &str) -> bool {
+    let (p, s): (Vec<char>, Vec<char>) = (pat.chars().collect(), s.chars().collect());
+    let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
+    while j < s.len() {
+        if i < p.len() && (p[i] == '?' || p[i] == s[j]) { i += 1; j += 1; }
+        else if i < p.len() && p[i] == '*' { star = Some(i); mark = j; i += 1; }
+        else if let Some(st) = star { i = st + 1; mark += 1; j = mark; }
+        else { return false; }
+    }
+    while i < p.len() && p[i] == '*' { i += 1; }
+    i == p.len()
 }
 
 /// One file copied into Admiralty's store; Err is the reason it cannot be sent.
@@ -127,6 +184,22 @@ fn image_kind(path: &std::path::Path) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn several_files_however_a_ship_writes_them() {
+        let d = std::env::temp_dir().join(format!("adm-exp-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("shots")).unwrap();
+        for n in ["a_1.png", "a_2.png", "b.png", ".hidden"] { std::fs::write(d.join("shots").join(n), b"x").unwrap(); }
+        let base = d.to_string_lossy().to_string();
+        let e = |p: &[&str]| super::expand(&base, &p.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+            .map(|v| v.iter().map(|x| x.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>());
+        assert_eq!(e(&["shots/a_*.png"]).unwrap(), ["a_1.png", "a_2.png"]);
+        assert_eq!(e(&["shots"]).unwrap(), ["a_1.png", "a_2.png", "b.png"]);
+        assert_eq!(e(&[r#"["shots/b.png","shots/a_?.png"]"#]).unwrap(), ["b.png", "a_1.png", "a_2.png"]);
+        assert!(e(&["shots/z*"]).is_err());
+        assert_eq!(e(&["shots/b.png"]).unwrap(), ["b.png"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn only_raster_pictures_are_shown() {
         let d = std::env::temp_dir().join(format!("adm-img-{}", std::process::id()));

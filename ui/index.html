@@ -463,7 +463,11 @@ async function loadPins(redraw){const op=S.cur;if(!op){S.pins=[];S.pinned=new Se
   // Only the messages whose mark changed are drawn again.
   if(redraw)new Set([...(was||[]),...S.pinned]).forEach(id=>{if(was?.has(id)!==S.pinned.has(id)){const el=$('log').querySelector(`.msg[data-id="${id}"]`),m=S.msgs.find(x=>x.id===id)
     if(el&&m){const t=document.createElement('template');t.innerHTML=render(m);el.replaceWith(t.content.firstElementChild)}}})}
-function pinUI(){$('pinbtn').querySelector('.n').textContent=S.pins?.length||'';$('pinbtn').hidden=!S.cur;if(!$('pins').hidden)pinPanel()}
+// The badge counts the pins not seen yet: opening the panel marks this channel's pins as seen (kept per browser).
+const pinSeen=()=>JSON.parse(localStorage.getItem('admiralty-pins-seen')||'{}')
+function markPins(){const v=pinSeen();v[S.cur]=(S.pins||[]).map(x=>x.message.id);localStorage.setItem('admiralty-pins-seen',JSON.stringify(v))}
+function pinUI(){const seen=new Set(pinSeen()[S.cur]||[]),n=(S.pins||[]).filter(x=>!seen.has(x.message.id)).length
+  $('pinbtn').querySelector('.n').textContent=n||'';$('pinbtn').title=`Pinned messages of this channel (${S.pins?.length||0}${n?`, ${n} new`:''})`;$('pinbtn').hidden=!S.cur;if(!$('pins').hidden){pinPanel();markPins();$('pinbtn').querySelector('.n').textContent=''}}
 function pinPanel(){const box=$('pins'),ps=S.pins||[]
   box.innerHTML=`<h3>📌 Pinned messages<span>${ps.length||''}</span></h3>`+(ps.length?ps.map(({message:m,by})=>{const s=ship(m.author)||{name:m.author==='admiral'?'Admiral':m.author==='system'?'Admiralty':m.author}
     const who=by==='admiral'?'the Admiral':ship(by)?.name||by
@@ -473,7 +477,7 @@ function pinPanel(){const box=$('pins'),ps=S.pins||[]
     else tx=`<div class="tx">${esc(m.body)}</div>`
     return `<div class="pn" data-jump="${m.id}"><div class="hd"><b style="color:${s.color||'var(--ink)'}">${esc(s.name)}</b>${new Date(m.at).toLocaleString()} · pinned by ${esc(who)}<button class="u" data-unpin="${m.id}" title="Unpin">✕</button></div>${tx}</div>`}).join('')
     :'<div class="none">Nothing pinned here yet. Pin a message with its 📌 button, or ask a ship to pin her milestones.</div>')}
-$('pinbtn').onclick=()=>{const b=$('pins');b.hidden=!b.hidden;$('pinbtn').classList.toggle('on',!b.hidden);if(!b.hidden)pinPanel()}
+$('pinbtn').onclick=()=>{const b=$('pins');b.hidden=!b.hidden;$('pinbtn').classList.toggle('on',!b.hidden);if(!b.hidden)pinUI()}
 // Jump to a pinned message: a folded thread opens, the message is centred and flashes.
 function jump(id){const l=$('log');let el=l.querySelector(`.msg[data-id="${id}"]`);if(!el)return
   const t=el.closest('.thr');if(t){(S.openThr??=new Set()).add(+t.dataset.thr);t.querySelector('.tb').hidden=false;thrSum(t)}
