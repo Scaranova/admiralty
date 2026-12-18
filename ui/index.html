@@ -185,6 +185,8 @@ main{position:relative}
 .atts{display:flex;flex-direction:column;gap:6px}.atts.gal{flex-direction:row;flex-wrap:wrap;max-width:560px}
 .atts.gal .attw{margin:0}.atts.gal .att{width:180px;height:140px;object-fit:cover}.atts.gal>.box{flex-basis:100%}
 #pins .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:4px;margin-top:6px}#pins .pgrid img{margin:0;width:100%;height:80px;object-fit:cover}
+#tobottom{position:absolute;bottom:16px;left:50%;transform:translateX(calc(-50% - var(--sw,0px)/2));z-index:20;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:6px 16px;font-size:13px;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.45);animation:lbin .15s ease-out}
+#tobottom:hover{border-color:var(--gold)}#tobottom.new{background:var(--acc);color:#fff;border-color:var(--acc)}
 </style>
 </head>
 <body>
@@ -204,7 +206,7 @@ main{position:relative}
   <header><button class="ghost" id="menu" title="Operations">☰</button><span id="title">Naval base — awaiting orders</span><span id="tools" hidden style="float:right;display:flex;gap:6px"><button class="ghost" id="pinbtn" title="Pinned messages of this channel">📌 Pins<span class="n"></span></button><button class="ghost" id="livebtn" title="Live portraits: the ships move, blink, look at the cursor and talk">🎭 Live</button><button class="ghost" id="thrbtn" title="Compact mode: the answers to an order fold under it">🧵 Threads</button><button class="ghost" id="boardbtn" title="The orders of this operation, by state">📋 Orders</button><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays">🗜 Compact</button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context">🧹 Clear</button><button class="ghost" id="del" title="Delete this channel">🗑 Delete</button></span></header>
   <div id="paused" hidden><span></span><button>▶ Resume</button></div>
   <div id="wdbar">Home port <input id="wd"></div>
-  <div id="pane"><div id="pins" hidden></div><div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div><div id="stage"></div><div id="board" hidden></div></div>
+  <div id="pane"><div id="pins" hidden></div><button id="tobottom" hidden title="Back to the latest messages">↓ <span class="lbl">Latest</span><span class="n"></span></button><div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div><div id="stage"></div><div id="board" hidden></div></div>
   <div id="typing"></div><div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship, / for commands)"></textarea><button>Send</button></form>
 </main>
 <script src="rig.js"></script>
@@ -486,7 +488,12 @@ document.addEventListener('click',e=>{const u=e.target.closest('[data-unpin]');i
   const j=e.target.closest('[data-jump]');if(j){$('pins').hidden=true;$('pinbtn').classList.remove('on');return jump(+j.dataset.jump)}
   const p=e.target.closest('[data-pin]');if(p)return api(`/api/operations/${S.cur}/pins/${p.dataset.pin}`,{pinned:!S.pinned?.has(+p.dataset.pin)})
   if(!$('pins').hidden&&!e.target.closest('#pins,#pinbtn')){$('pins').hidden=true;$('pinbtn').classList.remove('on')}})
-function relog(){const l=$('log');l.innerHTML='';S.msgs.forEach(m=>place(m,l))}
+// Scrolled well up: a button brings the channel back to its latest message, with what arrived meanwhile.
+function downBtn(){const l=$('log'),b=$('tobottom'),far=l.scrollHeight-l.scrollTop-l.clientHeight
+  if(far<80)S.below=0;b.hidden=far<400;b.querySelector('.n').textContent=S.below?` · ${S.below} new`:'';b.classList.toggle('new',!!S.below)}
+$('log').addEventListener('scroll',downBtn,{passive:true})
+$('tobottom').onclick=()=>{const l=$('log');l.scrollTo({top:l.scrollHeight,behavior:'smooth'});S.below=0}
+function relog(){const l=$('log');l.innerHTML='';S.msgs.forEach(m=>place(m,l));S.below=0;requestAnimationFrame(downBtn)}
 $('thrbtn').onclick=()=>{S.compact=!S.compact;try{localStorage.setItem('admiralty-threads',S.compact?'1':'')}catch(e){};$('thrbtn').classList.toggle('on',S.compact);relog()}
 try{S.compact=!!localStorage.getItem('admiralty-threads');$('thrbtn').classList.toggle('on',S.compact)}catch(e){}
 function addToLog(m,box){
@@ -657,7 +664,8 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
     if(v.kind==='message'&&v.message.op!==S.cur&&v.message.author!=='admiral'&&v.message.kind!=='activity'){S.unread.add(v.message.op);saveUnread();side()}
     if(v.kind==='brief')load()
     if(v.kind==='message'&&v.message.op===S.cur){const l=$('log'),end=v.message.author==='admiral'||l.scrollHeight-l.scrollTop-l.clientHeight<80
-      S.msgs.push(v.message);place(v.message,l);liven(v.message);if(end)l.scrollTop=1e9  // an older passage being read stays in place
+      S.msgs.push(v.message);place(v.message,l);liven(v.message);if(end)l.scrollTop=1e9;else if(v.message.kind!=='activity')S.below=(S.below||0)+1  // an older passage being read stays in place
+      downBtn()
       stage()}}}
 document.getElementById('logo').insertAdjacentHTML('afterbegin',KIKU)
 try{if(localStorage.getItem('admiralty-gauges'))fold(true)}catch(e){}
