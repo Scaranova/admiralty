@@ -52,6 +52,8 @@ a web UI, and an optional desktop window.
   folder, or use its 📁 button). The flagship and the battleships manage them: move, rename, merge or dissolve folders,
   rename, reopen, close or delete operations. A ship asked to open an operation first offers the Admiral the folder
   that fits best.
+- **Messages during a turn**: what reaches a busy ship waits for the end of her turn, then comes as one message
+  asking her to handle each in order (a 📥 line says so). Start an order with `!` to break into her turn instead.
 - **Pictures in the chat**: a PNG, JPEG, GIF, WebP or AVIF a ship sends with `send_file` shows in the chat; a click
   opens it full screen (Esc or a click beside it closes, ← → go through the channel's pictures, a click on a large
   one shows it at full size). The type is read from the file's bytes; SVG and anything else stay downloads. A ship can send up to 10

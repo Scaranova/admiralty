@@ -111,7 +111,18 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
     if app.queued(ship.id, op, from, text).await? { return Ok(()); }
     // A report is an answer, not an order: answering it back would start a ping-pong.
     let reply_to = if text.starts_with("Report:") { "" } else { from };
+    // "!" in front: the Admiral breaks into her turn now (to stop or redirect her); anything else waits for its end.
+    let (urgent, text) = match text.strip_prefix('!') { Some(t) if from == "Admiral" => (true, t.trim_start()), _ => (false, text) };
     let line = format!("[{from}] {text}");
+    if !urgent && app.busy.lock().unwrap().contains(&(ship.id, op)) {
+        let n = { let mut i = app.inbox.lock().unwrap(); let v = i.entry((ship.id, op)).or_default(); v.push((reply_to.to_string(), line.clone())); v.len() };
+        if from == "Admiral" && n == 1 {
+            app.post_by(op, ship.id, &format!("📥 @{} is mid-task: she gets this when her turn ends (start with ! to break in).", ship.name)).await;
+        }
+        if from == "Admiral" { app.asked.lock().unwrap().remove(&(ship.id, op)); }
+        app.orders.lock().unwrap().entry((ship.id, op)).or_default().push(line);
+        return Ok(());
+    }
     say(app.clone(), ship.clone(), op, reply_to, &line).await?;
     if from == "Admiral" { app.asked.lock().unwrap().remove(&(ship.id, op)); }
     app.orders.lock().unwrap().entry((ship.id, op)).or_default().push(line);
@@ -125,8 +136,25 @@ pub async fn wake(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str
     Ok(())
 }
 
+/// Her turn is over: what reached her meanwhile, as one message that asks her to answer each.
+fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+    Box::pin(async move {
+        let mail = app.inbox.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
+        if mail.is_empty() { return; }
+        let mut to: Vec<String> = vec![];
+        for (r, _) in &mail { if !r.is_empty() && !to.contains(r) { to.push(r.clone()); } }
+        let text = if mail.len() == 1 { mail[0].1.clone() } else {
+            format!("{} messages reached you during your last turn. Handle EVERY one of them, in order, and say what you did for each:\n\n{}",
+                    mail.len(), mail.iter().enumerate().map(|(k, (_, l))| format!("{}. {l}", k + 1)).collect::<Vec<_>>().join("\n\n"))
+        };
+        app.orders.lock().unwrap().insert((ship.id, op), mail.iter().map(|m| m.1.clone()).collect());
+        let _ = say(app.clone(), ship, op, &to.join(","), &text).await;
+    })
+}
+
 async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> anyhow::Result<()> {
     let key = (ship.id, op);
+    app.busy.lock().unwrap().insert(key);
     // The model for this order: the effort its author gave, else her own; a report changes nothing.
     let wanted = app.wanted.lock().unwrap().remove(&key);
     let current = app.models.lock().unwrap().get(&key).cloned();
@@ -221,6 +249,11 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
         }
         let _ = child.wait().await;
         reader_app.procs.lock().await.remove(&(ship.id, op));
+        reader_app.busy.lock().unwrap().remove(&(ship.id, op));
+        // Gone mid-turn: a pause repeats her orders when she wakes (the waiting ones are among them); otherwise
+        // what waited is handed to a fresh process now.
+        if reader_app.paused_at().is_some() { reader_app.inbox.lock().unwrap().remove(&(ship.id, op)); }
+        else { flush(reader_app.clone(), ship.clone(), op).await; }
         reader_app.pids.lock().unwrap().remove(&(ship.id, op));
         reader_app.set_followed((ship.id, op), vec![]);
         reader_app.state(ship.id, op, "docked", "");
@@ -241,6 +274,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             // A turn begins, also one she starts herself when a shell ends.
             let idle = app.states.lock().unwrap().get(&(ship.id, op)).is_some_and(|s| s.0 == "standby");
             if idle { app.state(ship.id, op, "thinking", ""); }
+            app.busy.lock().unwrap().insert((ship.id, op));
         }
         // The answer to a /model line is Claude Code's, not hers.
         Some("assistant") if v["message"]["model"] == "<synthetic>" => {}
@@ -280,6 +314,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
         } => {}
         Some("result") => {
             app.orders.lock().unwrap().remove(&(ship.id, op));
+            app.busy.lock().unwrap().remove(&(ship.id, op));
             app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));
             // Her turn is over, but she still awaits an answer.
             if app.asked.lock().unwrap().contains(&(ship.id, op)) { app.state(ship.id, op, "waiting", "question to the Admiral"); }
@@ -288,9 +323,11 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
             // A ship ordered by another ship reports back on her own: her last words of the
             // turn go to whoever gave the order, unless she already wrote to her.
-            let from = app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
+            let froms = app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
             let (text, sent) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
-            if from != "Admiral" && !from.is_empty() && !text.is_empty() && !sent.contains(&from) {
+            // Several senders when she answered a batch: each ship among them gets the report.
+            for from in froms.split(',').filter(|f| !f.is_empty()) {
+            if from != "Admiral" && !text.is_empty() && !sent.contains(from) {
                 let to = app.db.lock().await.ships().ok().and_then(|v| v.into_iter().find(|x| x.name == from));
                 if let Some(to) = to {
                     let report: String = text.chars().take(if ship.role.starts_with("escort") { 4000 } else { 1500 }).collect();
@@ -299,6 +336,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                     }
                 }
             }
+            }
             let last = app.last_text.lock().unwrap().clone();
             if ship.role == "flagship" && last.0 == ship.id { crate::notify(&ship.name, &last.1); }
             if v["is_error"] == true {
@@ -306,6 +344,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 app.post(op, "system", "text", &format!("{} reports damage: {e}", ship.name)).await;
                 crate::notify(&format!("{} damaged", ship.name), e);
             }
+            flush(app.clone(), ship.clone(), op).await;
         }
         _ => {}
     }

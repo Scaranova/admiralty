@@ -58,6 +58,10 @@ pub struct App {
     pub last_text: std::sync::Mutex<(i64, String)>,
     /// Who last gave each ship an order in each operation.
     pub reply_to: std::sync::Mutex<HashMap<Key, String>>,
+    /// Ships in the middle of a turn, and what reached them meanwhile (sender, line): handed over together when
+    /// the turn ends, instead of being slipped into it, where the newer message overshadowed the older one.
+    pub busy: std::sync::Mutex<std::collections::HashSet<Key>>,
+    pub inbox: std::sync::Mutex<HashMap<Key, Vec<(String, String)>>>,
     /// The current turn: its last text, and the ships it already messaged.
     pub turn: std::sync::Mutex<HashMap<Key, (String, std::collections::HashSet<String>)>>,
     pub costs: std::sync::Mutex<HashMap<Key, f64>>,
@@ -426,6 +430,7 @@ pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
         let pid = app.pids.lock().unwrap().remove(&(s, op));
         if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
         app.procs.lock().await.remove(&(s, op));
+        app.inbox.lock().unwrap().remove(&(s, op));  // stopped on purpose: nothing waits for her
         app.states.lock().unwrap().remove(&(s, op));
         app.asked.lock().unwrap().remove(&(s, op));
         app.costs.lock().unwrap().remove(&(s, op));
@@ -480,6 +485,7 @@ pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     let pid = app.pids.lock().unwrap().remove(&(ship, op));
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
+    app.inbox.lock().unwrap().remove(&(ship, op));  // stopped on purpose: nothing waits for her
     let name = app.db.lock().await.ship(ship).map_err(err)?.map(|s| s.name).unwrap_or_default();
     app.post(op, "system", "text", &format!("⚓ {name} recalled to port by {by}.")).await;
     Ok(Json(json!({"ok": pid.is_some()})))
@@ -511,7 +517,7 @@ async fn serve() -> anyhow::Result<()> {
     let app = Arc::new(App {
         paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
-        pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), turn: Default::default(),
+        pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
         files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), switching: Default::default(), wanted_think: Default::default(), thinks: Default::default(), home,
     });
