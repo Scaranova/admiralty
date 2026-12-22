@@ -42,6 +42,7 @@ const phone = matchMedia('(max-width:640px)');
 let hud;
 const frameView = () => {
   const right = panelEl.hidden || phone.matches ? 0 : panelEl.offsetWidth;
+  scene.setPaused(!panelEl.hidden && phone.matches);
   // The bar wraps beside the panel rather than going under it.
   $('hud').style.setProperty('--right', `${right}px`);
   const top = $('topbar').getBoundingClientRect().bottom;
