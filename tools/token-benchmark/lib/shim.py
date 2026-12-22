@@ -1,0 +1,147 @@
+#!/usr/bin/python3 -I
+"""Stands in for `claude`, first on the PATH of a run: starts the real one, passes everything through, and keeps a record.
+
+Its settings are in shim.json beside it, so that nothing about the measurement shows in the environment of the sessions.
+What it changes, and nothing else:
+  - HOME goes back to the real one (the daemon of side B has a home of its own, claude needs its login);
+  - telemetry is switched on, towards the collector of the run, with the number of this process;
+  - with a pin, --model / --effort and the /model / /effort lines of ship sessions name the pinned ones.
+"""
+
+import ctypes
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SWITCH = re.compile(r"^/(model|effort) \S+$")
+
+
+def kind_of(args: list[str], env) -> str:
+    if "--input-format" in args:
+        return "ship" if env.get("ADMIRALTY_CREW") else "session"
+    if args[:2] == ["-p", "ok"]:
+        return "probe"          # main.rs, probe_usage: the plan usage, asked at start
+    if "Read,Grep,Glob,Skill" in args:
+        return "one-shot"       # agent.rs, one_shot: a review pass
+    if args and args[-1].startswith("Give a 2-4 word kebab-case name"):
+        return "name"           # agent.rs, name_operation
+    return "other"
+
+
+def pin_args(args: list[str], pin: dict) -> list[str]:
+    out = list(args)
+    for flag, value in (("--model", pin["model"]), ("--effort", pin["effort"])):
+        if flag in out:
+            out[out.index(flag) + 1] = value
+        else:
+            out += [flag, value]
+    return out
+
+
+def pin_line(line: bytes, pin: dict) -> tuple[bytes, bool]:
+    """A line for the session's stdin, and whether it is a command of the daemon's instead of a turn."""
+    if b'"/compact"' in line:
+        return line, True
+    if b'"/model ' not in line and b'"/effort ' not in line:
+        return line, False
+    data = json.loads(line)
+    for part in data["message"]["content"]:
+        match = SWITCH.match(part.get("text", ""))
+        if match:
+            if pin:
+                part["text"] = f"/{match[1]} {pin[match[1]]}"
+            return json.dumps(data).encode() + b"\n", True
+    return line, False
+
+
+def environment(conf: dict, number: str) -> dict:
+    env = dict(os.environ)
+    env.update(conf["restore"])
+    for name in conf["remove"]:
+        env.pop(name, None)
+    env.update(CLAUDE_CODE_ENABLE_TELEMETRY="1", OTEL_LOGS_EXPORTER="otlp", OTEL_EXPORTER_OTLP_PROTOCOL="http/json",
+               OTEL_EXPORTER_OTLP_ENDPOINT=conf["collector"], OTEL_LOGS_EXPORT_INTERVAL="1000",
+               OTEL_RESOURCE_ATTRIBUTES=f"tb.proc={number}")
+    return env
+
+
+def main() -> int:
+    conf = json.loads((HERE / "shim.json").read_text())
+    args = sys.argv[1:]
+    kind = kind_of(args, os.environ)
+    pin = conf["pin"] if kind in ("ship", "session", "one-shot") else None
+    if pin:
+        args = pin_args(args, pin)
+    number = f"{time.time_ns()}-{os.getpid()}"
+    folder = Path(conf["procs"]) / number
+    folder.mkdir(parents=True)
+    crew = os.environ.get("ADMIRALTY_CREW", "").split("/")
+    meta = {"proc": number, "kind": kind, "ship": int(crew[1]) if len(crew) == 3 else None, "args": args, "asked": sys.argv[1:],
+            "cwd": os.getcwd(), "start": time.time(), "end": None, "exit": None, "switches": 0}
+
+    def note():
+        temporary = folder / "meta.json.tmp"
+        temporary.write_text(json.dumps(meta, indent=1))
+        temporary.replace(folder / "meta.json")
+    note()
+
+    parent = os.getpid()
+
+    def tied():
+        # If this process is killed outright, the real one must not go on alone.
+        ctypes.CDLL(None).prctl(1, signal.SIGTERM)
+        if os.getppid() != parent:
+            os._exit(1)
+
+    with open(folder / "stderr.log", "wb") as errors:
+        child = subprocess.Popen([conf["claude"], *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
+                                 env=environment(conf, number), preexec_fn=tied)
+    for name in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(name, lambda number, _: child.send_signal(number))
+
+    def feed():
+        with open(folder / "stdin.log", "wb") as log:
+            for line in sys.stdin.buffer:
+                line, switch = pin_line(line, pin) if kind in ("ship", "session") else (line, False)
+                meta["switches"] += switch
+                log.write(line)
+                log.flush()
+                try:
+                    child.stdin.write(line)
+                    child.stdin.flush()
+                except BrokenPipeError:
+                    return
+        child.stdin.close()
+    threading.Thread(target=feed, daemon=True).start()
+
+    listening = True
+    with open(folder / "stdout.log", "wb") as log:
+        for line in child.stdout:
+            if listening:
+                try:
+                    sys.stdout.buffer.write(line)
+                    sys.stdout.buffer.flush()
+                except BrokenPipeError:
+                    listening = False       # the daemon is gone: keep reading, the last figures count
+            if not line.startswith(b'{"type":"stream_event"'):
+                log.write(line)
+                log.flush()
+    meta["exit"] = child.wait()
+    meta["end"] = time.time()
+    note()
+    if not listening:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+    return meta["exit"] if meta["exit"] >= 0 else 128 - meta["exit"]
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)

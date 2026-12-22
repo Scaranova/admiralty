@@ -1,0 +1,19 @@
+{
+ "title": "Long conversation",
+ "turns": [
+  "I'm taking over this project. Walk me through the life of an order, from creation to shipping, and tell me what changes in the data file at each step.",
+  "Now read the tests. Which behaviours of orders and inventory have no test at all? Just the list, don't write them.",
+  "First change: an optional note on orders. `order create ... --note TEXT` stores it, and `order show` prints `note: TEXT` right after the region, only when there is one. Data files we already have must still load. With tests and docs, as for everything that follows.",
+  "Next, `order list [--status STATUS]`: one line per order, by id, `ID  STATUS  CUSTOMER  TOTAL` with two spaces between the columns.",
+  "How does the ranking in the product search work? Show me with the products of data/products.csv a search whose order could surprise someone.",
+  "Make this change there: when the search is exactly the SKU of a product, upper or lower case, that product comes first, whatever the scores say.",
+  "Go through data/movements.csv: which three products had the largest total downward corrections, and how much for each?",
+  "Add `report movements SKU`: from the event log, one line per stock event of that product, oldest first, `TIME  EVENT  QUANTITY`, two spaces between the columns. For an adjustment the quantity is the signed difference.",
+  "Some customers want partial shipping. Before we write anything: what would have to change? Compare two designs and recommend one. No code yet.",
+  "We'll leave partial shipping for later. Instead, let `order ship` take several ids, `order ship 1 2 3`: all of them ship or none does, and it prints the usual line for each.",
+  "Add `--tag TAG` to `report low-stock`, to list only the products that have this tag.",
+  "Last thing: write a CHANGELOG.md with an \"Unreleased\" section that lists everything we changed in this conversation, one line each, and make sure docs/cli.md is up to date."
+ ],
+ "max_minutes": 120,
+ "max_usd": 30
+}

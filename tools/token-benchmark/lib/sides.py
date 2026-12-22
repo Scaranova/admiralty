@@ -1,0 +1,313 @@
+"""The two sides: A, one plain `claude` session; B, a separate Admiralty instance given the same texts."""
+
+import json
+import os
+import queue
+import re
+import signal
+import socket
+import sqlite3
+import subprocess
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import measure
+
+LIVE_PORT = 7341
+# The one answer to any question, on both sides.
+STOCK_REPLY = "Nobody is available to answer: use your best judgement and carry on."
+MAX_REPLIES = 5
+# What nobody at the keyboard would allow, on either side. Everything else is allowed.
+REFUSED = re.compile(r"\bsudo\b|\bgit\s+push\b|\bshutdown\b|\breboot\b|:7341\b|share/admiralty/admiralty\.db|\brm\s+-\w+\s+(/|~|\$HOME)(\s|$)")
+# An order still open while nobody works any more: how long before we take the fleet for finished.
+STALLED = 60
+PERMISSION_TIMEOUT = 600
+
+
+class Stop(Exception):
+    """The run ends here: status and reason."""
+
+    def __init__(self, status: str, reason: str):
+        super().__init__(reason)
+        self.status = status
+
+
+class Side:
+    def __init__(self, job):
+        self.job = job
+        self.turns: list[dict] = []
+        self.permissions = {"allowed": 0, "refused": 0}
+        self.replies = 0
+        self.notes: list[str] = []
+
+    def guard(self) -> None:
+        job = self.job
+        if time.time() - job.started > job.max_minutes * 60:
+            raise Stop("time limit", f"{job.max_minutes} minutes")
+        if job.collector.usd() > job.max_usd:
+            raise Stop("spend limit", f"{job.max_usd} USD")
+
+    def decide(self, text: str) -> bool:
+        allow = not REFUSED.search(text)
+        self.permissions["allowed" if allow else "refused"] += 1
+        return allow
+
+
+class Plain(Side):
+    """A: `claude -p` over stream-json, as in a terminal: the user's messages one after the other in one session."""
+
+    def start(self) -> None:
+        job = self.job
+        args = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                "--permission-mode", "acceptEdits", "--permission-prompt-tool", "stdio"]
+        self.process = subprocess.Popen(args, cwd=job.repo, env=job.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, start_new_session=True, executable=str(job.bin / "claude"))
+        self.lines: queue.Queue = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        for line in self.process.stdout:
+            self.lines.put(json.loads(line))
+        self.lines.put(None)
+
+    def _send(self, data: dict) -> None:
+        self.process.stdin.write(json.dumps(data).encode() + b"\n")
+        self.process.stdin.flush()
+
+    def turn(self, text: str) -> str:
+        begun = time.time()
+        self._send({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+        busy, tasks, idle_since, said = True, [], None, []
+        while True:
+            self.guard()
+            if not busy and not tasks:
+                idle_since = idle_since or time.time()
+                if time.time() - idle_since >= self.job.quiet:
+                    break
+            try:
+                event = self.lines.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if event is None:
+                raise Stop("error", "claude ended before the job did")
+            kind, sub = event.get("type"), event.get("subtype")
+            if kind == "system" and sub == "init":
+                busy, idle_since = True, None
+            elif kind == "system" and sub == "background_tasks_changed":
+                tasks, idle_since = event.get("tasks") or [], None
+            elif kind == "assistant" and not event.get("parent_tool_use_id"):
+                said += [c["text"] for c in event["message"]["content"] if c.get("type") == "text"]
+            elif kind == "control_request":
+                self._answer(event)
+            elif kind == "result":
+                busy, idle_since = False, time.time()
+                if event.get("is_error"):
+                    raise Stop("error", str(event.get("result") or sub)[:300])
+        self.turns.append({"start": begun, "end": idle_since, "seconds": round(idle_since - begun, 1)})
+        return "\n\n".join(said)
+
+    def _answer(self, event: dict) -> None:
+        request = event["request"]
+        if request.get("subtype") != "can_use_tool":
+            raise Stop("error", f"unexpected control request {request.get('subtype')}")
+        if request["tool_name"] == "AskUserQuestion":
+            self.replies += 1
+            if self.replies > MAX_REPLIES:
+                raise Stop("error", "keeps asking questions")
+            answer = {"behavior": "deny", "message": STOCK_REPLY}
+        elif self.decide(json.dumps(request["input"])):
+            answer = {"behavior": "allow", "updatedInput": request["input"]}
+        else:
+            answer = {"behavior": "deny", "message": "Not allowed."}
+        self._send({"type": "control_response", "response": {"subtype": "success", "request_id": event["request_id"], "response": answer}})
+
+    def stop(self) -> None:
+        if self.process.poll() is None:
+            self.process.stdin.close()
+            try:
+                self.process.wait(20)
+            except subprocess.TimeoutExpired:
+                self.process.terminate()
+
+
+class Fleet(Side):
+    """B: `admiralty serve` on its own port, database and home. The harness is the Admiral at the page: it posts the
+    texts, answers what reaches the Admiral, and presses Merge."""
+
+    def start(self) -> None:
+        job = self.job
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        assert port != LIVE_PORT
+        self.url = f"http://127.0.0.1:{port}"
+        database = job.work / "data" / "bench.db"
+        database.parent.mkdir()
+        (job.work / "home").mkdir()
+        # The daemon keeps worktrees and review files under $HOME: it gets one of its own. The shim gives the real one
+        # back to claude, and with it to everything the sessions run.
+        env = job.env | {"HOME": str(job.work / "home"), "ADMIRALTY_DB": str(database), "ADMIRALTY_ADDR": f"127.0.0.1:{port}",
+                         "ADMIRALTY_WORKDIR": str(job.repo), "ADMIRALTY_UI": str(job.build / "src" / "ui"),
+                         "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"}
+        self.process = subprocess.Popen([str(job.build / "src/target/release/admiralty"), "serve"], cwd=job.work, env=env,
+                                        stdin=subprocess.DEVNULL, stdout=open(job.results / "daemon.log", "wb"),
+                                        stderr=subprocess.STDOUT, start_new_session=True)
+        for _ in range(100):
+            try:
+                self.snapshot = self._get("/api/snapshot")
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise Stop("error", "the daemon does not answer")
+        with sqlite3.connect(database, timeout=10) as db:
+            if job.pin:
+                db.execute("UPDATE ships SET model=?", (job.pin["model"],))
+            # Operation numbers no other instance uses, so that no path can meet another one's.
+            db.execute("INSERT INTO retired(id) VALUES(?)", (10000 + int(time.time()) // 10 % 80000,))
+        db.close()
+        self.operation = None
+        self.answered: set = set()
+        self.pending: dict[int, float] = {}
+        self.merges: list[dict] = []
+        self.leftovers: list[str] = []
+        self.stalled = 0
+
+    def _call(self, path: str, body: dict | None = None):
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(self.url + path, data, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            return json.loads(answer.read() or b"null")
+
+    def _get(self, path: str):
+        return self._call(path)
+
+    def _operations(self) -> list[int]:
+        return [o["id"] for o in self.snapshot["operations"]]
+
+    def _messages(self) -> list[dict]:
+        found = [m for op in self._operations() for m in self._get(f"/api/operations/{op}/messages")]
+        return sorted(found, key=lambda m: m["id"])
+
+    def _admiral(self, messages: list[dict], since: int) -> None:
+        """What waits for the Admiral: permissions no ship answers, and questions."""
+        for m in messages:
+            if m["id"] <= since or m["id"] in self.answered:
+                continue
+            if m["kind"] == "permission":
+                body = json.loads(m["body"])
+                if body["status"] != "pending":
+                    self.answered.add(m["id"])
+                elif body["to"] == "Admiral" or time.time() - m["at"] / 1000 > PERMISSION_TIMEOUT + 5:
+                    self.answered.add(m["id"])
+                    if body["to"] != "Admiral":
+                        self.notes.append(f"@{body['to']} left a permission unanswered for ten minutes")
+                    self._call(f"/api/permissions/{body['id']}", {"allow": self.decide(body["summary"])})
+            elif m["kind"] == "question":
+                self.answered.add(m["id"])
+                self.replies += 1
+                if self.replies > MAX_REPLIES:
+                    raise Stop("error", "keeps asking questions")
+                self._call(f"/api/operations/{m['op']}/messages", {"text": f"@{json.loads(m['body'])['ship']} {STOCK_REPLY}"})
+
+    def _working(self, messages: list[dict]) -> bool:
+        if any(s["state"] not in ("standby", "docked") for s in self.snapshot["states"]) or self.snapshot["shells"]:
+            return True
+        # Helpers have no state: a process of theirs that has not ended.
+        if any(p["kind"] in ("one-shot", "name", "other") and p["end"] is None for p in self.job.metas()):
+            return True
+        texts = [m["body"] for m in messages if m["author"] == "system"]
+        return sum(t.startswith("🧪") for t in texts) > sum(t.startswith(("🔴→🟢", "⚠ Not proven", "⚠ Proof")) for t in texts)
+
+    def turn(self, text: str) -> str:
+        begun = time.time()
+        since = max((m["id"] for m in self._messages()), default=0) if self.operation else 0
+        if self.operation is None:
+            self.operation = self._call("/api/operations", {"text": text, "workdir": str(self.job.repo)})["id"]
+        else:
+            self._call(f"/api/operations/{self.operation}/messages", {"text": text})
+        idle_since = None
+        while True:
+            self.guard()
+            if self.process.poll() is not None:
+                raise Stop("error", "the daemon ended")
+            self.snapshot = self._get("/api/snapshot")
+            messages = self._messages()
+            self._admiral(messages, since)
+            damage = [m["body"] for m in messages if m["id"] > since and m["author"] == "system" and " reports damage: " in m["body"]]
+            if damage:
+                raise Stop("error", damage[0][:300])
+            if self._working(messages):
+                idle_since = None
+            else:
+                idle_since = idle_since or time.time()
+                quiet = time.time() - idle_since
+                left = [t for op in self._operations() for t in self._get(f"/api/operations/{op}/tasks") if t["status"] != "done"]
+                if quiet >= (max(self.job.quiet, STALLED if self.job.quiet >= 5 else 3) if left else self.job.quiet):
+                    self.stalled += len(left)
+                    break
+            time.sleep(0.4)
+        # A last look: what came with the end of the last turn.
+        news = [m for m in self._messages() if m["id"] > since]
+        if any(m["body"].startswith("⛔") for m in news if m["author"] == "system"):
+            self.notes.append("the message limit between ships was reached")
+        self._merge()
+        self.turns.append({"start": begun, "end": idle_since, "seconds": round(idle_since - begun, 1)})
+        # What the Admiral reads: the ships' words to him, not their messages to each other.
+        return "\n\n".join(m["body"] for m in news if m["kind"] == "text" and m["author"].isdigit() and not m["body"].startswith(("→ @", "📣 ")))
+
+    def _merge(self) -> None:
+        """The Merge button, for every branch of a ship that is ahead, the oldest work first."""
+        def git(*args, where=self.job.repo):
+            return subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True).stdout.strip()
+        ships = {s["name"].lower(): s["id"] for s in self.snapshot["ships"]}
+        for branch in git("for-each-ref", "--sort=committerdate", "--format=%(refname:short)", "refs/heads/admiralty").splitlines():
+            if git("rev-list", "--count", f"HEAD..{branch}") in ("", "0"):
+                continue
+            operation, _, ship = branch.removeprefix("admiralty/op").partition("-")
+            ok = self._call(f"/api/operations/{operation}/merge/{ships[ship]}", {})["ok"]
+            self.merges.append({"branch": branch, "ok": ok})
+        for tree in self.snapshot["worktrees"]:
+            if git("status", "--porcelain", where=tree["dir"]):
+                self.leftovers.append(Path(tree["dir"]).name)
+
+    def stop(self) -> None:
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+        # Their pipes are closed: the sessions end by themselves and send their last figures.
+        deadline = time.time() + 20
+        while time.time() < deadline and any(p["end"] is None for p in self.job.metas()):
+            time.sleep(0.2)
+
+
+def tagged(tag: str) -> list[int]:
+    """Processes of a run that are still there."""
+    found, mark = [], f"TB_RUN={tag}".encode()
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit() and int(entry.name) != os.getpid():
+            try:
+                if mark in (entry / "environ").read_bytes().split(b"\0"):
+                    found.append(int(entry.name))
+            except OSError:
+                pass
+    return found
+
+
+def sweep(tag: str) -> int:
+    left = tagged(tag)
+    for sign, wait in ((signal.SIGTERM, 3), (signal.SIGKILL, 1)):
+        for pid in tagged(tag):
+            try:
+                os.kill(pid, sign)
+            except ProcessLookupError:
+                pass
+        deadline = time.time() + wait
+        while time.time() < deadline and tagged(tag):
+            time.sleep(0.1)
+    return len(left)

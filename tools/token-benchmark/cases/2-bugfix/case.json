@@ -1,0 +1,8 @@
+{
+ "title": "Small bug fix",
+ "turns": [
+  "After we cancel certain orders, `stock level` keeps showing units as reserved although no open order holds them. Most cancellations are fine and I can't see what the bad ones have in common. Find the cause, fix it, and add a test that would have caught it."
+ ],
+ "max_minutes": 20,
+ "max_usd": 5
+}

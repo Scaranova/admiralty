@@ -1,0 +1,57 @@
+[
+ {
+  "file": "stockroom/formats/__init__.py",
+  "old": "from . import csvfmt",
+  "new": "from . import cardsfmt, csvfmt, edifmt, fixedfmt, inifmt, jsonlfmt, markdownfmt, tsvfmt, xmlfmt"
+ },
+ {
+  "file": "stockroom/formats/__init__.py",
+  "old": "FORMATS = {\"csv\": csvfmt}",
+  "new": "FORMATS = {\"csv\": csvfmt, \"tsv\": tsvfmt, \"jsonl\": jsonlfmt, \"ini\": inifmt, \"xml\": xmlfmt, \"fixed\": fixedfmt, \"markdown\": markdownfmt, \"edi\": edifmt, \"cards\": cardsfmt}"
+ },
+ {
+  "file": "stockroom/formats/__init__.py",
+  "old": "EXTENSIONS = {\".csv\": \"csv\"}",
+  "new": "EXTENSIONS = {\".csv\": \"csv\", \".tsv\": \"tsv\", \".jsonl\": \"jsonl\", \".ini\": \"ini\", \".xml\": \"xml\", \".fix\": \"fixed\", \".md\": \"markdown\", \".edi\": \"edi\", \".cards\": \"cards\"}"
+ },
+ {
+  "file": "docs/formats/tsv.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`tsvfmt.py`)."
+ },
+ {
+  "file": "docs/formats/jsonl.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`jsonlfmt.py`)."
+ },
+ {
+  "file": "docs/formats/ini.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`inifmt.py`)."
+ },
+ {
+  "file": "docs/formats/xml.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`xmlfmt.py`)."
+ },
+ {
+  "file": "docs/formats/fixed.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`fixedfmt.py`)."
+ },
+ {
+  "file": "docs/formats/markdown.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`markdownfmt.py`)."
+ },
+ {
+  "file": "docs/formats/edi.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`edifmt.py`)."
+ },
+ {
+  "file": "docs/formats/cards.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`cardsfmt.py`)."
+ }
+]

@@ -1,0 +1,61 @@
+sku,name,price,tags,threshold
+BOLT-4,Bolt 4 mm,9.33,hardware|metal,5
+BOLT-5,Bolt 5 mm,3.53,hardware|metal,
+BOLT-6,Bolt 6 mm,1.29,hardware|metal,20
+BOLT-8,Bolt 8 mm,7.92,hardware|metal,20
+BOLT-10,Bolt 10 mm,28.76,hardware|metal,5
+BOLT-12,Bolt 12 mm,15.57,hardware|metal,
+NUT-4,Nut 4 mm,2.63,hardware|metal,20
+NUT-5,Nut 5 mm,13.91,hardware|metal,
+NUT-6,Nut 6 mm,21.21,hardware|metal,
+NUT-8,Nut 8 mm,20.06,hardware|metal,
+NUT-10,Nut 10 mm,36.13,hardware|metal,20
+NUT-12,Nut 12 mm,17.50,hardware|metal,
+WASH-4,Washer 4 mm,12.90,hardware|metal,5
+WASH-5,Washer 5 mm,12.69,hardware|metal,
+WASH-6,Washer 6 mm,2.97,hardware|metal,50
+WASH-8,Washer 8 mm,0.53,hardware|metal,5
+WASH-10,Washer 10 mm,15.48,hardware|metal,5
+WASH-12,Washer 12 mm,4.81,hardware|metal,
+SCREW-4,Wood screw 4 mm,6.63,hardware|wood,5
+SCREW-5,Wood screw 5 mm,23.36,hardware|wood,20
+SCREW-6,Wood screw 6 mm,16.72,hardware|wood,20
+SCREW-8,Wood screw 8 mm,1.44,hardware|wood,
+SCREW-10,Wood screw 10 mm,6.34,hardware|wood,50
+SCREW-12,Wood screw 12 mm,2.62,hardware|wood,
+PIPE-4,Copper pipe 4 mm,4.99,plumbing|metal,5
+PIPE-5,Copper pipe 5 mm,20.48,plumbing|metal,
+PIPE-6,Copper pipe 6 mm,35.64,plumbing|metal,50
+PIPE-8,Copper pipe 8 mm,18.13,plumbing|metal,
+PIPE-10,Copper pipe 10 mm,19.43,plumbing|metal,
+PIPE-12,Copper pipe 12 mm,18.59,plumbing|metal,
+ELBOW-4,Pipe elbow 4 mm,29.35,plumbing,20
+ELBOW-5,Pipe elbow 5 mm,2.13,plumbing,
+ELBOW-6,Pipe elbow 6 mm,0.23,plumbing,50
+ELBOW-8,Pipe elbow 8 mm,21.67,plumbing,
+ELBOW-10,Pipe elbow 10 mm,20.59,plumbing,
+ELBOW-12,Pipe elbow 12 mm,26.56,plumbing,
+CABLE-4,Cable 4 mm,30.49,electric,5
+CABLE-5,Cable 5 mm,17.23,electric,5
+CABLE-6,Cable 6 mm,39.25,electric,5
+CABLE-8,Cable 8 mm,15.55,electric,50
+CABLE-10,Cable 10 mm,34.56,electric,50
+CABLE-12,Cable 12 mm,24.82,electric,50
+LAMP-4,Lamp 4 mm,21.71,electric|light,50
+LAMP-5,Lamp 5 mm,35.53,electric|light,5
+LAMP-6,Lamp 6 mm,11.27,electric|light,5
+LAMP-8,Lamp 8 mm,25.94,electric|light,20
+LAMP-10,Lamp 10 mm,32.41,electric|light,50
+LAMP-12,Lamp 12 mm,24.48,electric|light,50
+PAINT-4,Paint pot 4 mm,32.54,paint,
+PAINT-5,Paint pot 5 mm,17.56,paint,
+PAINT-6,Paint pot 6 mm,3.61,paint,
+PAINT-8,Paint pot 8 mm,37.95,paint,50
+PAINT-10,Paint pot 10 mm,2.75,paint,5
+PAINT-12,Paint pot 12 mm,15.05,paint,
+BRUSH-4,Brush 4 mm,13.12,paint|tool,
+BRUSH-5,Brush 5 mm,2.75,paint|tool,50
+BRUSH-6,Brush 6 mm,6.48,paint|tool,5
+BRUSH-8,Brush 8 mm,2.71,paint|tool,
+BRUSH-10,Brush 10 mm,13.85,paint|tool,
+BRUSH-12,Brush 12 mm,30.20,paint|tool,

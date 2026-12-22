@@ -1,0 +1,7 @@
+[
+ {
+  "file": "stockroom/orders.py",
+  "old": "        inventory.release(store, quantities(order))",
+  "new": "        inventory.release(store, {line.sku: line.quantity for line in order.lines})"
+ }
+]
