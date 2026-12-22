@@ -225,8 +225,9 @@ def _parts(text: str) -> list[str]:
 
 
 def _is(part: str, *wanted) -> bool:
-    # Where the quoted lines end is not marked: the message begins after one of the closing brackets.
-    starts = [m.end() for m in re.finditer(r"\)\n", part)] if QUOTING.match(part) else [0]
+    # Where the quoted lines end is not marked: the message begins after one of the closing brackets. The sender's name
+    # stands before the quoted lines, so what begins with a name there is one more of them.
+    starts = [m.end() for m in re.finditer(r"\)\n(?!\[)", part)] if QUOTING.match(part) else [0]
     return any(w.match(part[at:]) for at in starts for w in wanted)
 
 

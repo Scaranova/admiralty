@@ -452,7 +452,9 @@ class Counting(unittest.TestCase):
                 ("[Yamato] " + quoted % "a (b)\nc" + ask("f() (\n  rm x\n)\nf"), "supervision"),
                 (batch("[Yamato] " + ask(lines), "[Admiralty] " + remind, "[Nagato] " + grant), "supervision"), (batch("[Yamato] " + ask(lines), "[Nagato] Fix it."), "mixed"),
                 # Messages that only quote one.
-                ("[Nagato] " + quoted % ask(lines) + "Now fix the totals.", "work"), ("[Nagato] Fix it.\n" + ask("ls"), "work"),
+                ("[Nagato] " + quoted % ask(lines) + "Now fix the totals.", "work"),
+                ("[Nagato] " + quoted % ("done (a)\n[Yamato] " + ask(lines)) + "Now fix the totals.", "work"),
+                ("[Nagato] " + quoted % ("done (a)\n[Nagato] " + grant) + "Now fix the totals.", "work"), ("[Nagato] Fix it.\n" + ask("ls"), "work"),
                 ("[Nagato] Why did he write: " + remind, "work"), ("[Nagato] Report: done with the grant of your permission request 7: fine", "work")):
             ship = {"turns": [{"at": 1, "text": text}], "texts": []}
             measure.name_purposes([ship])
