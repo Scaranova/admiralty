@@ -12,8 +12,9 @@ const activeOps = ops => ops.filter(o => o.kind === 'op' && o.status !== 'done')
  * `store.state`: {ships, operations, states, shells, usage, paused, tasks, messages, connected}.
  * `states` and `shells` are keyed "ship:op"; `tasks` and `messages` by operation id (`messages` holds only
  * what arrived since the page opened).
- * Kinds for `on`: 'change' (any reload), 'attention', and the websocket kinds, each called after the state
- * above is up to date.
+ * Kinds for `on`: 'change' (any reload), 'attention', 'connection' (an open connection was lost; the reload
+ * that follows a reconnection tells 'change'), and the websocket kinds, each called after the state above is
+ * up to date.
  */
 export function createStore(env = {}) {
   const get = env.fetch || ((...a) => fetch(...a));
@@ -154,8 +155,11 @@ export function createStore(env = {}) {
       if (v && typeof v.kind === 'string' && v.kind !== 'change') event(v);
     };
     ws.onclose = () => {
+      const was = state.connected;
       state.connected = false;
       if (stopped) return;
+      // Told even when there is nothing to forget: an empty page must not read as "all quiet".
+      if (was) emit('connection', false);
       // One quick retry keeps the picture; a second failure drops it.
       if (!opened) { forget(); first?.reject(new Error('no connection to Admiralty')); first = null; }
       retry = setTimeout(connect, RETRY_MS);

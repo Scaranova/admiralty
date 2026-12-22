@@ -22,6 +22,21 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+const rowKeys = root => [...root.querySelectorAll('[data-key]')].map(e => e.dataset.key).join();
+
+/** Brings `old` up to date with `next`, keeping every element it can: a press must find its button on release. */
+function patch(old, next) {
+  if (old.nodeName !== next.nodeName || old.childNodes.length !== next.childNodes.length) return old.replaceWith(next);
+  if (old.nodeType !== Node.ELEMENT_NODE) {
+    if (old.nodeValue !== next.nodeValue) old.nodeValue = next.nodeValue;
+    return;
+  }
+  for (const { name } of [...old.attributes]) if (name !== 'open' && !next.hasAttribute(name)) old.removeAttribute(name);
+  for (const { name, value } of next.attributes) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+  const fresh = [...next.childNodes];
+  [...old.childNodes].forEach((child, i) => patch(child, fresh[i]));
+}
+
 const saved = (key, allowed) => {
   try { const v = localStorage.getItem(key); return Object.hasOwn(allowed, v) ? v : 'auto'; } catch { return 'auto'; }
 };
@@ -29,12 +44,12 @@ const save = (key, v) => { try { localStorage.setItem(key, v); } catch { /* priv
 
 /**
  * `openShip(id, op?)` and `openOp(id)` show the conversation and focus the scene; `layout()` tells the page
- * that what covers the scene has changed.
+ * that what covers the scene has changed; `makeRoom()` that the drawer has just opened.
  */
-export function createHud({ store, scene, director, openShip, openOp, layout }) {
+export function createHud({ store, scene, director, openShip, openOp, layout, makeRoom }) {
   const drawer = $('drawer'), body = $('drawer-body'), search = $('search'), phone = matchMedia(PHONE);
   const toggles = { fleet: $('hud-fleet'), alerts: $('hud-alerts'), orders: $('hud-orders') };
-  let view = null, drawn = '', pending = false, waiting = 0;
+  let view = null, drawn = '', pending = false, waiting = 0, lost = false;
 
   const ships = () => store.state.ships || [];
   const activeOps = () => (store.state.operations || []).filter(o => o.kind === 'op' && o.status !== 'done');
@@ -51,6 +66,7 @@ export function createHud({ store, scene, director, openShip, openOp, layout }) 
     $('search-row').hidden = view !== 'fleet';
     render();
     body.scrollTop = 0;
+    makeRoom?.();
     layout();
   }
 
@@ -91,7 +107,8 @@ export function createHud({ store, scene, director, openShip, openOp, layout }) 
       h('b', { text: o.name })));
     const shipItem = s => {
       const li = h('li', { class: s.activity },
-        h('button', { type: 'button', class: 'row', 'data-key': `ship${s.id}`, onclick: () => go(() => openShip(s.id, s.op ?? undefined)) },
+        // No operation given: the one she is in at the click, since the row outlives her moves.
+        h('button', { type: 'button', class: 'row', 'data-key': `ship${s.id}`, onclick: () => go(() => openShip(s.id)) },
           h('b', { text: s.name }),
           h('small', { text: [s.role, ACTIVITY[s.activity] || s.activity, s.where].filter(Boolean).join(' · ') })),
         s.activity !== 'away' && h('button', { type: 'button', class: 'locate', 'data-key': `find${s.id}`, 'aria-label': `Show ${s.name} on the floor`,
@@ -109,7 +126,7 @@ export function createHud({ store, scene, director, openShip, openOp, layout }) 
   const alertData = () => store.attention().map(a => ({ ...a, who: shipName(a.ship), where: opName(a.op) }));
 
   function alerts(list) {
-    if (!list.length) return [empty('Nothing awaits you.')];
+    if (!list.length) return [empty(lost ? 'Connection lost: what awaits you is unknown.' : 'Nothing awaits you.')];
     return [h('ul', {}, ...list.map(a => h('li', { class: 'attention' },
       h('button', { type: 'button', class: 'row', 'data-key': `alert${a.id}`, onclick: () => go(() => openShip(a.ship, a.op)) },
         h('b', { text: `${a.kind === 'permission' ? '🔐' : '❓'} ${a.who}` }),
@@ -138,12 +155,19 @@ export function createHud({ store, scene, director, openShip, openOp, layout }) 
   function render() {
     if (!view) return;
     const [data, draw] = view === 'fleet' ? [fleetData(), fleet] : view === 'alerts' ? [alertData(), alerts] : [orderData(), orders];
-    const sig = JSON.stringify(data);
+    const sig = JSON.stringify([view, lost, data]);
     if (sig === drawn) return;
     drawn = sig;
+    const next = h('div', {}, ...draw(data));
+    // Same rows in the same order: updated where they stand.
+    if (rowKeys(body) === rowKeys(next) && body.childNodes.length === next.childNodes.length) {
+      const fresh = [...next.childNodes];
+      [...body.childNodes].forEach((child, i) => patch(child, fresh[i]));
+      return;
+    }
     const key = body.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     const unfolded = [...body.querySelectorAll('details[open]')].map(d => d.dataset.op);
-    body.replaceChildren(...draw(data).filter(Boolean));
+    body.replaceChildren(...next.childNodes);
     for (const d of body.querySelectorAll('details')) d.open = unfolded.includes(d.dataset.op);
     if (key) (body.querySelector(`[data-key="${CSS.escape(key)}"]`) || (view === 'fleet' ? search : $('drawer-close'))).focus({ preventScroll: true });
   }
@@ -164,9 +188,9 @@ export function createHud({ store, scene, director, openShip, openOp, layout }) 
 
   function badge() {
     const n = store.attention().length;
-    $('hud-count').textContent = n || '';
+    $('hud-count').textContent = n || (lost ? '?' : '');
     toggles.alerts.classList.toggle('on', n > 0);
-    toggles.alerts.setAttribute('aria-label', n ? `Awaiting you: ${n}` : 'Awaiting you: nothing');
+    toggles.alerts.setAttribute('aria-label', n ? `Awaiting you: ${n}` : `Awaiting you: ${lost ? 'unknown, connection lost' : 'nothing'}`);
     document.title = `${n ? `(${n}) ` : ''}Admiralty — Headquarters`;
     if (n > waiting) $('hud-live').textContent = `${n} ${n === 1 ? 'request awaits' : 'requests await'} you`;
     else if (!n) $('hud-live').textContent = '';
@@ -227,8 +251,15 @@ export function createHud({ store, scene, director, openShip, openOp, layout }) 
   function refresh() {
     if (pending) return;
     pending = true;
-    queueMicrotask(() => { pending = false; usage(); badge(); render(); });
+    queueMicrotask(() => { pending = false; connection(); usage(); badge(); render(); });
   }
+  // Written after the page's own 'change' handler has emptied the line.
+  function connection() {
+    if (lost) $('hud-status').textContent = 'Connection to Admiralty lost. Retrying…';
+  }
+  store.on('connection', () => { lost = true; refresh(); });
+  // Back once everything has been read again.
+  store.on('change', () => { if (store.state.connected) lost = false; });
   for (const kind of ['change', 'state', 'shells', 'attention', 'tasks', 'usage', 'paused', 'message']) store.on(kind, refresh);
   setInterval(() => { daylight(); usage(); }, 60_000);
   // A talk ends on the director's own clock, with no event from the store.
