@@ -106,7 +106,7 @@ fn tools() -> Value {
          "inputSchema": s(json!({"name": {"type": "string"}}), &["name"])},
         {"name": "recall_ship", "description": "Stop a ship of this operation (she keeps her session and resumes on her next order).",
          "inputSchema": s(json!({"name": {"type": "string"}}), &["name"])},
-        {"name": "answer_permission", "description": "Answer a permission request a ship under you sent you (you decide in the Admiral's place). always grants that tool to her for the rest of the operation; give a reason when you refuse, or to attach an instruction to a grant (she receives the reason, not your later words).",
+        {"name": "answer_permission", "description": "Answer a permission request a ship under you sent you (you decide in the Admiral's place). always grants that tool to her for the rest of the operation; give a reason when you refuse, or to add a note to a grant (she receives the reason, not your later words; a grant's note is read after her current turn, so a grant cannot be conditional: refuse instead).",
          "inputSchema": s(json!({"id": {"type": "integer"}, "allow": {"type": "boolean"}, "always": {"type": "boolean"}, "reason": {"type": "string"}}), &["id", "allow"])},
         {"name": "approve", "description": "Permission prompt (called by Claude Code, not by you).",
          "inputSchema": s(json!({"tool_name": {"type": "string"}, "input": {"type": "object"}}), &["tool_name"])}
