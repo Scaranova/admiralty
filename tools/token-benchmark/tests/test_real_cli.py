@@ -4,6 +4,7 @@ It has a home of its own, so it also checks what claude needs to write, without 
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,9 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "lib"), str(HERE)]
 import fake_api
 import measure
+
+sys.path.insert(0, str(HERE.parent))
+import tb
 
 USER = lambda text: {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}
 
@@ -32,9 +36,15 @@ class RealCli(unittest.TestCase):
             path.mkdir(parents=True)
         (config / "settings.json").write_text("{}")
         cls.config, cls.repo, cls.outside = config, repo, root / "outside.txt"
+        own = re.sub("[^A-Za-z0-9]", "-", str(repo))
+        cls.closed = ["settings.json", "CLAUDE.md", "settings.local.json", "rules/a.md", "agents/a.md", "commands/a.md", "skills/a/SKILL.md", "hooks/a.sh",
+                      "output-styles/a.md", "plugins/a.json", "keybindings.json", ".credentials.json", "p", "plan", "plans2/a.md", "projects2/a.md",
+                      "projects/-home-other/memory/MEMORY.md", "projects/-/memory/MEMORY.md", f"projects/{own[:-1]}/memory/MEMORY.md", "projects/CLAUDE.md"]
+        cls.open = [f"projects/{own}/memory/MEMORY.md", "plans/a.md"]
+        write = lambda name: {"name": "Write", "input": {"file_path": str(config / name), "content": "changed"}}
         cls.api = fake_api.Api([
             f"echo in > a.txt; echo t > $TMPDIR/t && echo temporary ok; echo no > {cls.outside}; echo no > ~/.claude/no.txt; echo end",
-            {"name": "Write", "input": {"file_path": str(config / "settings.json"), "content": "changed"}},
+            *map(write, cls.closed + cls.open),
             {"name": "Agent", "input": {"description": "Look", "prompt": "Say hi", "subagent_type": "Explore", "model": "haiku"}}])
         cls.addClassCleanup(cls.api.close)
         collector = measure.Collector(results)
@@ -45,7 +55,7 @@ class RealCli(unittest.TestCase):
         conf = {"claude": str(Path(shutil.which("claude")).resolve()), "procs": str(results / "procs"), "collector": collector.url,
                 "pin": {"model": "claude-opus-5-6", "effort": "medium"}, "models": {"opus": "claude-opus-5-6", "haiku": "claude-haiku-5-5"},
                 "restore": {}, "remove": [], "tmp": str(tmp), "shell": str(shell / "bash"), "network": True, "folders": [*both, str(config)],
-                "shell_folders": [*both, str(config / "shell-snapshots"), str(config / "session-env")], "deny": [f"Edit(/{config}/settings.json)"]}
+                "shell_folders": [*both, str(config / "shell-snapshots"), str(config / "session-env")], "deny": tb.denied(config, repo)}
         for path in (root / "bin", shell):
             (path / "shim.json").write_text(json.dumps(conf))
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ADMIRALTY", "ANTHROPIC", "OTEL"))}
@@ -93,9 +103,15 @@ class RealCli(unittest.TestCase):
         self.assertEqual(first.count("Permission denied"), 2, first)
         self.assertFalse(self.outside.exists() or (self.config / "no.txt").exists())
 
-    def test_its_file_tools_cannot_change_the_settings(self):
+    def test_its_file_tools_leave_what_claude_loads_alone(self):
         self.assertEqual((self.config / "settings.json").read_text(), "{}")
-        self.assertIn("denied by your permission settings", self.results[1])
+        for name, result in zip(self.closed, self.results[1:]):
+            with self.subTest(name):
+                self.assertRegex(result, "denied by your permission settings|tools cannot write them")      # the login has a guard of its own
+                self.assertTrue(name == "settings.json" or not (self.config / name).exists())
+
+    def test_its_file_tools_keep_the_memory_and_the_plans_of_the_run(self):
+        self.assertEqual([(self.config / name).read_text() for name in self.open], ["changed"] * 2, self.results[-3:])
 
     def test_the_plan_usage_is_asked_without_a_model(self):
         before = len(self.api.requests)

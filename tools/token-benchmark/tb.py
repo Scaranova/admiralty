@@ -45,6 +45,10 @@ SETTINGS = CONFIG / "settings.json"
 # Every alias by its exact ID, the same table for all sides: an alias may point to a newer model tomorrow.
 MODELS = {"fable": "claude-fable-5-2", "opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5"}
 WINDOW = 85     # percent of the plan's 5-hour window from which no run is started
+# All that claude's file tools may write in ~/.claude, beside the sessions' own project folders: plans, which nothing loads.
+WRITABLE = ("plans",)
+# What a file name is made of, the dash last as rules want it. Left out: brackets and the like, which no name that claude loads has.
+LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789._ @+~=,#%&$'-"
 DOUBLED = "measured under the doubled usage valid until 3 January"
 KILLED = "the harness was killed, or the run is still under way"
 OWN_VARIABLES = {"ADMIRALTY_DB", "ADMIRALTY_ADDR", "ADMIRALTY_WORKDIR", "ADMIRALTY_UI"}
@@ -131,6 +135,33 @@ def setting_of(case: dict, auto: bool, options, version: str) -> dict:
             "models": MODELS, "claude": version, "case": fixture.digest(case)}
 
 
+def all_but(folder: Path, names: tuple = (), start: str = "") -> list[str]:
+    """Deny rules for everything in a folder, there or not, but these names and the names with this start. A deny rule
+    knows no exception, so each closes what leaves the open names at one letter; all is open below an open name."""
+    open_names, rules = (*names, *([start] if start else [])), []
+    for begin in sorted({name[:n] for name in open_names for n in range(len(name) + 1)} | {""}):
+        if start and begin == start:
+            continue
+        follow = {name[len(begin)].lower() for name in open_names if name.startswith(begin) and name != begin}
+        # Spelled out: in these rules [!x] and [^x] do not mean "all but x". Capitals are taken as small letters.
+        rules.append(f"{begin}[{''.join(c for c in LETTERS if c not in follow)}]*")
+        if begin and begin not in names:
+            rules.append(begin)
+    return [f"Edit(/{folder}/{rule})" for rule in rules]
+
+
+def denied(config: Path, work: Path) -> list[str]:
+    """Rules for claude's own file tools, which run inside claude and so may write where it may. In ~/.claude they are left
+    the plans and the project folders of this run, where its memory is: not what exists, nor what does not exist yet, such
+    as a CLAUDE.md, which every session of the machine would then read."""
+    # Claude Code files a project under its path, with a dash for all but letters and digits.
+    return all_but(config, ("projects", *WRITABLE)) + all_but(config / "projects", start=re.sub(r"[^A-Za-z0-9]", "-", str(work)))
+
+
+def listed(folder: Path) -> set[str]:
+    return {p.name for p in folder.iterdir()} if folder.exists() else set()
+
+
 class Job:
     def __init__(self, case: dict, side: str, auto: bool, options, build: dict | None):
         if not confine.available():
@@ -152,7 +183,7 @@ class Job:
         self.started, self.broken = time.time(), []
         self.limits, self.limit = measure.Limits(self.results), ""
         self.collector = measure.Collector(self.results)
-        self.commit = ""
+        self.commit, self.there = "", listed(CONFIG)
         self.repo = self.work / f"stockroom-{self.id.lower()}"      # a name of its own: worktrees, session logs and memory are filed under it
 
     def prepare(self) -> None:
@@ -175,20 +206,13 @@ class Job:
             "tmp": str(self.tmp), "shell": str(self.work / "shell/bash"), "network": build is None,
             "folders": [*open_to_all, str(CONFIG)],      # claude renews the login and writes its session logs there
             "shell_folders": [*open_to_all, str(CONFIG / "shell-snapshots"), str(CONFIG / "session-env")],
-            "deny": self.denied()}
+            "deny": denied(CONFIG, self.work)}
         for folder in (self.bin, self.work / "shell"):
             (folder / "shim.json").write_text(json.dumps(conf))
         # Started from a session of the live fleet, we carry its marks: neither side may see them.
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ADMIRALTY", "OTEL_", "STOCKROOM_", "TB_"))}
         self.env |= {"PATH": f"{self.bin}:{os.environ['PATH']}", "TB_RUN": self.tag, "TMPDIR": str(self.tmp)}
         self.started = time.time()
-
-    @staticmethod
-    def denied() -> list[str]:
-        """Rules for claude's own file tools, which run inside claude and so may write where it may: everything that is
-        under ~/.claude now is closed to them. What a run adds, such as the memory of its own project, is not there yet."""
-        there = [p for p in (*CONFIG.glob("*"), *CONFIG.glob("projects/*")) if p != CONFIG / "projects"]
-        return [f"Edit(/{p}{'/**' if p.is_dir() else ''})" for p in sorted(there)]
 
     def confined(self, *folders) -> list[str]:
         """What to put before a command so that it can write in these folders only."""
@@ -241,7 +265,7 @@ class Job:
             "turns": side.turns, "setting": self.setting,
             "prices": {k: measure.PRICES[k] for k in ("source", "read_on")}, "permissions": side.permissions, "questions": side.replies,
             "notes": side.notes, "api_errors": len(self.collector.errors), "swept": swept,
-            "settings_untouched": settings == digest(SETTINGS), **ending, **figures,
+            "settings_untouched": settings == digest(SETTINGS), "config_added": sorted(listed(CONFIG) - self.there), **ending, **figures,
         }
         if self.build:
             record |= {"merges": getattr(side, "merges", []), "uncommitted": getattr(side, "leftovers", []), "orders_left_open": getattr(side, "stalled", 0)}
@@ -544,6 +568,8 @@ def marks_of(r: dict) -> list[str]:
     marks += [f"merge refused: {m['branch']}" for m in r.get("merges", []) if not m["ok"]]
     if r["setting"]["effort"] != "free choice" and (odd := [e for e in r["efforts"] if "haiku" not in e and not e.endswith(f" {r['setting']['effort']}")]):
         marks.append(f"another effort than the pin: {odd}")
+    if r["config_added"]:       # by this run, or by another session meanwhile
+        marks.append(f"new in ~/.claude since the run began: {', '.join(r['config_added'])}")
     return marks + ([] if r["settings_untouched"] else ["~/.claude/settings.json changed during the run"])
 
 

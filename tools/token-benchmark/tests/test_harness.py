@@ -353,7 +353,7 @@ class Tables(unittest.TestCase):
         return {"id": f"{side}-{usd}", "case": "2-bugfix", "side": side, "build": build, "probe_of": None, "invalid": [], "status": "finished", "reason": "",
                 "passed": True, "seconds": 60, "agent_turns": 1, "ships": 0, "processes": 1, "compactions": 0, "shell_commands": 1, "checks": [], "efforts": [],
                 "total": tokens, "models": {"claude-opus-5-6": tokens}, "purposes": {"work": tokens}, "probe": tokens, "unchecked": {}, "claude_usd": usd,
-                "first_calls": [{"kind": "session" if side == "plain" else "ship", "ship": None, "resumed": False, "read": 0 if side == "plain" else 900, "write": 50}], "settings_untouched": True,
+                "first_calls": [{"kind": "session" if side == "plain" else "ship", "ship": None, "resumed": False, "read": 0 if side == "plain" else 900, "write": 50}], "settings_untouched": True, "config_added": [],
                 "requests": {"total": 1, "by_ships": 1, "by_user": 0, "refused": 0},
                 "setting": {"model": "claude-opus-5-6", "effort": "medium", "models": {}, "claude": "2.1", "case": "x"}} | more
 
@@ -388,6 +388,12 @@ class Tables(unittest.TestCase):
         text = tb.tables(self.three())
         for row in ("| First of the run | plain | 3 | 0 | 0 (0-0) | 50 (50-50) |", "| First of the run | after abc | 3 | 3 | 900 (900-900) | 50 (50-50) |"):
             self.assertIn(row, text)
+
+    def test_what_is_new_in_the_users_settings_folder_is_shown(self):
+        self.assertIn("new in ~/.claude since the run began: CLAUDE.md, rules", tb.tables([self.record("plain", 1, config_added=["CLAUDE.md", "rules"])]))
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "rules").mkdir()
+            self.assertEqual((tb.listed(Path(folder)), tb.listed(Path(folder) / "none")), ({"rules"}, set()))
 
     def test_a_price_unlike_claudes_own_is_shown(self):
         self.assertIn("price differs", tb.tables([self.record("plain", 1.0, claude_usd=2.0)]))

@@ -149,7 +149,7 @@ model no longer throws the prompt cache away, which favours the builds.
 |---|---|
 | Every command a session runs | the repository, the run's own home (worktrees) and temporary folder, `~/.claude/shell-snapshots` and `session-env` |
 | `claude` itself | the same, and `~/.claude`: it renews the login and writes its session logs there |
-| `claude`'s file tools (Edit, Write) | the same, but deny rules close all that was in `~/.claude` before the run |
+| `claude`'s file tools (Edit, Write) | the same, but in `~/.claude` only the project folders of the run (its memory) and `plans`: deny rules close everything else, there or not, such as a new `CLAUDE.md` or `rules/` |
 | The daemon | the same as `claude`, and the run's database and results |
 | The checks, which run code a model wrote | the repository and the temporary folder |
 
@@ -160,7 +160,8 @@ D-Bus, the keyring and the other `claude` sessions of the machine are out of rea
 
 It does not cover: reading (a session can read the disk, these files included; nothing points there, and `procs/*/stdout.log` would show
 it), the mode and times of files that exist, and the network apart from that port. It guards against
-mistakes, not against a program written to escape.
+mistakes, not against a program written to escape. What is new at the top of `~/.claude` after a run is in its `config_added` and in the
+report's list to look at; another session may have put it there.
 
 **The instance** has its own port, database, UI and, through `HOME`, its own worktrees, review files and commands; the harness checks that the
 daemon that answers is its own. The shim gives the real `HOME` back to `claude` for its login. Repositories have a unique name (so an
