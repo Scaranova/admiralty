@@ -108,6 +108,8 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
     recent.push(talk);
     scene.bubble(from, text, talkMs);
     refresh();
+    // Already where this talk takes place: no walk, so no arrival to wait for.
+    if (shown.get(from)?.there) arrived(from);
   }
 
   /** Once she is beside the recipient, the conversation lasts `talkMs`. */
@@ -125,8 +127,12 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
     const at = d.target?.ship != null ? JSON.stringify(decisions.get(d.target.ship)?.target ?? null) : '';
     const where = JSON.stringify(d.target) + at;
     if (where !== previous?.where) {
+      shown.get(shipId).there = false;
       Promise.resolve(scene.moveTo(shipId, d.target)).then(() => {
-        if (shown.get(shipId)?.where === where) arrived(shipId);
+        const now = shown.get(shipId);
+        if (now?.where !== where) return;
+        now.there = true;
+        arrived(shipId);
       });
     }
     return where;
@@ -141,7 +147,7 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
     for (const id of [...shown.keys()]) if (!decisions.has(id)) shown.delete(id);
     for (const [id, d] of decisions) {
       const was = shown.get(id);
-      const now = { activity: d.activity, where: was?.where };
+      const now = { activity: d.activity, where: was?.where, there: was?.there };
       shown.set(id, now);
       const away = d.activity === 'away';
       if (!was || (was.activity === 'away') !== away) scene.setVisible(id, !away);
@@ -149,7 +155,7 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
         scene.setActivity(id, away ? 'idle' : d.activity);
         scene.setMarker(id, d.activity === 'attention' ? 'attention' : null);
       }
-      if (away) now.where = undefined;
+      if (away) now.where = now.there = undefined;
       else now.where = place(id, d, was);
     }
   }

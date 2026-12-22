@@ -124,6 +124,35 @@ test('a message between ships is a short walk, and follows the recipient', async
   store.stop();
 });
 
+test('a message that needs no walk shows its bubble and lasts as long as another', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const daemon = fakeDaemon({ states: [{ ship: 1, op: 1, state: 'standby', detail: '' }, { ship: 2, op: 1, state: 'working', detail: '' }] });
+  const { store, scene, director } = await setup(daemon);
+  const say = body => daemon.send({ kind: 'message', message: { id: 1, op: 1, author: '2', kind: 'text', body } });
+  const bubbled = text => scene.calls.some(c => c[0] === 'bubble' && c[1] === 2 && c[2] === text);
+
+  // A second message, 3 s after she arrived: 4 s more, and no second walk.
+  await say('→ @Nagato: one');
+  t.mock.timers.tick(3000);
+  const walks = scene.moves(2).length;
+  await say('→ @Nagato: two');
+  assert.ok(bubbled('two'));
+  assert.equal(scene.moves(2).length, walks);
+  t.mock.timers.tick(3999);
+  assert.equal(director.describe(2).activity, 'talk');
+  t.mock.timers.tick(1);
+  assert.equal(director.describe(2).activity, 'work');
+  await tick();
+
+  // To an absent ship, from the desk she already sits at.
+  await say('→ @Atago: three');
+  assert.ok(bubbled('three'));
+  assert.equal(director.describe(2).activity, 'talk');
+  t.mock.timers.tick(4000);
+  assert.equal(director.describe(2).activity, 'work');
+  store.stop();
+});
+
 test('ordinary text is no conversation', async () => {
   const daemon = fakeDaemon({ states: [{ ship: 2, op: 1, state: 'working', detail: '' }] });
   const { store, director } = await setup(daemon);
