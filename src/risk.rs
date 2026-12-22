@@ -73,8 +73,11 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
 
     // Quotes and brackets start a command too: bash -c "rm x", $(rm x), ["rm", "x"].
     let mut piped = false;
-    let plain = without_text(&cmd).replace('\\', "").replace("&&", ";").replace("||", ";").replace(">&", "> ").replace("&>", ">");
-    if let Some(v) = GIT_VARIABLES.iter().find(|v| gives_program(&plain, v)) { return Some(format!("sets {v}")); }
+    let shown = without_text(&cmd);
+    // The backslashes go below: `core.editor=true\ ./x` is one value.
+    if shown.to_lowercase().contains("core.editor=true\\") { return Some("runs git -c".into()); }
+    let plain = shown.replace('\\', "").replace("&&", ";").replace("||", ";").replace(">&", "> ").replace("&>", ">");
+    if let Some(v) = GIT_VARIABLES.iter().find(|v| gives_program(&shown, v)) { return Some(format!("sets {v}")); }
     let mut at = 0;
     for part in plain.split_inclusive(|c: char| ";&|()`{}[]\"'\n,".contains(c)) {
         let from = at;
@@ -149,16 +152,27 @@ fn git_risk(args: &[&str], cmd: &str) -> Option<String> {
     bad.then(|| sub.to_string())
 }
 
-/// `VAR=program` in the command, for a program that is not HARMLESS.
+/// `VAR=program` in the command, for a program that is not HARMLESS. The shell joins quoted and bare pieces into one
+/// value (`""./x`, `true" ./x"`), so the whole word counts; a backslash, a backtick or a "$(" in it is never harmless.
 fn gives_program(cmd: &str, var: &str) -> bool {
-    cmd.match_indices(&format!("{var}=")).any(|(i, m)| {
+    cmd.match_indices(var).any(|(i, _)| {
         if cmd[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_') { return false; }
-        let rest = &cmd[i + m.len()..];
-        let value = match rest.chars().next() {
-            Some(q @ ('"' | '\'')) => rest[1..].split(q).next(),
-            _ => rest.split(|c: char| c.is_whitespace() || ";&|()`\"'".contains(c)).next(),
-        };
-        !HARMLESS.contains(&value.unwrap_or(""))
+        // Also `env "VAR"=x`, `VAR+=x` and a script's environ["VAR"] = "x".
+        let Some((name, rest)) = cmd[i + var.len()..].split_once('=') else { return false };
+        if !name.chars().all(|c| "\"']+ ".contains(c)) { return false; }
+        let rest = if name.contains(']') { rest.trim_start() } else { rest };
+        // `env "VAR=a b"`: the quote opened before the name.
+        let mut quote = cmd[..i].chars().last().filter(|q| ['"', '\''].contains(q) && !cmd[i + var.len()..].starts_with(*q));
+        let mut value = String::new();
+        for c in rest.chars() {
+            match quote {
+                Some(q) if c == q => quote = None,
+                None if c == '"' || c == '\'' => quote = Some(c),
+                None if c.is_whitespace() || ";&|()".contains(c) => break,
+                _ => value.push(c),
+            }
+        }
+        !HARMLESS.contains(&value.as_str())
     })
 }
 
@@ -316,7 +330,7 @@ mod tests {
                   "ADMIRALTY_DB=/tmp/t.db ADMIRALTY_ADDR=127.0.0.1:7405 target/debug/admiralty serve", "timeout -s KILL 60 cargo test", "ls | xargs -I % grep kill %", "node -e 'console.log(process.environment)'",
                   "git -c core.editor=true commit", "git -c user.name=a -c user.email=b commit -m x", "git -c color.ui=always -c advice.detachedHead=false log",
                   "git -c core.quotePath=false status", "git commit -c HEAD", "git --git-dir /work/repo/.git log", "GIT_EDITOR=true git commit", "GIT_PAGER=\"cat\" git log",
-                  "GIT_CONFIG_GLOBAL=/dev/null git log", "grep -rn 'GIT_EDITOR=vim' src", "echo look at 5 files", "echo \"a\nat 5 places\""] {
+                  "GIT_CONFIG_GLOBAL=/dev/null git log", "GIT_EDITOR='true' git commit", "GIT_EDITOR= git log", "env \"GIT_EDITOR=true\" git commit", "echo $GIT_EDITOR", "grep -rn 'GIT_EDITOR=vim' src", "echo look at 5 files", "echo \"a\nat 5 places\""] {
             assert_eq!(r(c), None, "{c}");
         }
     }
@@ -346,7 +360,11 @@ mod tests {
                   "git -c pager.log=./x log", "git -c difftool.a.cmd=./x difftool", "git -c 'mergetool.a.cmd=./x' mergetool", "git -c user.name=a -c core.pager=./x log",
                   "git -c user.namex=a log", "git -c \"$S\" log", "git --config-env=core.pager=X log", "git --exec-path=/tmp/x log", "git --git-dir /work/repo/.git push",
                   "GIT_EDITOR=./x git commit", "export GIT_SSH_COMMAND='sh x'; git fetch", "env GIT_PAGER=./x git log", "GIT_EXTERNAL_DIFF=$X git diff", "GIT_EDITOR=\"true; ./x\" git commit",
-                  "GIT_CONFIG_COUNT=1 git log", "echo ./x | at now", "at -f x now", "ls; at 5pm < x"] {
+                  "GIT_CONFIG_COUNT=1 git log",
+                  "GIT_EDITOR=\"\"./x git commit", "GIT_EDITOR=''./x git commit", "GIT_EDITOR=true\"; ./x\" git commit", "GIT_EDITOR=\"true\"' ; ./x' git commit", "GIT_EDITOR=true\\ ./x git commit",
+                  "GIT_EDITOR=\"cat\"./x git commit", "env \"GIT_EDITOR=true ./x\" git commit", "env \"GIT_EDITOR\"=./x git commit", "GIT_EDITOR+=./x git commit", "GIT_EDITOR=$(echo ./x) git commit", "GIT_EDITOR=`echo ./x` git commit",
+                  "python3 -c 'import os; os.environ[\"GIT_EDITOR\"] = \"./x\"'", "git -c core.editor=true\"./x\" commit", "git -c core.editor=true\\ ./x commit", "git -c core.editor=true`echo ./x` commit", "git -c core.editor=true$X commit",
+                  "GIT_EDITOR=true`echo ./x` git commit", "GIT_EDITOR=true$(echo ./x) git commit", "GIT_PAGER=`echo ./x` git log", "GIT_EDITOR=\"\"`echo ./x` git commit", "git -c core.editor=\"true ./x\" commit", "git -c \"\"core.pager=./x log", "echo ./x | at now", "at -f x now", "ls; at 5pm < x"] {
             assert!(r(c).is_some(), "{c}");
         }
     }
