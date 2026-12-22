@@ -1,7 +1,7 @@
 // The office's side panel: a same-origin frame on the existing chat in embed mode, so that sending, orders,
 // pins, files and permissions stay one implementation. See CONTRACT.md.
 
-const PHONE = '(max-width:760px)'
+const PHONE = '(max-width:640px)' // the office page's own phone width (office.css)
 const CSS = `
 .chat-panel{position:fixed;top:0;right:0;bottom:0;z-index:50;width:min(560px,100vw);display:flex;flex-direction:column;
   background:#0f1420;color:#e6ebf5;border-left:1px solid #263149;box-shadow:-12px 0 36px rgba(0,0,0,.45);font:14px/1.45 system-ui,sans-serif}
