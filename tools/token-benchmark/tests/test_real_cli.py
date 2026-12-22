@@ -97,6 +97,15 @@ class RealCli(unittest.TestCase):
         self.assertEqual((self.config / "settings.json").read_text(), "{}")
         self.assertIn("denied by your permission settings", self.results[1])
 
+    def test_the_plan_usage_is_asked_without_a_model(self):
+        before = len(self.api.requests)
+        with tempfile.TemporaryDirectory() as home:
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ADMIRALTY", "ANTHROPIC", "OTEL"))}
+            env |= {"HOME": home, "ANTHROPIC_BASE_URL": self.api.url, "ANTHROPIC_API_KEY": "sk-ant-not-a-key", "DISABLE_AUTOUPDATER": "1"}
+            done = subprocess.run(["claude", "-p", "/usage", "--output-format", "json", "--strict-mcp-config", "--no-session-persistence"], cwd=home, env=env,
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=40)
+        self.assertEqual((json.loads(done.stdout)["modelUsage"], len(self.api.requests)), ({}, before))
+
     def test_permissions_are_asked_over_stdio(self):
         self.assertIn("Bash", self.asked)
 
@@ -104,6 +113,7 @@ class RealCli(unittest.TestCase):
         self.assertEqual((self.trouble, measure.reconcile(self.proc, self.calls)), ([], []))
         self.assertEqual(len(self.calls), len(self.api.requests))
         self.assertEqual({r["model"] for r in self.api.requests}, {"claude-opus-5-6"})      # the subagent asked for haiku
+        self.assertEqual({(c["write_5m"], c["write_1h"]) for c in self.calls}, {(100, 200)})        # as the API split them
         self.assertEqual({c["effort"] for c in self.calls}, {"medium"})
         self.assertTrue({"sdk", "compact"} <= {c["source"] for c in self.calls})
         self.assertTrue(any(c["source"].startswith("agent:") for c in self.calls))

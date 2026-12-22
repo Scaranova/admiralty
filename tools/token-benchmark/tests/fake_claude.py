@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A `claude` without a model, for the tests: the same protocol and the same telemetry, made-up figures.
 
-FAKE_PLAN names a JSON file: {"case": folder, "answers": [...], "behaviour": "" | "ask" | "hang" | "spend" | "error" | "othermodel" | "noprice"}.
+FAKE_PLAN names a JSON file: {"case": folder, "answers": [...], "behaviour": "" | "ask" | "hang" | "spend" | "error" | "othermodel" | "noprice" | "limit" | "429",
+"window": percent}.
 As a plain session or as the fleet it really does the reference solution, through the real daemon and its real hub.
 """
 
@@ -23,6 +24,10 @@ ARGS = sys.argv[1:]
 if ARGS == ["--version"]:
     sys.exit(print("fake"))
 PLAN = json.loads(Path(os.environ["FAKE_PLAN"]).read_text())
+if ARGS[:2] == ["-p", "/usage"]:
+    used = PLAN.get("window", 10)
+    sys.exit(print(json.dumps({"type": "result", "modelUsage": {}, "result": f"You use a plan\n\nCurrent session: {used}% used · resets soon\nCurrent week (all models): 99% used"
+                               if used is not None else "Usage: 0 input"})))
 SESSION = str(uuid.uuid4())
 FULL = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-6", "opus": "claude-opus-5-6"}
 
@@ -42,6 +47,15 @@ def out(event):
     print(json.dumps({"session_id": SESSION, **event}, separators=(",", ":")), flush=True)
 
 
+def export(values):
+    key, tag = os.environ["OTEL_RESOURCE_ATTRIBUTES"].split("=")
+    kind = lambda v: {"stringValue": v} if isinstance(v, str) else {"doubleValue": v}
+    body = {"resourceLogs": [{"resource": {"attributes": [{"key": key, "value": {"stringValue": tag}}]}, "scopeLogs": [{"logRecords": [
+        {"attributes": [{"key": k, "value": kind(v)} for k, v in values.items()]}]}]}]}
+    urllib.request.urlopen(urllib.request.Request(os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] + "/v1/logs", json.dumps(body).encode(),
+                                                  {"Content-Type": "application/json"}), timeout=5).read()
+
+
 def bill(source, output=100, write=1000, twice=False):
     """One API call: an event to the collector, and the running total the CLI prints."""
     State.sequence += 1
@@ -56,13 +70,8 @@ def bill(source, output=100, write=1000, twice=False):
               "model": model, "input_tokens": 3, "output_tokens": output, "cache_read_tokens": State.context, "cache_creation_tokens": write,
               "cache_creation_5m_tokens": 0, "cache_creation_1h_tokens": write, "cost_usd": 0.01, "request_id": request,
               "query_source": source, "effort": State.effort, "event.timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")}
-    key, tag = os.environ["OTEL_RESOURCE_ATTRIBUTES"].split("=")
-    kind = lambda v: {"stringValue": v} if isinstance(v, str) else {"doubleValue": v}
-    body = {"resourceLogs": [{"resource": {"attributes": [{"key": key, "value": {"stringValue": tag}}]}, "scopeLogs": [{"logRecords": [
-        {"attributes": [{"key": k, "value": kind(v)} for k, v in values.items()]}]}]}]}
     for _ in range(2 if twice else 1):      # an export that is sent again must count once
-        urllib.request.urlopen(urllib.request.Request(os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] + "/v1/logs", json.dumps(body).encode(),
-                                                      {"Content-Type": "application/json"}), timeout=5).read()
+        export(values)
     used = {"input_tokens": 3, "cache_read_input_tokens": State.context, "cache_creation_input_tokens": write, "output_tokens": output}
     State.context += write + output
     return used
@@ -227,6 +236,14 @@ def main():
         if PLAN["behaviour"] == "error":
             result(is_error=True, result="API Error: 500")
             continue
+        if PLAN["behaviour"] == "limit":
+            bill("sdk")
+            out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour"}})
+            out({"type": "assistant", "error": "rate_limit", "message": {"content": [{"type": "text", "text": "You've hit your session limit"}]}, "parent_tool_use_id": None})
+            result(is_error=True, api_error_status=429, result="You've hit your session limit")
+            continue
+        if PLAN["behaviour"] == "429":      # refused once, then answered: the work goes on
+            export({"event.name": "api_error", "event.sequence": 900, "session.id": SESSION, "status_code": "429", "model": State.model})
         act(text)
         result()
 

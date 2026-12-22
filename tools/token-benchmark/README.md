@@ -8,7 +8,8 @@ efficiency council's changes (`after`): tokens, API-equivalent cost, time, and w
     ./tb.py run 2 plain                            one run of case 2 without Admiralty; spends tokens
     ./tb.py run 2 before                           the same with a build; --auto leaves the model choice to Admiralty
     ./tb.py suite --cases 1,2 --runs 3 --yes       all three sides in rotating order; without --yes it only prints the plan and
-                                                   the most it can spend. --cases all: the six; --cases probes: the three probes
+                                                   the most it can spend. The same command again skips what is done.
+                                                   --cases all: the six; --cases probes: the three probes
     ./tb.py report --markdown report.md            the tables
     ./tb.py show RUN                               one run call by call, against what each process printed itself
 
@@ -19,7 +20,7 @@ efficiency council's changes (`after`): tokens, API-equivalent cost, time, and w
     python3 tests/test_harness.py                  all sides end to end with a fake claude, through the real daemon (45 s)
     python3 tests/test_real_cli.py                 the installed claude against a local stand-in for the API; no token (5 s)
 
-`after` has no commit in `builds.json` yet: it is set once the build has passed its review.
+The pilot is `suite --cases 1,2 --sides plain,before,after`, six runs. `after` has no commit in `builds.json` yet: it is set once the build has passed its review.
 
 Python 3.12, Linux 6.12 or later (Landlock), standard library. Everything a run makes is under `~/.local/share/tb` (`TB_ROOT`): `results/`
 (kept: `run.json`, `calls.jsonl`, each process's input and output, the patch, the instance's database) and `work/` (the copies, can be
@@ -70,6 +71,17 @@ choice, only the table's IDs.
 
 **Invalid runs**: a call on a model outside that plan, a model without a price, an event that could not be read, a claude process of an
 unknown kind. The first three stop the run at once. Invalid runs are listed with their reason and are in no figure.
+
+**Stopping and going on.** Before each run `suite` reads the share used of the plan's 5-hour window and starts none from 85 %. It asks
+`claude -p /usage`, which asks the account and no model (checked against the stand-in API, and once with the real login: no turn, no
+cost). When it cannot be read nothing starts, unless `--window-checked` says that a person looked. A run that meets a plan or rate
+limit, even a single request refused with status 429, is invalid, and the suite stops there and prints how to go on. The same command
+again does only the runs without a result: a valid run that finished, passed or not, with the same case and fixture files, commit and
+switches, model, effort, table and version of `claude`. The others are done again and their records stay. A run stopped by its own time or spend
+limit is also done again, and keeps counting as a failure.
+
+Comparisons use tokens and API-equivalent cost, never the share of the plan. A share that is quoted is "measured under the doubled usage
+valid until 3 January".
 
 **Never pooled**: runs that differ in model, effort, table, version of `claude`, or in the case's or fixture's files; builds that differ in
 commit, binary or switches get columns of their own.

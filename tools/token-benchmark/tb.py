@@ -3,7 +3,7 @@
 
     tb.py build [NAME]              clean builds of the Admiralty versions of builds.json
     tb.py run CASE SIDE [--auto]    one run (spends tokens); SIDE is `plain` or a build: `before`, `after`
-    tb.py suite --cases 1,2 --runs 3 --yes
+    tb.py suite --cases 1,2 --runs 3 --yes      the same command again goes on where it stopped
     tb.py report [--markdown FILE]  the tables
     tb.py show RUN                  one run call by call, to check it by hand
     tb.py cases                     the cases and their limits
@@ -17,11 +17,14 @@ import hashlib
 import itertools
 import json
 import os
+import re
+import shlex
 import shutil
 import statistics
 import subprocess
 import sys
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -39,6 +42,8 @@ CONFIG = Path.home() / ".claude"
 SETTINGS = CONFIG / "settings.json"
 # Every alias by its exact ID, the same table for all sides: an alias may point to a newer model tomorrow.
 MODELS = {"fable": "claude-fable-5-2", "opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5"}
+WINDOW = 85     # percent of the plan's 5-hour window from which no run is started
+DOUBLED = "measured under the doubled usage valid until 3 January"
 OWN_VARIABLES = {"ADMIRALTY_DB", "ADMIRALTY_ADDR", "ADMIRALTY_WORKDIR", "ADMIRALTY_UI"}
 
 
@@ -61,18 +66,26 @@ def builds(options) -> dict[str, dict]:
     return found
 
 
+def commit_of(ref: str) -> str:
+    return subprocess.run(["git", "-C", str(HERE), "rev-parse", "--verify", f"{ref}^{{commit}}"], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def is_binary(ref: str) -> bool:
+    return "/" in ref and Path(ref).is_file()
+
+
 def built(name: str, wanted: dict) -> dict:
     """The build, made if need be: from a clean export of a commit, never from a working copy."""
     ref, switches = wanted["ref"], wanted["switches"]
     if not ref:
         raise SystemExit(f"builds.json does not say yet what `{name}` is: --build {name}=REF")
-    if "/" in ref and Path(ref).is_file():
+    if is_binary(ref):
         binary, commit = Path(ref).resolve(), None
         ui = next((p / "ui" for p in binary.parents if (p / "ui/index.html").exists()), None)
         if ui is None:
             raise SystemExit(f"no ui/ folder above {binary}")
     else:
-        commit = subprocess.run(["git", "-C", str(HERE), "rev-parse", "--verify", f"{ref}^{{commit}}"], capture_output=True, text=True, check=True).stdout.strip()
+        commit = commit_of(ref)
         source = ROOT / "build" / commit[:7] / "src"
         binary, ui = source / "target/release/admiralty", source / "ui"
         if not binary.exists():
@@ -98,6 +111,21 @@ def build(options) -> int:
         if name in options.names if options.names else wanted["ref"]:
             print(built(name, wanted))
     return 0
+
+
+def real_claude(options) -> str:
+    """The versioned file, not the link that an update moves."""
+    return str(Path(options.claude or shutil.which("claude")).resolve())
+
+
+def version_of(claude: str) -> str:
+    return subprocess.run([claude, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30).stdout.strip()
+
+
+def setting_of(case: dict, auto: bool, options, version: str) -> dict:
+    """Runs are put together, compared or skipped as done only when all of this is the same."""
+    return {"model": "free choice" if auto else options.model, "effort": "free choice" if auto else options.effort,
+            "models": MODELS, "claude": version, "case": fixture.digest(case)}
 
 
 class Job:
@@ -127,8 +155,7 @@ class Job:
                                ("confine.py", self.work / "shell/confine.py")):
             shutil.copy(HERE / "lib" / source, target)
             target.chmod(0o755)
-        # The versioned file, not the link that an update moves.
-        real = str(Path(options.claude or shutil.which("claude")).resolve())
+        real = real_claude(options)
         open_to_all = [str(p) for p in (self.repo, self.work / "home", self.tmp)]
         restore = {k: os.environ[k] for k in ("HOME", "DBUS_SESSION_BUS_ADDRESS") if k in os.environ}
         conf = {
@@ -140,7 +167,8 @@ class Job:
             "deny": self.denied()}
         for folder in (self.bin, self.work / "shell"):
             (folder / "shim.json").write_text(json.dumps(conf))
-        self.version = subprocess.run([real, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30).stdout.strip()
+        self.setting = setting_of(case, auto, options, version_of(real))
+        self.limits, self.limit = measure.Limits(self.results), ""
         # Started from a session of the live fleet, we carry its marks: neither side may see them.
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ADMIRALTY", "OTEL_", "STOCKROOM_", "TB_"))}
         self.env |= {"PATH": f"{self.bin}:{os.environ['PATH']}", "TB_RUN": self.id, "TMPDIR": str(self.tmp)}
@@ -169,6 +197,13 @@ class Job:
         kinds = {p["proc"]: p["kind"] for p in self.metas()} if fresh else {}
         return next((f"{c['model']} ({kinds.get(c['proc'])}, {c.get('source')})" for c in fresh if measure.unplanned(c, kinds.get(c["proc"]), self.plan)), "")
 
+    def limited(self) -> str:
+        """The plan or rate limit this run met, "" when none. A request refused with 429 counts, also when it was tried again."""
+        if not self.limit:
+            refused = any(e["status"] == "429" for e in list(self.collector.errors))
+            self.limit = self.limits.look() or ("a request was refused with status 429" if refused else "")
+        return self.limit
+
     def metas(self) -> list[dict]:
         return [json.loads(p.read_text()) for p in (self.results / "procs").glob("*/meta.json")]
 
@@ -192,23 +227,23 @@ class Job:
             time.sleep(0.5)
             self.collector.close()
         calls = self.collector.calls
+        if self.limited():
+            status, reason = "rate limit", self.limit
         checks = fixture.confined_check(self.case, self.repo, self.commit, answers, self.tmp)
         (self.results / "answers.json").write_text(json.dumps(answers, indent=1, ensure_ascii=False))
         (self.results / "result.patch").write_text(self.git("diff", "--no-ext-diff", "--no-textconv", self.commit) + "\n")
         ending = side.finish()
         figures = measure.summary(self.results, calls, self.plan)
         shutil.rmtree(self.tmp, ignore_errors=True)
-        invalid = list(dict.fromkeys(self.collector.trouble)) + [f"a model outside the plan: {u}" for u in figures["unplanned"]]
+        invalid = [f"cut by a limit of the account: {self.limit}"] if self.limit else []
+        invalid += list(dict.fromkeys(self.collector.trouble)) + [f"a model outside the plan: {u}" for u in figures["unplanned"]]
         if "other" in figures["kinds"] or "unknown process" in figures["kinds"]:
             invalid.append("a claude process of an unknown kind")
         record = {
-            "id": self.id, "case": self.case["name"], "probe_of": self.case.get("probe"), "side": self.side, "build": self.build, "invalid": invalid, "status": status, "reason": reason,
+            "id": self.id, "limit": self.limit, "case": self.case["name"], "probe_of": self.case.get("probe"), "side": self.side, "build": self.build, "invalid": invalid, "status": status, "reason": reason,
             "passed": status == "finished" and not invalid and fixture.passed(checks), "checks": checks,
             "seconds": round(sum(t["seconds"] for t in side.turns), 1), "elapsed": round(time.time() - self.started, 1),
-            "turns": side.turns, 
-            # Runs are put together or compared only when all of this is the same.
-            "setting": {"model": self.pin["model"] if self.pin else "free choice", "effort": self.pin["effort"] if self.pin else "free choice",
-                        "models": MODELS, "claude": self.version, "case": fixture.digest(self.case)},
+            "turns": side.turns, "setting": self.setting,
             "prices": {k: measure.PRICES[k] for k in ("source", "read_on")}, "permissions": side.permissions, "questions": side.replies,
             "notes": side.notes, "api_errors": len(self.collector.errors), "swept": swept,
             "settings_untouched": settings == digest(SETTINGS), **ending, **figures,
@@ -254,6 +289,53 @@ def run(options) -> int:
     return 0 if one(fixture.cases()[options.case], options.side, options.auto, options, chosen)["passed"] else 1
 
 
+def identity(build: dict | None) -> list | None:
+    """What was run, for a build: its commit (of a binary without one, the file) and its switches."""
+    return build and [build["commit"] or build["sha256"], build["switches"]]
+
+
+def remaining(plan: list[dict], runs: list[dict]) -> list[dict]:
+    """The planned runs without their result: a valid run that finished, of the same case, build and setting, stands for
+    one planned run, whether it passed or not. Others are done again; what they left is kept."""
+    key = lambda case, side, setting, build: json.dumps([case, side, setting, build], sort_keys=True)
+    done = Counter(key(r["case"], r["side"], r["setting"], identity(r["build"])) for r in runs if r["status"] == "finished" and not r["invalid"])
+    left = []
+    for item in plan:
+        k = key(item["case"]["name"], item["side"], item["setting"], item["identity"])
+        if done[k]:
+            done[k] -= 1
+        else:
+            left.append(item)
+    return left
+
+
+def window(claude: str) -> int | None:
+    """Percent used of the plan's 5-hour window, from claude's own /usage: it asks the account, not a model, and costs
+    nothing. None when it cannot be read."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ADMIRALTY", "OTEL_"))} | {"DISABLE_AUTOUPDATER": "1"}
+    try:
+        done = subprocess.run([claude, "-p", "/usage", "--output-format", "json", "--strict-mcp-config", "--no-session-persistence"],
+                              cwd=ROOT, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        answer = json.loads(done.stdout)
+        found = re.search(r"^Current session: (\d+)% used", answer["result"], re.M)
+    except (subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return None
+    if answer.get("modelUsage"):
+        raise SystemExit("this version of claude asks a model for /usage: read the window by hand and use --window-checked")
+    return int(found[1]) if found else None
+
+
+def room(options, claude: str) -> str:
+    """Why no run may start now, "" when one may."""
+    if options.window_checked:
+        return ""
+    used = window(claude)
+    if used is None:
+        return "the 5-hour window cannot be read: look at /usage by hand, then add --window-checked"
+    print(f"5-hour window: {used} % used ({DOUBLED})", flush=True)
+    return f"{used} % of the 5-hour window is used, no run starts from {WINDOW} %" if used >= WINDOW else ""
+
+
 def suite(options) -> int:
     cases, known = fixture.cases(), builds(options)
     keys = [k for c in options.cases.split(",") for k in
@@ -261,25 +343,42 @@ def suite(options) -> int:
     names = options.sides.split(",")
     if missing := [k for k in keys if k not in cases] + [n for n in names if n.removesuffix("-auto") not in ("plain", *known) or n == "plain-auto"]:
         raise SystemExit(f"unknown: {', '.join(missing)}")
-    for name in names:
-        if name != "plain" and not known[name.removesuffix("-auto")]["ref"]:
-            built(name, known[name.removesuffix("-auto")])       # says what is missing
+    bases = {n.removesuffix("-auto") for n in names} - {"plain"}
+    lacking = sorted(b for b in bases if not known[b]["ref"])
+    if options.yes and lacking:
+        built(lacking[0], known[lacking[0]])        # says what is missing
+    # Once for the whole suite: a branch or a link that moves meanwhile does not change what is compared.
+    options.claude = real_claude(options)
+    version = version_of(options.claude)
+    made = {b: built(b, known[b]) for b in sorted(bases)} if options.yes else {}
+    what = {b: identity(made[b]) if b in made else [digest(Path(ref)) if is_binary(ref) else commit_of(ref), known[b]["switches"]]
+            for b in bases if (ref := known[b]["ref"])}
     plan = []
     for number in range(options.runs):
         for case in (cases[k] for k in keys):
             sides_of = [n for n in names if not case.get("probe") or n != "plain"]
             # Each side comes first in turn: none always finds the prompt cache warmed by another.
             turn = number % len(sides_of) if sides_of else 0
-            plan += [(case, name) for name in sides_of[turn:] + sides_of[:turn]]
+            for name in sides_of[turn:] + sides_of[:turn]:
+                base = name.removesuffix("-auto")
+                auto = name != base or case.get("auto", False)
+                plan.append({"case": case, "name": name, "side": base, "auto": auto, "identity": what.get(base),
+                             "setting": setting_of(case, auto, options, version)})
+    left = remaining(plan, records())
+    print(f"{len(plan)} runs planned, {len(plan) - len(left)} already done")
     if not options.yes:
-        most = sum(options.usd or case["max_usd"] for case, _ in plan)
-        raise SystemExit("\n".join(f"{case['name']:14} {name}" for case, name in plan)
-                         + f"\n{len(plan)} runs, at most {most:.0f} USD (API-equivalent) by their limits. Add --yes to start.")
-    # Once for the whole suite: a branch that moves meanwhile does not change what is compared.
-    made = {n: built(n, known[n]) for n in {n.removesuffix("-auto") for n in names} - {"plain"}}
-    for case, name in plan:
-        base = name.removesuffix("-auto")
-        one(case, base, name != base, options, made.get(base))
+        most = sum(options.usd or item["case"]["max_usd"] for item in left)
+        raise SystemExit("\n".join(f"{item['case']['name']:14} {item['name']}" for item in left)
+                         + f"\n{len(left)} runs to do, at most {most:.0f} USD (API-equivalent) by their limits. "
+                         + (f"Cannot start yet: builds.json has no commit for {', '.join(lacking)}." if lacking else "Add --yes to start."))
+    ROOT.mkdir(parents=True, exist_ok=True)
+    for number, item in enumerate(left):
+        stop = room(options, options.claude)
+        if not stop:
+            record = one(item["case"], item["side"], item["auto"], options, made.get(item["side"]))
+            stop = record["limit"] and f"{record['id']} met a limit: {record['limit']}. It is marked invalid and will be done again"
+        if stop:
+            raise SystemExit(f"Stopped: {stop}.\n{len(left) - number} runs left. To go on after the window resets, the same command again:\n  {shlex.join(sys.argv)}")
     return 0
 
 
@@ -465,6 +564,7 @@ def main() -> int:
     p.add_argument("--sides", default="plain,before,after", help="plain and builds; NAME-auto leaves the model choice to it")
     p.add_argument("--runs", type=int, default=1)
     p.add_argument("--yes", action="store_true")
+    p.add_argument("--window-checked", action="store_true", help=f"do not read the 5-hour window: you made sure it is below {WINDOW} %%")
     p.set_defaults(call=suite)
     p = commands.add_parser("report")
     p.add_argument("--markdown")
@@ -475,8 +575,6 @@ def main() -> int:
     p.set_defaults(call=show)
     options = top.parse_args()
     return options.call(options)
-
-
 
 
 if __name__ == "__main__":

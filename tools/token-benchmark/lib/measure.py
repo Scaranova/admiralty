@@ -83,7 +83,7 @@ class Collector:
                 return
             self.seen.add(key)
             if event == "api_error":
-                self.errors.append({"proc": proc, "at": call.get("at"), "model": call.get("model")})
+                self.errors.append({"proc": proc, "at": call.get("at"), "model": call.get("model"), "status": str(values.get("status_code", ""))})
                 return
             for name in ("input", "output", "read", "write"):
                 call.setdefault(name, 0.0)
@@ -120,6 +120,44 @@ def load(folder: Path) -> list[dict]:
         except KeyError:
             call["usd"] = 0.0
     return calls
+
+
+LIMIT = re.compile(r"hit your [\w' ]*limit|usage limit reached", re.I)
+
+
+def limit_in(event: dict) -> str:
+    """What an event of claude's output says about a plan or rate limit that was reached, "" when it says nothing of it."""
+    kind = event.get("type")
+    if kind == "rate_limit_event":
+        info = event.get("rate_limit_info") or {}
+        # Also when the work goes on as paid extra usage: not what was planned.
+        return f"{info.get('rateLimitType') or 'plan'} limit reached" if info.get("status") == "rejected" else ""
+    if kind == "assistant" and event.get("error") == "rate_limit":
+        return "a request was refused: rate limit"
+    if kind == "result" and event.get("is_error") and (event.get("api_error_status") == 429 or LIMIT.search(str(event.get("result")))):
+        return str(event.get("result") or "rate limit")[:200]
+    return ""
+
+
+class Limits:
+    """Watches the output of a run's processes for a limit, reading only what is new."""
+
+    def __init__(self, folder: Path):
+        self.folder, self.read = folder, defaultdict(int)
+
+    def look(self) -> str:
+        for path in (self.folder / "procs").glob("*/stdout.log"):
+            with open(path, "rb") as log:
+                log.seek(self.read[path])
+                new = log.read()
+            new = new[:new.rfind(b"\n") + 1]        # a line still being written is for the next look
+            self.read[path] += len(new)
+            for raw in new.splitlines():
+                if b"limit" in raw or b"429" in raw:
+                    event = json.loads(raw)["line"]
+                    if isinstance(event, dict) and (found := limit_in(event)):
+                        return found
+        return ""
 
 
 def total(calls: list[dict]) -> dict:

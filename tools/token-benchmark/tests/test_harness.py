@@ -190,6 +190,75 @@ class Runs(unittest.TestCase):
         self.assertIn("| Passed | 1/1 |", table)
 
 
+class Suite(unittest.TestCase):
+    """Stopping and going on again, through the command line."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="tb-test-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        (self.root / "build").symlink_to(REAL_ROOT / "build")
+
+    def suite(self, *more, sides="plain,before,before-auto", behaviour="", window=10):
+        case = fixture.cases()["1"]
+        (self.root / "plan.json").write_text(json.dumps({"case": str(case["dir"]), "answers": fixture.solution_answers(case), "behaviour": behaviour,
+                                                         "work": False, "probe": None, "window": window}))
+        done = subprocess.run([sys.executable, str(HERE.parent / "tb.py"), "suite", "--cases", "1", "--sides", sides, "--claude", str(HERE / "fake_claude.py"),
+                               "--quiet", "1", *more], env=os.environ | {"TB_ROOT": str(self.root), "FAKE_PLAN": str(self.root / "plan.json")},
+                              capture_output=True, text=True, timeout=60)
+        self.assertNotIn("Traceback", done.stderr)
+        return done.returncode, done.stdout + done.stderr
+
+    def records(self):
+        return [json.loads(p.read_text()) for p in sorted((self.root / "results").glob("*/run.json"), key=lambda p: p.stat().st_mtime)]
+
+    def test_it_stops_at_a_limit_and_goes_on_where_it_stopped(self):
+        self.assertEqual(self.suite("--yes", sides="plain")[0], 0)
+        code, text = self.suite("--yes", behaviour="limit")
+        self.assertEqual(code, 1)
+        self.assertIn("3 runs planned, 1 already done", text)
+        self.assertIn("2 runs left", text)
+        self.assertIn("suite --cases 1 --sides plain,before,before-auto", text)     # how to go on
+        first, cut = self.records()                                                 # before-auto was not started
+        self.assertEqual((cut["side"], cut["status"], cut["passed"]), ("before", "rate limit", False))
+        self.assertIn("cut by a limit of the account", cut["invalid"][0])
+        self.assertGreater(cut["total"]["calls"], 0)                                # its data is kept
+        code, text = self.suite("--yes")
+        self.assertEqual((code, len(self.records())), (0, 4), text)
+        code, text = self.suite("--yes")
+        self.assertEqual((code, len(self.records())), (0, 4), text)
+        self.assertIn("3 runs planned, 3 already done", text)
+
+    def test_a_refused_request_that_was_tried_again_counts_too(self):
+        code, text = self.suite("--yes", sides="plain", behaviour="429")
+        self.assertEqual((code, self.records()[0]["status"]), (1, "rate limit"), text)
+        self.assertIn("429", self.records()[0]["invalid"][0])
+
+    def test_a_plain_session_that_meets_the_limit(self):
+        self.assertEqual(self.suite("--yes", sides="plain,before", behaviour="limit")[0], 1)
+        self.assertEqual([(r["side"], r["status"], bool(r["invalid"])) for r in self.records()], [("plain", "rate limit", True)])
+
+    def test_no_run_starts_when_the_window_is_nearly_full_or_unknown(self):
+        for window, words in ((85, "85 % of the 5-hour window is used"), (None, "cannot be read")):
+            code, text = self.suite("--yes", sides="plain", window=window)
+            self.assertEqual((code, self.records()), (1, []), text)
+            self.assertIn(words, text)
+        self.assertEqual(self.suite("--yes", sides="plain", window=84)[0], 0)
+        self.assertEqual(self.suite("--yes", "--window-checked", "--runs", "2", sides="plain", window=None)[0], 0)
+        self.assertEqual(len(self.records()), 2)
+
+    def test_only_a_run_of_the_same_kind_is_skipped(self):
+        case, setting = fixture.cases()["1"], {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest"}
+        build = {"commit": "abc", "sha256": "x", "switches": {}}
+        item = {"case": case, "side": "after", "setting": setting, "identity": tb.identity(build)}
+        run = {"case": case["name"], "side": "after", "setting": setting, "build": build, "status": "finished", "invalid": [], "passed": False}
+        self.assertEqual(tb.remaining([item], [run]), [])
+        self.assertEqual(len(tb.remaining([item] * 3, [run])), 2)
+        for change in ({"setting": setting | {"model": "n"}}, {"setting": setting | {"effort": "f"}}, {"setting": setting | {"claude": "2.2"}},
+                       {"setting": setting | {"case": "other"}}, {"build": build | {"commit": "abd"}}, {"build": build | {"switches": {"ADMIRALTY_X": "1"}}},
+                       {"side": "before"}, {"case": "2-bugfix"}, {"invalid": ["bad"]}, {"status": "error"}):
+            self.assertEqual(len(tb.remaining([item], [run | change])), 1, change)
+
+
 class Tables(unittest.TestCase):
     """The tables on made-up records."""
 
@@ -259,6 +328,28 @@ class Counting(unittest.TestCase):
             urllib.request.urlopen(urllib.request.Request(collector.url + "/v1/logs", json.dumps(body).encode()), timeout=5).read()
             collector.close()
             self.assertIn("could not be read", collector.trouble[0])
+
+    def test_what_counts_as_a_limit(self):
+        rate = lambda **info: {"type": "rate_limit_event", "rate_limit_info": info}
+        for event in (rate(status="rejected", rateLimitType="five_hour"), rate(status="rejected", isUsingOverage=True), {"type": "assistant", "error": "rate_limit"},
+                      {"type": "result", "is_error": True, "result": "You've hit your session limit"}, {"type": "result", "is_error": True, "api_error_status": 429}):
+            self.assertTrue(measure.limit_in(event), event)
+        for event in (rate(status="allowed"), rate(status="allowed_warning"), {"type": "result", "is_error": True, "result": "API Error: 500"},
+                      {"type": "result", "is_error": False, "result": "You've hit your session limit"}):
+            self.assertEqual(measure.limit_in(event), "", event)
+
+    def test_five_minute_and_one_hour_writes_are_kept_and_priced_apart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            collector = measure.Collector(Path(folder))
+            for number, (short, long) in enumerate(((1_000_000, 0), (0, 1_000_000), (300_000, 700_000))):
+                collector.keep("api_request", "p", {"model": "claude-opus-5-6", "event.sequence": number, "cache_creation_tokens": 1_000_000,
+                                                    "cache_creation_5m_tokens": short, "cache_creation_1h_tokens": long})
+            collector.close()
+            for calls in (collector.calls, measure.load(Path(folder))):
+                self.assertEqual([round(c["usd"], 6) for c in calls], [5, 8, 7.1])
+                self.assertFalse(any(c.get("unsplit") for c in calls))
+                total = measure.total(calls)
+                self.assertEqual((total["write_5m"], total["write_1h"]), (1_300_000, 1_700_000))
 
     def call(self, model="claude-haiku-5-5", **use):
         return dict.fromkeys(measure.TOKENS, 0) | {"model": model} | use

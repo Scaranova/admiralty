@@ -50,6 +50,8 @@ class Side:
             raise Stop("time limit", f"{job.max_minutes} minutes")
         if job.collector.usd() > job.max_usd:
             raise Stop("spend limit", f"{job.max_usd} USD")
+        if job.limited():
+            raise Stop("rate limit", job.limit)
         # Unusable figures: no reason to spend the rest.
         if job.collector.trouble:
             raise Stop("invalid", job.collector.trouble[0])
