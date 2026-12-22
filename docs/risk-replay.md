@@ -39,6 +39,9 @@ Now asked for as well, each with a test in `src/risk.rs`:
 - **A ship approving herself or speaking as the Admiral:** running `admiralty mcp` (it inherits the hub key), reading
   `/proc/*/environ`, opening the live database for writing (the `approvals` table grants a tool for good), posting to
   the live daemon by any other way than `curl`, starting a second `admiralty serve` on the live database.
+- **Programs named in git settings:** every `git -c` asks, except a short list of harmless settings; the same for the
+  variables that name a program (`GIT_EDITOR`, `GIT_SSH_COMMAND`, `GIT_PAGER`…), unless the value is `true` or `cat`.
+  `at` asks where it is the command. The replay figures did not move.
 - **Arguments behind a quoted one**, which the rule did not see: `git -C "$dir" push`, `curl -H "…" -d …`,
   `find "$dir" -delete`. Grouped options too: `curl -sXPOST`.
 - **A wrapper's option with a value:** `xargs -I % rm %`, `timeout -s KILL 5 rm x`.

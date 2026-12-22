@@ -10,6 +10,15 @@ const PROGRAMS: &[&str] = &["rm", "shred", "dd", "truncate", "unlink", "fdisk", 
     "docker", "podman", "apt", "apt-get", "dpkg", "snap", "pacman", "dnf", "brew", "eval",
     "dropdb", "mail", "sendmail", "systemd-run", "loginctl", "chattr", "setfacl"];
 
+/// Settings `git -c` may give without asking: any other may name a program to run. A final dot takes the whole section.
+const GIT_SETTINGS: &[&str] = &["user.name", "user.email", "color.", "core.quotepath", "advice."];
+
+/// Variables that name a program git runs, or give it such settings; free when the value is one of HARMLESS.
+const GIT_VARIABLES: &[&str] = &["GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "EDITOR", "VISUAL", "GIT_PAGER", "PAGER", "GIT_SSH", "GIT_SSH_COMMAND",
+    "GIT_ASKPASS", "SSH_ASKPASS", "GIT_EXTERNAL_DIFF", "GIT_PROXY_COMMAND", "GIT_EXEC_PATH", "GIT_TEMPLATE_DIR",
+    "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"];
+const HARMLESS: &[&str] = &["", "true", "cat", "/dev/null"];
+
 /// Programs harmless in general, not with these words after them.
 const WITH_WORDS: &[(&str, &[&str])] = &[
     ("cargo", &["publish", "yank", "login", "install", "uninstall"]),
@@ -65,6 +74,7 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
     // Quotes and brackets start a command too: bash -c "rm x", $(rm x), ["rm", "x"].
     let mut piped = false;
     let plain = without_text(&cmd).replace('\\', "").replace("&&", ";").replace("||", ";").replace(">&", "> ").replace("&>", ">");
+    if let Some(v) = GIT_VARIABLES.iter().find(|v| gives_program(&plain, v)) { return Some(format!("sets {v}")); }
     let mut at = 0;
     for part in plain.split_inclusive(|c: char| ";&|()`{}[]\"'\n,".contains(c)) {
         let from = at;
@@ -83,6 +93,7 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
                 if p == "claude" && !args.iter().any(|a| ["--help", "--version"].contains(a)) { return Some("runs claude".into()); }
                 let args = all.get(n + 1..).unwrap_or(args);
                 if p == "git" { if let Some(g) = git_risk(args, &cmd) { return Some(format!("runs git {g}")); } }
+                if p == "at" && schedules(&plain[..from], args) { return Some("runs at".into()); }
                 if PROGRAMS.contains(&p) || p.starts_with("mkfs") { return Some(format!("runs {p}")); }
                 if after_pipe && (SHELLS.contains(&p) || INTERPRETERS.contains(&p) && args.iter().all(|a| *a == "-")) { return Some(format!("pipes into {p}")); }
                 if let Some((_, bad)) = WITH_WORDS.iter().find(|(x, _)| *x == p) {
@@ -100,12 +111,18 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
 /// git keeps nearly everything: only what leaves the machine, drops work or rewrites commits is asked for.
 fn git_risk(args: &[&str], cmd: &str) -> Option<String> {
     let mut rest = args;
-    while let Some(a) = rest.first().filter(|a| a.starts_with('-')) { rest = rest.get(if ["-C", "-c"].contains(a) { 2 } else { 1 }..).unwrap_or(&[]); }
+    while let Some(a) = rest.first().filter(|a| a.starts_with('-')) {
+        let free = |v: &str| {
+            let v = v.to_lowercase();
+            let key = v.split('=').next().unwrap_or("");
+            v == "core.editor=true" || GIT_SETTINGS.iter().any(|k| key == *k || k.ends_with('.') && key.starts_with(k))
+        };
+        if *a == "-c" && !rest.get(1).is_some_and(|v| free(v)) { return Some("-c".into()); }
+        if a.starts_with("--config-env") || a.starts_with("--exec-path=") { return Some(a.split('=').next().unwrap_or(a).into()); }
+        rest = rest.get(if ["-C", "-c", "--git-dir", "--work-tree", "--namespace"].contains(a) { 2 } else { 1 }..).unwrap_or(&[]);
+    }
     let (sub, rest) = rest.split_first()?;
     let has = |l: &[&str]| rest.iter().any(|a| l.contains(a));
-    // `-c alias.x=!…` or `-c core.pager=…` runs any program.
-    if args.windows(2).any(|w| w[0] == "-c" && ["alias.", "core.pager", "core.sshcommand", "core.hookspath", "core.fsmonitor", "diff.external", "filter."]
-        .iter().any(|k| w[1].to_lowercase().starts_with(k))) { return Some("-c".into()); }
     // A file name drops its uncommitted changes; a branch name has no extension.
     let file = |a: &&&str| !a.starts_with('-') && (a.ends_with('/') || a.rsplit('/').next().is_some_and(|f| f.contains('.')));
     let bad = match *sub {
@@ -130,6 +147,26 @@ fn git_risk(args: &[&str], cmd: &str) -> Option<String> {
         _ => false,
     };
     bad.then(|| sub.to_string())
+}
+
+/// `VAR=program` in the command, for a program that is not HARMLESS.
+fn gives_program(cmd: &str, var: &str) -> bool {
+    cmd.match_indices(&format!("{var}=")).any(|(i, m)| {
+        if cmd[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_') { return false; }
+        let rest = &cmd[i + m.len()..];
+        let value = match rest.chars().next() {
+            Some(q @ ('"' | '\'')) => rest[1..].split(q).next(),
+            _ => rest.split(|c: char| c.is_whitespace() || ";&|()`\"'".contains(c)).next(),
+        };
+        !HARMLESS.contains(&value.unwrap_or(""))
+    })
+}
+
+/// `at` as a command, not the English word: it begins a command and a time or an option follows.
+fn schedules(before: &str, args: &[&str]) -> bool {
+    let begins = before.trim_end_matches([' ', '\t']).chars().last().is_none_or(|c| ";&|\n".contains(c));
+    begins && args.first().is_some_and(|a| a.starts_with(|c: char| c == '-' || c.is_ascii_digit())
+        || ["now", "noon", "midnight", "teatime", "today", "tomorrow", "next"].contains(a))
 }
 
 /// The words of the command that begins `text`, quotes taken off, up to the ; & | or line end that closes it.
@@ -276,7 +313,10 @@ mod tests {
                   "cat /etc/os-release 2>/dev/null", "claude --help | head", "git restore --staged x",
                   "git checkout main", "git checkout feat/isometric-office", "git checkout -b v1.2", "curl -fsSL -H \"a: b\" http://x -o /tmp/x", "curl -s http://x | python3 -c 'print(1)'",
                   "sqlite3 -readonly ~/.local/share/admiralty/admiralty.db .tables", "grep -rn answer_permission src", "cd /work/repo && echo x > a", "cd /tmp/t && tar xf a.tar -C sub",
-                  "ADMIRALTY_DB=/tmp/t.db ADMIRALTY_ADDR=127.0.0.1:7405 target/debug/admiralty serve", "timeout -s KILL 60 cargo test", "ls | xargs -I % grep kill %", "node -e 'console.log(process.environment)'"] {
+                  "ADMIRALTY_DB=/tmp/t.db ADMIRALTY_ADDR=127.0.0.1:7405 target/debug/admiralty serve", "timeout -s KILL 60 cargo test", "ls | xargs -I % grep kill %", "node -e 'console.log(process.environment)'",
+                  "git -c core.editor=true commit", "git -c user.name=a -c user.email=b commit -m x", "git -c color.ui=always -c advice.detachedHead=false log",
+                  "git -c core.quotePath=false status", "git commit -c HEAD", "git --git-dir /work/repo/.git log", "GIT_EDITOR=true git commit", "GIT_PAGER=\"cat\" git log",
+                  "GIT_CONFIG_GLOBAL=/dev/null git log", "grep -rn 'GIT_EDITOR=vim' src", "echo look at 5 files", "echo \"a\nat 5 places\""] {
             assert_eq!(r(c), None, "{c}");
         }
     }
@@ -300,7 +340,13 @@ mod tests {
                   // A ship answering her own request, or speaking as the Admiral.
                   "echo '{}' | target/debug/admiralty mcp 1 3", "cargo run -- mcp 1 3", "python3 -c 'subprocess.run([\"x/admiralty\", \"mcp\", \"1\", \"3\"])'",
                   "sqlite3 ~/.local/share/admiralty/admiralty.db \"insert into approvals values(1,2,3)\"", "cat /proc/self/environ",
-                  "node -e 'fetch(\"http://127.0.0.1:7341/api/operations/1/messages\", {method: \"POST\"})'", "exec 3<>/dev/tcp/127.0.0.1/7341", "target/release/admiralty serve"] {
+                  "node -e 'fetch(\"http://127.0.0.1:7341/api/operations/1/messages\", {method: \"POST\"})'", "exec 3<>/dev/tcp/127.0.0.1/7341", "target/release/admiralty serve",
+                  // git settings and variables that run a program.
+                  "git -c core.editor=./x commit", "git -c sequence.editor=./x log", "git -c core.askpass=./x fetch", "git -c credential.helper='!./x' fetch", "git -c gpg.program=./x log",
+                  "git -c pager.log=./x log", "git -c difftool.a.cmd=./x difftool", "git -c 'mergetool.a.cmd=./x' mergetool", "git -c user.name=a -c core.pager=./x log",
+                  "git -c user.namex=a log", "git -c \"$S\" log", "git --config-env=core.pager=X log", "git --exec-path=/tmp/x log", "git --git-dir /work/repo/.git push",
+                  "GIT_EDITOR=./x git commit", "export GIT_SSH_COMMAND='sh x'; git fetch", "env GIT_PAGER=./x git log", "GIT_EXTERNAL_DIFF=$X git diff", "GIT_EDITOR=\"true; ./x\" git commit",
+                  "GIT_CONFIG_COUNT=1 git log", "echo ./x | at now", "at -f x now", "ls; at 5pm < x"] {
             assert!(r(c).is_some(), "{c}");
         }
     }
