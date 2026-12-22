@@ -207,4 +207,30 @@ mod tests {
             assert!(r(c).is_some(), "{c}");
         }
     }
+
+    /// Past permission requests through today's rule; see tools/risk-replay/extract.py. Prints counts, and leaves the
+    /// commands it lets through in out/ (gitignored) for a human to read.
+    #[test]
+    #[ignore = "needs tools/risk-replay/out/commands.jsonl"]
+    fn replay() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tools/risk-replay/out");
+        let lines = std::fs::read_to_string(format!("{dir}/commands.jsonl")).unwrap();
+        let (mut asked, mut passed) = (std::collections::BTreeMap::<String, u32>::new(), vec![]);
+        let mut n = 0;
+        for v in lines.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()) {
+            n += 1;
+            let dirs: Vec<String> = v["dirs"].as_array().unwrap().iter().map(|d| d.as_str().unwrap().into()).collect();
+            match risk(v["command"].as_str().unwrap(), &dirs) {
+                // "writes to <path>": the path is private.
+                Some(w) => *asked.entry(if w.starts_with("writes to") { "writes outside".into() } else { w }).or_default() += 1,
+                None => passed.push(v),
+            }
+        }
+        let refused = passed.iter().filter(|v| v["status"] == "denied").count();
+        println!("{n} commands: {} pass (of which {refused} were refused then), {} still ask", passed.len(), n - passed.len());
+        let mut by: Vec<_> = asked.into_iter().collect();
+        by.sort_by_key(|x| std::cmp::Reverse(x.1));
+        for (w, k) in by { println!("{k:4} {w}"); }
+        std::fs::write(format!("{dir}/passed.jsonl"), passed.iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
+    }
 }
