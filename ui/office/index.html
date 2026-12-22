@@ -15,10 +15,23 @@
 <div id="hud">
   <header id="topbar">
     <strong>⚓ Headquarters</strong>
-    <span id="hud-usage" title="Plan usage, 5-hour window"></span>
-    <a class="btn" href="/">💬 Chat view</a>
+    <span id="hud-usage" title="Plan usage"><span class="gauge" aria-hidden="true" hidden><i></i></span><span class="pct"></span></span>
+    <nav aria-label="Headquarters">
+      <button type="button" id="hud-fleet" aria-controls="drawer" aria-expanded="false" aria-keyshortcuts="/" aria-label="Fleet: find a ship or an operation" title="Fleet ( / )">🔍<span class="t"> Fleet</span></button>
+      <button type="button" id="hud-alerts" aria-controls="drawer" aria-expanded="false" aria-keyshortcuts="n" title="Awaiting you ( n )">🔔<span id="hud-count"></span></button>
+      <button type="button" id="hud-orders" aria-controls="drawer" aria-expanded="false" aria-keyshortcuts="b" aria-label="Order board" title="Order board ( b )">📋<span class="t"> Orders</span></button>
+      <button type="button" id="hud-light"></button>
+      <button type="button" id="hud-motion"></button>
+      <a class="btn" href="/" aria-label="Chat view">💬<span class="t"> Chat view</span></a>
+    </nav>
   </header>
   <p id="hud-status" role="status"></p>
+  <p id="hud-live" class="sr" aria-live="polite"></p>
+  <aside id="drawer" aria-labelledby="drawer-title" hidden>
+    <div class="head"><h2 id="drawer-title"></h2><button type="button" id="drawer-close" aria-label="Close the list">✕</button></div>
+    <div id="search-row" hidden><input type="search" id="search" placeholder="Find a ship or an operation" aria-label="Find a ship or an operation" autocomplete="off"></div>
+    <div id="drawer-body"></div>
+  </aside>
 </div>
 <aside id="panel" aria-label="Conversation" hidden></aside>
 <script type="module" src="main.js"></script>
