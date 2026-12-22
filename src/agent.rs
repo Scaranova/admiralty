@@ -178,6 +178,12 @@ fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::futur
     })
 }
 
+/// The escorts review, and a repository's rules may be in a skill: they keep that tool.
+fn short_tools(role: &str) -> String {
+    let list = crate::switches::SHORT_TOOLS_LIST;
+    if role.starts_with("escort") { format!("{list},Skill") } else { list.into() }
+}
+
 /// A line that Claude Code answers itself.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Own { Switch, Compaction }
@@ -258,6 +264,8 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
               "--mcp-config", &mcp, "--strict-mcp-config",
               "--permission-prompt-tool", "mcp__admiralty__approve",
               "--append-system-prompt", &prompt]);
+    // Not --disable-slash-commands, which saves more but refuses /compact, /model and /effort (tried on 2.1.356).
+    if crate::switches::on(crate::switches::SHORT_TOOLS) { cmd.args(["--tools", &short_tools(&ship.role)]); }
     // With acceptEdits: she edits from the start in all the fleet's worktrees of this repository.
     cmd.args(["--allowedTools", "mcp__admiralty__*"]);
     if let Some(d) = crate::fleet::worktrees_dir(&operation.workdir).await { cmd.args(["--add-dir", &d]); }

@@ -4,6 +4,11 @@
 /// Ships only named with @Name are not started.
 pub const NAMED_NO_START: &str = "ADMIRALTY_NAMED_NO_START";
 
+/// Ships start with SHORT_TOOLS_LIST instead of all of Claude Code's tools.
+pub const SHORT_TOOLS: &str = "ADMIRALTY_SHORT_TOOLS";
+/// ToolSearch loads the hub's own tools; TaskStop ends a shell left in the background.
+pub const SHORT_TOOLS_LIST: &str = "Bash,Read,Edit,Write,Grep,Glob,ToolSearch,TaskStop,WebFetch,WebSearch";
+
 pub fn on(name: &str) -> bool { is_on(std::env::var(name).ok().as_deref()) }
 
 fn is_on(v: Option<&str>) -> bool { matches!(v.map(str::trim), Some("1" | "true" | "on" | "yes")) }

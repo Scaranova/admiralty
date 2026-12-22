@@ -173,8 +173,20 @@ def named_ships_are_not_started(f):
     assert f.got("Yamato") and not f.got("Akagi") and not f.got("Zuikaku")
 
 
+def tools_are_as_shipped(f):
+    assert all("--tools" not in a for a in f.entries("Nagato", "args"))
+
+
+def tools_are_few(f):
+    f.order("@Atago report")
+    f.idle()
+    tools = lambda s: (lambda a: a[a.index("--tools") + 1].split(","))(f.entries(s, "args")[0])
+    assert "Skill" in tools("Atago") and "Skill" not in tools("Nagato") and "ToolSearch" in tools("Nagato")
+    assert "--disable-slash-commands" not in f.entries("Nagato", "args")[0]
+
+
 # Each test, with the switches its daemon runs with.
-TESTS = [(every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (model_is_kept, {}), (spending_is_recorded, {}),
+TESTS = [(tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (model_is_kept, {}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 
 
