@@ -445,8 +445,19 @@ pub fn activity(tool: &str, i: &Value) -> String {
 /// Once a ship's conversation has grown well beyond her starting context, compact it between two
 /// turns: every later turn then re-reads a summary instead of the whole history. Invisible in the chat
 /// apart from one quiet line; the threshold is ADMIRALTY_COMPACT_TOKENS (growth, default 40000).
+/// With ADMIRALTY_COMPACT_ON_ORDER_END, a ship who has an open order goes on up to a hard cap, and is compacted when it
+/// is marked done, from a smaller growth on; one without any order on the board keeps the usual threshold.
 async fn auto_compact(app: &Arc<App>, ship: &Ship, op: i64) {
-    let limit: u64 = std::env::var("ADMIRALTY_COMPACT_TOKENS").ok().and_then(|v| v.parse().ok()).unwrap_or(40_000);
+    let tokens = |k: &str, default: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
+    let mut limit = tokens("ADMIRALTY_COMPACT_TOKENS", 40_000);
+    let ended = app.order_ended.lock().unwrap().remove(&(ship.id, op));
+    if crate::switches::on(crate::switches::COMPACT_ON_ORDER_END) {
+        let at_work = app.db.lock().await.tasks(op).unwrap_or_default().iter().any(|t| t["status"] == "open"
+            && t["assignee"].as_str().is_some_and(|a| a.trim_start_matches('@').eq_ignore_ascii_case(&ship.name)));
+        // Ended first: with another order waiting, this is still the moment between the two.
+        if ended { limit = tokens("ADMIRALTY_COMPACT_MIN", 20_000); }
+        else if at_work { limit = tokens("ADMIRALTY_COMPACT_CAP", 100_000).max(limit); }
+    }
     let grown = {
         let m = app.context.lock().unwrap();
         m.get(&(ship.id, op)).map(|(base, last)| last.saturating_sub(*base)).unwrap_or(0)

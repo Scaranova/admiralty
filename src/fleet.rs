@@ -72,6 +72,14 @@ fn board_line(t: &Value, me: &str) -> Value {
     v
 }
 
+/// Remembers that the order's ship is done with it (the one who closed it, when it was nobody's).
+async fn order_ended(app: &App, op: i64, id: i64, closed_by: Option<i64>) {
+    let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
+    let assignee = tasks.iter().find(|t| t["id"] == id).map(|t| s(t, "assignee").to_string()).unwrap_or_default();
+    let ship = ship_by_name(app, &assignee).await.map(|x| x.id).or(closed_by);
+    if let Some(x) = ship { app.order_ended.lock().unwrap().insert((x, op)); }
+}
+
 /// Orders waiting on others are handed over once every prerequisite is done.
 async fn release_waiting(app: &Arc<App>, op: i64) {
     let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
@@ -197,6 +205,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             let n = app.db.lock().await.complete_task(op, i(&b, "id"), s(&b, "note")).map_err(err)?;
             if n > 0 {
                 app.progress(op);
+                order_ended(&app, op, i(&b, "id"), Some(me.id)).await;
                 app.post_by(op, me.id, &format!("✅ Order {} done by @{}. {}", i(&b, "id"), me.name, s(&b, "note"))).await;
                 release_waiting(&app, op).await;
             }
@@ -419,6 +428,7 @@ pub async fn admiral_task(State(app): S, Path((op, id)): Path<(i64, i64)>, Json(
     } else if b["done"] == true {
         if app.db.lock().await.complete_task(op, id, "closed by the Admiral").map_err(err)? > 0 {
             app.progress(op);
+            order_ended(&app, op, id, None).await;
             app.post(op, "system", "text", &format!("✅ Order {id} closed by the Admiral.")).await;
             release_waiting(&app, op).await;
         }

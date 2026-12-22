@@ -233,8 +233,36 @@ def text_is_no_verdict_without_the_switch(f):
     assert f.entries("Mutsu", "answer")[-1]["allow"] is True
 
 
+def grow(f, tokens):
+    """@Mutsu's context at the end of a turn; how often she was compacted so far."""
+    f.order("@Mutsu work", ["context", tokens])
+    f.idle()
+    return f.got("Mutsu").count("/compact")
+
+
+def compaction_as_shipped(f):
+    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu"})
+    assert [grow(f, n) for n in (1000, 30000, 45000)] == [0, 0, 1]
+    f.tell("Mutsu", "complete_task", {"id": 1})
+    assert [grow(f, n) for n in (1000, 30000)] == [1, 1]
+
+
+def compaction_waits_for_the_end_of_an_order(f):
+    assert [grow(f, n) for n in (1000, 45000)] == [0, 1]  # no order on the board: the usual threshold
+    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu"})
+    assert [grow(f, n) for n in (1000, 90000)] == [1, 1]
+    f.tell("Mutsu", "complete_task", {"id": 1})
+    assert f.got("Mutsu").count("/compact") == 2
+    f.tell("Nagato", "post_task", {"title": "more", "summary": "more", "assignee": "Mutsu"})
+    assert [grow(f, n) for n in (1000, 102000)] == [2, 3]  # the hard cap
+    assert grow(f, 1000) == 3
+    f.tell("Mutsu", "complete_task", {"id": 2})  # little to gain: left alone
+    assert f.got("Mutsu").count("/compact") == 3
+
+
 # Each test, with the switches its daemon runs with.
-TESTS = [(a_text_verdict_grants, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}),
+TESTS = [(compaction_as_shipped, {}), (compaction_waits_for_the_end_of_an_order, {"ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
+         (a_text_verdict_grants, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}),
          (a_loose_verdict_does_not, {**ON, "FAKE_VERDICTS": '["I would GRANT {id}", "REFUSE {id}: no need"]'}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),

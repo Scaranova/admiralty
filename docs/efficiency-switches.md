@@ -43,3 +43,17 @@ A supervisor answers a request with a line of text, instead of a tool call follo
 - `answer_permission` still works, and remains the way to grant `always` or to add a note to a grant.
 
 Not tried with a real model: how often a supervisor writes the line as asked. A line she does not get right costs a turn.
+
+## `ADMIRALTY_COMPACT_ON_ORDER_END`: compact when an order ends
+
+Today a ship is compacted after any turn that leaves her context 40,000 tokens above its start
+(`ADMIRALTY_COMPACT_TOKENS`), often in the middle of an order. With the switch, at the end of a turn:
+
+| She has… | compacted from a growth of |
+|---|---|
+| an order just marked done | 20,000 (`ADMIRALTY_COMPACT_MIN`) |
+| an open order on the board | 100,000, the hard cap (`ADMIRALTY_COMPACT_CAP`) |
+| no order on the board (often the supervisors) | 40,000, as today |
+
+The end of an order is `complete_task`, hers or anyone's, or the Admiral closing it. Known risk: review findings that
+arrive after it find her with a summary only.
