@@ -208,9 +208,15 @@ def processes(folder: Path) -> list[dict]:
     return found
 
 
-# What a turn was for, read from the message that started it; the wording is the same in both builds.
+# What a turn was for, read from the message that started it, in the wording of either build.
 BATCH = re.compile(r"\d+ messages reached you during your last turn\.")
-REQUEST = re.compile(r"(^|\] )Permission request \d+ from @[^\n]*\n(Why it is asked: [^\n]*\n)?Tool: ", re.M)
+# The daemon may put the channel's latest lines before a message; they quote others.
+QUOTING = re.compile(r"^(\d+\. )?(\[[^\]\n]*\] )?\(For information, no order to you:\n")
+_FROM = r"^(\d+\. )?(\[[^\]\n]*\] )?"
+# The summary of a request is the start of its command, which can have several lines.
+REQUEST = re.compile(_FROM + r"Permission request \d+ from @[^\n:]*: .{0,2000}?\n(Why it is asked: .{0,2000}?\n)?Tool: [^\n]*\nInput: ", re.S)
+REMINDER = re.compile(_FROM + r"Still waiting for your verdict: \d")
+GRANT = re.compile(_FROM + r"Report: with the grant of your permission request \d+: ")
 COMMAND = re.compile(r"/(model|effort) \S+$|/compact\b")
 
 
@@ -218,10 +224,22 @@ def _parts(text: str) -> list[str]:
     return re.split(r"\n\n(?=\d+\. \[)", text)[1:] if BATCH.match(text) else [text]
 
 
+def _is(part: str, *wanted) -> bool:
+    # Where the quoted lines end is not marked: the message begins after one of the closing brackets.
+    starts = [m.end() for m in re.finditer(r"\)\n", part)] if QUOTING.match(part) else [0]
+    return any(w.match(part[at:]) for at in starts for w in wanted)
+
+
+def _known(part: str) -> str:
+    if _is(part, REQUEST, REMINDER, GRANT):
+        return "supervision"
+    return "review" if "STEP REVIEW of @" in part else ""
+
+
 def name_purposes(procs: list[dict]) -> None:
     """Gives each turn of the ships its purpose. By what the turn was for, not by who had it: a flagship plans in one
     turn and answers a permission in the next.
-      supervision  permission requests to answer, and nothing else
+      supervision  permission requests to answer, reminders of them and the notes that come with a grant, and nothing else
       echo         the closing words of such a turn, coming back to the asker as a report
       review       a step review
       compaction   /compact
@@ -231,8 +249,8 @@ def name_purposes(procs: list[dict]) -> None:
     closing = set()
     for proc in procs:
         for turn, after in zip(proc["turns"], [*proc["turns"][1:], None]):
-            turn["parts"] = ["supervision" if REQUEST.search(p) else "review" if "STEP REVIEW of @" in p else "" for p in _parts(turn["text"])]
-            if "supervision" in turn["parts"]:
+            turn["parts"] = [_known(p) for p in _parts(turn["text"])]
+            if any(_is(p, REQUEST, REMINDER) for p in _parts(turn["text"])):
                 said = [t for at, t in proc["texts"] if at >= turn["at"] and (after is None or at < after["at"])]
                 closing.update(t[:80] for t in said[-1:])
     for proc in procs:

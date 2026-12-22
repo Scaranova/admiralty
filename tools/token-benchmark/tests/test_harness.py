@@ -421,6 +421,30 @@ class Counting(unittest.TestCase):
         self.assertEqual([t["purpose"] for t in flagship["turns"]], ["supervision", "supervision", "mixed", "work"])
         self.assertEqual([t["purpose"] for t in yamato["turns"]], ["echo", "work", "compaction"])
 
+    def test_supervision_is_known_in_the_wording_of_both_builds(self):
+        ask = lambda command, why="": f"Permission request 7 from @Yamato: ▶ {command}\n{why}Tool: Bash\nInput: {{}}\nYou answer it"
+        quoted = "(For information, no order to you:\nSaid in this channel since your last message\n[Yamato] %s (ready))\n"
+        remind = "Still waiting for your verdict: 7, 8. Your whole message must be"
+        grant = "Report: with the grant of your permission request 7: keep it out of git"
+        batch = lambda *parts: f"{len(parts)} messages reached you during your last turn. Handle EVERY one of them:\n\n" + "\n\n".join(f"{n}. {p}" for n, p in enumerate(parts, 1))
+        lines = "git add -A\ngit commit -m x"
+        for text, wanted in (
+                ("[Yamato] " + ask(lines), "supervision"), ("[Yamato] " + ask("cd x\n\nrm -r y", "Why it is asked: it removes\ntwo things\n"), "supervision"),
+                ("[Admiralty] " + remind, "supervision"), ("[Nagato] " + grant, "supervision"), ("[Nagato] " + quoted % "hello" + grant, "supervision"),
+                ("[Yamato] " + quoted % "a (b)\nc" + ask("f() (\n  rm x\n)\nf"), "supervision"),
+                (batch("[Yamato] " + ask(lines), "[Admiralty] " + remind, "[Nagato] " + grant), "supervision"), (batch("[Yamato] " + ask(lines), "[Nagato] Fix it."), "mixed"),
+                # Messages that only quote one.
+                ("[Nagato] " + quoted % ask(lines) + "Now fix the totals.", "work"), ("[Nagato] Fix it.\n" + ask("ls"), "work"),
+                ("[Nagato] Why did he write: " + remind, "work"), ("[Nagato] Report: done with the grant of your permission request 7: fine", "work")):
+            ship = {"turns": [{"at": 1, "text": text}], "texts": []}
+            measure.name_purposes([ship])
+            self.assertEqual(ship["turns"][0]["purpose"], wanted, text)
+        # Her words after a note are her own work's, not a verdict that comes back.
+        yamato = {"turns": [{"at": 1, "text": "[Nagato] " + grant}], "texts": [(2, "All tests pass.")]}
+        nagato = {"turns": [{"at": 3, "text": "[Yamato] Report: All tests pass."}], "texts": []}
+        measure.name_purposes([yamato, nagato])
+        self.assertEqual(nagato["turns"][0]["purpose"], "work")
+
     def test_an_unreadable_event_is_not_lost_in_silence(self):
         with tempfile.TemporaryDirectory() as folder:
             collector = measure.Collector(Path(folder))
