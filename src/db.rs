@@ -40,6 +40,23 @@ pub struct Message {
     pub thread: i64,
 }
 
+/// A finished turn as Claude Code reports it. `totals`: per model, input, cache written, cache read, output, and dollars.
+#[derive(Default)]
+pub struct Spending {
+    pub at: i64,
+    /// 0: a one-shot helper.
+    pub ship: i64,
+    pub op: i64,
+    /// Empty for a one-shot, whose totals are its own.
+    pub session: String,
+    pub kind: &'static str,
+    /// Its process took up a session that already existed.
+    pub resumed: bool,
+    pub calls: i64,
+    pub ms: i64,
+    pub totals: Vec<(String, [i64; 4], f64)>,
+}
+
 pub struct Db(Connection);
 
 const SCHEMA: &str = "
@@ -53,6 +70,10 @@ CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, op INTEGER, title TEXT,
   status TEXT, note TEXT, author TEXT);
 CREATE TABLE IF NOT EXISTS pins(msg INTEGER PRIMARY KEY, op INTEGER, by TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS sessions(ship INTEGER, op INTEGER, session_id TEXT, PRIMARY KEY(ship, op));
+CREATE TABLE IF NOT EXISTS spending(id INTEGER PRIMARY KEY, at INTEGER, ship INTEGER, op INTEGER, session TEXT, kind TEXT,
+  model TEXT, input INTEGER, cache_write INTEGER, cache_read INTEGER, output INTEGER, usd REAL, calls INTEGER, ms INTEGER);
+CREATE TABLE IF NOT EXISTS session_totals(session TEXT, model TEXT, input INTEGER, cache_write INTEGER, cache_read INTEGER,
+  output INTEGER, usd REAL, PRIMARY KEY(session, model));
 ";
 
 // The fleet: real WWII Imperial Japanese Navy ships, in the roles they held.
@@ -341,6 +362,34 @@ impl Db {
         Ok(())
     }
 
+    /// What a finished turn spent, one row per model (see tokens.rs for the kinds). Claude Code reports running totals of
+    /// the session, which go on across a restart: the difference with the last total is written. Kept when an operation
+    /// is cleared or deleted: it is a measure, not a conversation.
+    pub fn add_spending(&self, s: &Spending) -> Result<()> {
+        let tx = self.0.unchecked_transaction()?;
+        let known: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM session_totals WHERE session=?)", [&s.session], |r| r.get(0))?;
+        let kind = if s.resumed && !known { "carried" } else { s.kind };
+        let (mut calls, mut ms) = (s.calls, s.ms);
+        for (model, tokens, usd) in &s.totals {
+            let last = tx.query_row("SELECT input,cache_write,cache_read,output,usd FROM session_totals WHERE session=? AND model=?", params![s.session, model],
+                |r| Ok(([r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?, r.get(3)?], r.get::<_, f64>(4)?))).optional()?.unwrap_or_default();
+            // A total that went down was started afresh.
+            let afresh = (0..4).any(|i| tokens[i] < last.0[i]);
+            let n: [i64; 4] = std::array::from_fn(|i| if afresh { tokens[i] } else { tokens[i] - last.0[i] });
+            let cost = if afresh { *usd } else { (usd - last.1).max(0.0) };
+            if !s.session.is_empty() {
+                tx.execute("INSERT OR REPLACE INTO session_totals VALUES(?,?,?,?,?,?,?)",
+                           params![s.session, model, tokens[0], tokens[1], tokens[2], tokens[3], usd])?;
+            }
+            if n == [0; 4] { continue; }
+            tx.execute("INSERT INTO spending(at,ship,op,session,kind,model,input,cache_write,cache_read,output,usd,calls,ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       params![s.at, s.ship, s.op, s.session, kind, model, n[0], n[1], n[2], n[3], cost, calls, ms])?;
+            // The turn's calls and time stand on its first row only: every column can be summed.
+            (calls, ms) = (0, 0);
+        }
+        Ok(tx.commit()?)
+    }
+
     pub fn expire_permissions(&self) -> Result<()> {
         let mut s = self.0.prepare("SELECT id, body FROM messages WHERE kind='permission' AND body LIKE '%\"pending\"%'")?;
         let rows: Vec<(i64, String)> = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
@@ -384,6 +433,54 @@ mod tests {
         let b = db.create_operation("b", "op", 1, "/x").unwrap();
         assert!(b > a, "operation {a} was deleted, its number must not come back");
         assert!(!db.approved(a, 3, "Bash").unwrap());
+    }
+
+    fn rows(db: &Db) -> Vec<(String, String, i64, i64, f64, i64)> {
+        db.0.prepare("SELECT kind,model,input,cache_read,round(usd,6),calls FROM spending ORDER BY id").unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).unwrap().map(|r| r.unwrap()).collect()
+    }
+    fn turn(session: &str, resumed: bool, totals: &[(&str, i64, i64, f64)]) -> Spending {
+        Spending { ship: 3, op: 1, session: session.into(), kind: "turn", resumed, calls: 2, ms: 10,
+                   totals: totals.iter().map(|(m, i, r, u)| (m.to_string(), [*i, 0, *r, 0], *u)).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn spending_is_the_difference_of_running_totals() {
+        let db = Db::open(":memory:").unwrap();
+        db.add_spending(&turn("s", false, &[("opus", 10, 100, 0.5)])).unwrap();
+        // Resumed by a new daemon: the totals go on. A second model joins; the calls are not counted twice.
+        db.add_spending(&turn("s", true, &[("opus", 15, 300, 0.75), ("haiku", 4, 0, 0.01)])).unwrap();
+        db.add_spending(&turn("s", false, &[("opus", 15, 300, 0.75), ("haiku", 4, 0, 0.01)])).unwrap(); // a /model line: nothing spent
+        db.add_spending(&turn("s", false, &[("opus", 3, 30, 0.1), ("haiku", 4, 0, 0.01)])).unwrap(); // totals begun afresh
+        let t = |m: &str, i, r, u, c| ("turn".to_string(), m.to_string(), i, r, u, c);
+        assert_eq!(rows(&db), [t("opus", 10, 100, 0.5, 2), t("opus", 5, 200, 0.25, 2), t("haiku", 4, 0, 0.01, 0), t("opus", 3, 30, 0.1, 2)]);
+        // One-shots have no session: each total is its own.
+        for _ in 0..2 { db.add_spending(&turn("", false, &[("haiku", 7, 0, 0.02)])).unwrap(); }
+        assert_eq!(rows(&db)[4..], [t("haiku", 7, 0, 0.02, 2), t("haiku", 7, 0, 0.02, 2)]);
+    }
+
+    #[test]
+    fn what_a_session_spent_before_the_records_is_set_apart() {
+        let db = Db::open(":memory:").unwrap();
+        db.add_spending(&turn("old", true, &[("opus", 900, 9000, 5.0)])).unwrap();
+        db.add_spending(&turn("old", true, &[("opus", 910, 9100, 5.1)])).unwrap();
+        assert_eq!(rows(&db).iter().map(|r| (r.0.as_str(), r.2)).collect::<Vec<_>>(), [("carried", 900), ("turn", 10)]);
+    }
+
+    #[test]
+    fn an_older_database_opens_twice_and_keeps_its_content() {
+        let path = std::env::temp_dir().join(format!("admiralty-test-{}.db", crate::now()));
+        let p = path.to_str().unwrap();
+        // As the first releases made it, without the later columns and tables.
+        Connection::open(p).unwrap().execute_batch("CREATE TABLE operations(id INTEGER PRIMARY KEY, name TEXT, kind TEXT, flagship INTEGER, workdir TEXT, status TEXT);
+            INSERT INTO operations VALUES(4,'old','op',1,'/x','active');").unwrap();
+        for _ in 0..2 {
+            let db = Db::open(p).unwrap();
+            assert_eq!(db.operation(4).unwrap().unwrap().name, "old");
+            db.add_spending(&turn("s", false, &[("opus", 1, 1, 0.1)])).unwrap();
+        }
+        assert_eq!(rows(&Db::open(p).unwrap()).len(), 1);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

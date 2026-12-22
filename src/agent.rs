@@ -261,10 +261,14 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     });
 
     let reader_app = app.clone();
+    let resumed = resume.is_some();
     tokio::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(l)) = lines.next_line().await {
-            if let Ok(v) = serde_json::from_str::<Value>(&l) { handle(&reader_app, &ship, op, &v).await; }
+            if let Ok(v) = serde_json::from_str::<Value>(&l) {
+                if v["type"] == "result" { reader_app.record(ship.id, op, "turn", resumed, &v).await; }
+                handle(&reader_app, &ship, op, &v).await;
+            }
         }
         let _ = child.wait().await;
         reader_app.procs.lock().await.remove(&(ship.id, op));
@@ -404,11 +408,14 @@ async fn auto_compact(app: &Arc<App>, ship: &Ship, op: i64) {
 }
 
 /// Short channel name from the first order (one cheap one-shot call).
-pub async fn name_operation(text: &str) -> Option<String> {
+pub async fn name_operation(app: &App, op: i64, text: &str) -> Option<String> {
     let prompt = format!("Give a 2-4 word kebab-case name (lowercase ascii, hyphens, no other text) for this task: {text}");
-    let out = Command::new("claude").args(["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--no-session-persistence", &prompt])
+    let out = Command::new("claude").args(["-p", "--output-format", "json", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--no-session-persistence", &prompt])
         .current_dir(std::env::temp_dir()).output().await.ok()?;
-    let s: String = String::from_utf8_lossy(&out.stdout).trim().to_lowercase()
+    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    app.record(0, op, "name", false, &v).await;
+    if v["is_error"] == true { return None; }
+    let s: String = v["result"].as_str()?.trim().to_lowercase()
         .chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
     if s.len() >= 3 { Some(s) } else { None }
 }
@@ -431,6 +438,7 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
     let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| anyhow::anyhow!("no answer"))?;
     if let Some(op) = op { *app.one_shot_costs.lock().unwrap().entry(op).or_default() += v["total_cost_usd"].as_f64().unwrap_or(0.0); }
     app.officer_tokens(crate::tokens::count(&v["usage"]));
+    app.record(0, op.unwrap_or(0), "review", false, &v).await;
     let text = v["result"].as_str().unwrap_or("").trim().to_string();
     if v["is_error"] == true || text.is_empty() { anyhow::bail!("{}", if text.is_empty() { "empty answer" } else { &text }); }
     Ok(text)

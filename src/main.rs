@@ -289,6 +289,7 @@ pub async fn probe_usage(app: Arc<App>) {
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         if let Ok(v) = serde_json::from_str::<Value>(line) {
             if v["type"] == "rate_limit_event" { app.set_usage(v["rate_limit_info"].clone()); }
+            if v["type"] == "result" { app.record(0, 0, "usage", false, &v).await; }
         }
     }
 }
@@ -364,7 +365,7 @@ pub async fn new_channel(app: &Arc<App>, workdir: Option<String>, dm: Option<i64
         app.post(id, "system", "text", &format!("{} hoists her flag: she commands the operation.", flagship.name)).await;
         let (a, text) = (app.clone(), title.to_string());
         if !named { tokio::spawn(async move {
-            if let Some(n) = agent::name_operation(&text).await {
+            if let Some(n) = agent::name_operation(&a, id, &text).await {
                 let _ = a.db.lock().await.rename_operation(id, &n);
                 a.emit(json!({"kind": "operations"}));
             }
