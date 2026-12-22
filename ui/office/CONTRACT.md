@@ -19,7 +19,7 @@ Units: metres, Y up, floor at y=0. Characters face +Z, about 1.7 m tall, origin 
 ## store.js (Musashi)
 `createStore() -> store`; `store.start()` opens `/ws`, then loads `/api/snapshot`; it reloads on `operations`, `brief` and reconnection.
 - `store.state`: `{ships, operations, states, usage, paused, tasks, messages}`. `states` is a Map keyed `"ship:op"` -> `{state, detail}`; `tasks` and `messages` are Maps keyed by op id.
-- `store.on(kind, fn) -> off`: `change` (any reload), and the raw websocket kinds `state`, `message`, `update`, `tasks`, `pins`, `usage`, `paused`, `shells`.
+- `store.on(kind, fn) -> off`: `change` (any reload), `connection` (an open connection was lost), and the raw websocket kinds `state`, `message`, `update`, `tasks`, `pins`, `usage`, `paused`, `shells`.
 - `store.attention() -> [{id, op, ship, kind:'permission'|'question', text}]`: what truly awaits the Admiral. Listen to the kind `attention` for its changes.
 - Beyond the above, `store.state` has `shells` (Map keyed `"ship:op"`) and `connected`; `messages` holds only what arrived since the page opened.
 
@@ -76,8 +76,8 @@ stay one implementation. Embed mode hides the sidebar; `ship` filters the log to
 The normal page without `embed` must not change, apart from a link to `/office/`.
 
 ## hud.js (Yukikaze)
-`createHud({store, scene, director, openShip, openOp, layout}) -> {show(view), close(refocus?), insets()}`; `view` is `fleet`, `alerts` or `orders`.
-- `openShip(id, op?)` and `openOp(id)` show the conversation and focus the scene; `layout()` tells the page that what covers the scene has changed.
+`createHud({store, scene, director, openShip, openOp, layout, makeRoom}) -> {show(view), close(refocus?), insets()}`; `view` is `fleet`, `alerts` or `orders`.
+- `openShip(id, op?)` and `openOp(id)` show the conversation and focus the scene; `layout()` tells the page that what covers the scene has changed; `makeRoom()` that the drawer has just opened, so that the page closes the conversation when the two do not fit side by side.
 - `insets()`: the pixels the drawer takes, in the form `scene.setInsets` expects.
 
 ## Testing
