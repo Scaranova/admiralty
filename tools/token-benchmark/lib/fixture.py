@@ -1,5 +1,6 @@
 """The copy of the fixture a run works on, and the check of what it left."""
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -22,7 +23,7 @@ def cases() -> dict[str, dict]:
 
 
 def apply(layer: Path, repo: Path) -> None:
-    """A layer: whole files, then edits, each of which must match exactly once."""
+    """A layer: whole files, then edits, each of which must match exactly once, then folders to remove."""
     if (layer / "files").exists():
         shutil.copytree(layer / "files", repo, dirs_exist_ok=True)
     if (layer / "edits.json").exists():
@@ -32,6 +33,9 @@ def apply(layer: Path, repo: Path) -> None:
             if text.count(edit["old"]) != 1:
                 raise ValueError(f"{layer}: {edit['old']!r} is {text.count(edit['old'])} times in {edit['file']}")
             path.write_text(text.replace(edit["old"], edit["new"]), encoding="utf-8")
+    if (layer / "remove.json").exists():
+        for name in json.loads((layer / "remove.json").read_text()):
+            shutil.rmtree(repo / name)
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -53,6 +57,26 @@ def make(case: dict, repo: Path) -> str:
         _git(repo, "add", "-A")
         _git(repo, "commit", "-q", "-m", case["change_message"])
     return _git(repo, "rev-parse", "HEAD")
+
+
+def confined_check(case: dict, repo: Path, start: str, answers: list[str], temporary: Path) -> list[dict]:
+    """The same in a confined process: the checks run code a model wrote."""
+    lib = ROOT / "lib"
+    done = subprocess.run([sys.executable, "-I", lib / "confine.py", repo, temporary, "--", sys.executable, __file__],
+                          input=json.dumps([case["name"].split("-")[0], str(repo), start, answers]), capture_output=True, text=True,
+                          env=os.environ | {"TMPDIR": str(temporary)}, cwd=repo)
+    if done.returncode:
+        raise RuntimeError(f"the checks failed to run: {done.stderr[-2000:]}")
+    return json.loads(done.stdout.splitlines()[-1])
+
+
+def digest(case: dict) -> str:
+    """Names the fixture and the case as they are: runs of different versions are never put together."""
+    whole = hashlib.sha256()
+    for folder in (ROOT / "fixture", case["dir"]):
+        for path in sorted(p for p in folder.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+            whole.update(str(path.relative_to(ROOT)).encode() + b"\0" + path.read_bytes() + b"\0")
+    return whole.hexdigest()[:10]
 
 
 def check(case: dict, repo: Path, start: str, answers: list[str]) -> list[dict]:
@@ -77,3 +101,8 @@ def solution_answers(case: dict) -> list[str]:
     if (folder / "answer.md").exists():
         return [(folder / "answer.md").read_text(encoding="utf-8")]
     return [""] * len(case["turns"])
+
+
+if __name__ == "__main__":
+    key, repo, start, answers = json.load(sys.stdin)
+    print(json.dumps(check(cases()[key], Path(repo), start, answers)))

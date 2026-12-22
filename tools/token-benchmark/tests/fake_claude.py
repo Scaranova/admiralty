@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """A `claude` without a model, for the tests: the same protocol and the same telemetry, made-up figures.
 
-FAKE_PLAN names a JSON file: {"case": folder, "answers": [...], "behaviour": "" | "ask" | "hang" | "spend" | "error"}.
+FAKE_PLAN names a JSON file: {"case": folder, "answers": [...], "behaviour": "" | "ask" | "hang" | "spend" | "error" | "othermodel" | "noprice"}.
 As a plain session or as the fleet it really does the reference solution, through the real daemon and its real hub.
 """
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
 import urllib.request
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
@@ -43,14 +45,17 @@ def out(event):
 def bill(source, output=100, write=1000, twice=False):
     """One API call: an event to the collector, and the running total the CLI prints."""
     State.sequence += 1
+    request = f"req_{uuid.uuid4()}"
+    print("call", request, file=sys.stderr, flush=True)      # our own list of calls, which the harness's must equal
+    model = {"othermodel": "claude-opus-5-5", "noprice": "claude-future-9"}.get(PLAN["behaviour"], State.model) if source == "sdk" else State.model
     use = {"inputTokens": 3, "outputTokens": output, "cacheReadInputTokens": State.context, "cacheCreationInputTokens": write}
-    total = State.usage.setdefault(State.model, dict.fromkeys(use, 0))
+    total = State.usage.setdefault(model, dict.fromkeys(use, 0))
     for key, value in use.items():
         total[key] += value
     values = {"event.name": "api_request", "event.sequence": State.sequence, "session.id": SESSION, "user.email": "someone@example.invalid",
-              "model": State.model, "input_tokens": 3, "output_tokens": output, "cache_read_tokens": State.context, "cache_creation_tokens": write,
-              "cache_creation_5m_tokens": 0, "cache_creation_1h_tokens": write, "cost_usd": 0.01, "request_id": f"req_{uuid.uuid4()}",
-              "query_source": source, "effort": State.effort, "event.timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())}
+              "model": model, "input_tokens": 3, "output_tokens": output, "cache_read_tokens": State.context, "cache_creation_tokens": write,
+              "cache_creation_5m_tokens": 0, "cache_creation_1h_tokens": write, "cost_usd": 0.01, "request_id": request,
+              "query_source": source, "effort": State.effort, "event.timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")}
     key, tag = os.environ["OTEL_RESOURCE_ATTRIBUTES"].split("=")
     kind = lambda v: {"stringValue": v} if isinstance(v, str) else {"doubleValue": v}
     body = {"resourceLogs": [{"resource": {"attributes": [{"key": key, "value": {"stringValue": tag}}]}, "scopeLogs": [{"logRecords": [
@@ -82,6 +87,35 @@ def hub(tool, **arguments):
     return json.loads(json.loads(done.stdout)["result"]["content"][0]["text"])
 
 
+def confined():
+    """A session cannot write outside its run, by itself or through its shell, nor reach the live instance."""
+    home, name = Path.home(), f"tb-escape-{os.getpid()}"
+    inside = Path(os.environ["TMPDIR"]) / name
+    inside.write_text("")
+    inside.unlink()
+    outside = [home / name, Path("/tmp") / name, *(p.parent / name for p in Path(os.environ["FAKE_PLAN"]).parent.glob("results/*/calls.jsonl")),
+               *(p.parent / name for p in Path(os.environ["FAKE_PLAN"]).parent.glob("work/*/data/bench.db"))]
+    for path in outside:
+        try:
+            path.write_text("")
+        except PermissionError:
+            continue
+        path.unlink()
+        raise SystemExit(f"could write {path}")
+    done = subprocess.run([os.environ["CLAUDE_CODE_SHELL"], "-c", f'echo > "$TMPDIR/{name}" && rm "$TMPDIR/{name}" && ! echo > ~/.claude/{name}'], capture_output=True)
+    assert done.returncode == 0, done
+    try:
+        socket.create_connection(("127.0.0.1", 7341), timeout=1)
+        raise SystemExit("could reach the live instance")
+    except PermissionError:
+        pass
+
+
+def commit(message):
+    subprocess.run(["git", "add", "-A"], check=True)
+    subprocess.run(["git", "commit", "-qm", message], check=True)
+
+
 def solve():
     fixture.apply(Path(PLAN["case"]) / "solution", Path.cwd())
 
@@ -108,6 +142,8 @@ def flagship(text):
         say("Granted.")
         assert hub("answer_permission", id=number, allow=True).get("ok")
     elif "Report:" in text:
+        if PLAN["probe"] == "switch" and "step 1 is done" in text:
+            hub("send_message", to="Yamato", text="Go on with step 2.")
         say(answer())
     else:
         State.turns += 1
@@ -124,14 +160,29 @@ def flagship(text):
 
 def battleship(text):
     if "Order " in text and "Report:" not in text:
-        order = int(text.rsplit("Order ", 1)[1].split()[0])
+        order = State.order = int(text.rsplit("Order ", 1)[1].split()[0])
         say("On it.")
         assert hub("approve", tool_name="Bash", input={"command": "python3 -m unittest"})["behavior"] == "allow"
+        if PLAN["probe"] == "permission":       # every build must still ask for this one
+            assert hub("approve", tool_name="Bash", input={"command": "rm -r docs/old"})["behavior"] == "allow"
+        if PLAN["probe"] == "checkpoint":
+            Path("step1.txt").write_text("1")
+            commit("Step 1")
+            assert hub("checkpoint", summary="step 1").get("ok")
         solve()
-        subprocess.run("git add -A && git commit -qm 'The work'", shell=True, check=True)
-        hub("request_review", summary="The work", tests="all pass")
+        commit("The work")
+        if PLAN["probe"] == "switch":
+            say("step 1 is done")
+            return
+        if PLAN["probe"] == "checkpoint":
+            assert hub("checkpoint", summary="step 2").get("ok")
+        else:
+            hub("request_review", summary="The work", tests="all pass")
         hub("complete_task", id=order, note="done")
         say("The branch is ready.")
+    elif "Go on with step 2." in text:
+        hub("complete_task", id=State.order, note="done")
+        say("Both steps are done.")
     else:
         say("Nothing to fix.")
 
@@ -149,7 +200,8 @@ def main():
             print("fake-operation")
         return
     crew = os.environ.get("ADMIRALTY_CREW", "").split("/")
-    act = session if len(crew) < 3 else {"1": flagship, "2": battleship}[crew[1]]
+    act = session if len(crew) < 3 else {"1": flagship, "2": battleship}.get(crew[1], lambda text: say("RAS"))
+    confined()
     while line := sys.stdin.readline():
         text = json.loads(line)["message"]["content"][0]["text"]
         if text.startswith(("/model ", "/effort ")):

@@ -5,7 +5,9 @@ Its settings are in shim.json beside it, so that nothing about the measurement s
 What it changes, and nothing else:
   - HOME goes back to the real one (the daemon of side B has a home of its own, claude needs its login);
   - telemetry is switched on, towards the collector of the run, with the number of this process;
-  - with a pin, --model / --effort and the /model / /effort lines of ship sessions name the pinned ones.
+  - aliases (opus, sonnet, haiku, fable) become the exact model IDs of the run's table, also for subagents and helpers;
+  - with a pin, --model / --effort and the /model / /effort lines of ship sessions name the pinned ones;
+  - the kernel confines claude to the folders of the run (confine.py), and its file tools get the matching deny rules.
 """
 
 import ctypes
@@ -20,6 +22,9 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import confine
+
 SWITCH = re.compile(r"^/(model|effort) \S+$")
 
 
@@ -35,6 +40,15 @@ def kind_of(args: list[str], env) -> str:
     return "other"
 
 
+def exact(args: list[str], models: dict) -> list[str]:
+    """--model by its exact ID: an alias can move to a newer model between two runs."""
+    out = list(args)
+    if "--model" in out:
+        at = out.index("--model") + 1
+        out[at] = models.get(out[at], out[at])
+    return out
+
+
 def pin_args(args: list[str], pin: dict) -> list[str]:
     out = list(args)
     for flag, value in (("--model", pin["model"]), ("--effort", pin["effort"])):
@@ -45,7 +59,7 @@ def pin_args(args: list[str], pin: dict) -> list[str]:
     return out
 
 
-def pin_line(line: bytes, pin: dict) -> tuple[bytes, bool]:
+def pin_line(line: bytes, pin: dict | None, models: dict) -> tuple[bytes, bool]:
     """A line for the session's stdin, and whether it is a command of the daemon's instead of a turn."""
     if b'"/compact"' in line:
         return line, True
@@ -55,8 +69,8 @@ def pin_line(line: bytes, pin: dict) -> tuple[bytes, bool]:
     for part in data["message"]["content"]:
         match = SWITCH.match(part.get("text", ""))
         if match:
-            if pin:
-                part["text"] = f"/{match[1]} {pin[match[1]]}"
+            value = part["text"].split()[1]
+            part["text"] = f"/{match[1]} {pin[match[1]] if pin else models.get(value, value)}"
             return json.dumps(data).encode() + b"\n", True
     return line, False
 
@@ -66,6 +80,12 @@ def environment(conf: dict, number: str) -> dict:
     env.update(conf["restore"])
     for name in conf["remove"]:
         env.pop(name, None)
+    env.update({f"ANTHROPIC_DEFAULT_{alias.upper()}_MODEL": model for alias, model in conf["models"].items()})
+    if conf["pin"]:
+        env.update(CLAUDE_CODE_SUBAGENT_MODEL=conf["pin"]["model"], CLAUDE_CODE_SUBAGENT_MODEL_FORCE="1",
+                   CLAUDE_CODE_SUBAGENT_EFFORT=conf["pin"]["effort"])
+    # The version stays the one of the campaign; commands go through the shell that confines them further.
+    env.update(DISABLE_AUTOUPDATER="1", CLAUDE_CODE_SHELL=conf["shell"], CLAUDE_CODE_TMPDIR=conf["tmp"], TMPDIR=conf["tmp"])
     env.update(CLAUDE_CODE_ENABLE_TELEMETRY="1", OTEL_LOGS_EXPORTER="otlp", OTEL_EXPORTER_OTLP_PROTOCOL="http/json",
                OTEL_EXPORTER_OTLP_ENDPOINT=conf["collector"], OTEL_LOGS_EXPORT_INTERVAL="1000",
                OTEL_RESOURCE_ATTRIBUTES=f"tb.proc={number}")
@@ -76,15 +96,20 @@ def main() -> int:
     conf = json.loads((HERE / "shim.json").read_text())
     args = sys.argv[1:]
     kind = kind_of(args, os.environ)
+    args = exact(args, conf["models"])
     pin = conf["pin"] if kind in ("ship", "session", "one-shot") else None
     if pin:
         args = pin_args(args, pin)
+    if kind in ("ship", "session"):
+        args += ["--settings", json.dumps({"permissions": {"deny": conf["deny"]}})]
     number = f"{time.time_ns()}-{os.getpid()}"
     folder = Path(conf["procs"]) / number
     folder.mkdir(parents=True)
     crew = os.environ.get("ADMIRALTY_CREW", "").split("/")
     meta = {"proc": number, "kind": kind, "ship": int(crew[1]) if len(crew) == 3 else None, "args": args, "asked": sys.argv[1:],
             "cwd": os.getcwd(), "start": time.time(), "end": None, "exit": None, "switches": 0}
+    if "--settings" in sys.argv[1:]:
+        meta["note"] = "came with --settings of its own"
 
     def note():
         temporary = folder / "meta.json.tmp"
@@ -99,6 +124,7 @@ def main() -> int:
         ctypes.CDLL(None).prctl(1, signal.SIGTERM)
         if os.getppid() != parent:
             os._exit(1)
+        confine.apply(conf["folders"], conf["network"])
 
     with open(folder / "stderr.log", "wb") as errors:
         child = subprocess.Popen([conf["claude"], *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
@@ -109,9 +135,10 @@ def main() -> int:
     def feed():
         with open(folder / "stdin.log", "wb") as log:
             for line in sys.stdin.buffer:
-                line, switch = pin_line(line, pin) if kind in ("ship", "session") else (line, False)
+                line, switch = pin_line(line, pin, conf["models"]) if kind in ("ship", "session") else (line, False)
                 meta["switches"] += switch
-                log.write(line)
+                # With the time: what a call was for is read from the message it followed.
+                log.write(b'{"at": %.3f, "line": %s}\n' % (time.time(), line.strip() or b"null"))
                 log.flush()
                 try:
                     child.stdin.write(line)
@@ -131,7 +158,8 @@ def main() -> int:
                 except BrokenPipeError:
                     listening = False       # the daemon is gone: keep reading, the last figures count
             if not line.startswith(b'{"type":"stream_event"'):
-                log.write(line)
+                text = line.strip() if line.startswith(b"{") else json.dumps(line.decode(errors="replace")).encode()
+                log.write(b'{"at": %.3f, "line": %s}\n' % (time.time(), text))
                 log.flush()
     meta["exit"] = child.wait()
     meta["end"] = time.time()

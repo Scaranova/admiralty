@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -16,6 +17,9 @@ import fixture
 import measure
 import shim
 import sides
+
+sys.path.insert(0, str(HERE.parent))
+import tb
 
 REAL_ROOT = Path(os.environ.get("TB_ROOT", Path.home() / ".local/share/tb"))
 LIVE = Path.home() / ".local/share/admiralty"
@@ -26,8 +30,9 @@ def go(key, side, behaviour="", *more):
     root = Path(tempfile.mkdtemp(prefix="tb-test-"))
     case = fixture.cases()[key]
     work = any((case["dir"] / "solution" / n).exists() for n in ("files", "edits.json"))
-    (root / "plan.json").write_text(json.dumps({"case": str(case["dir"]), "answers": fixture.solution_answers(case), "behaviour": behaviour, "work": work}))
-    if side == "B":
+    behaviour = behaviour or ""
+    (root / "plan.json").write_text(json.dumps({"case": str(case["dir"]), "answers": fixture.solution_answers(case), "behaviour": behaviour, "work": work, "probe": case.get("probe")}))
+    if side != "plain":
         (root / "build").symlink_to(REAL_ROOT / "build")
     done = subprocess.run([sys.executable, str(HERE.parent / "tb.py"), "run", key, side, "--claude", str(HERE / "fake_claude.py"), "--quiet", "1.5", *more],
                           env=os.environ | {"TB_ROOT": str(root), "FAKE_PLAN": str(root / "plan.json")}, capture_output=True, text=True, timeout=60)
@@ -39,10 +44,13 @@ def go(key, side, behaviour="", *more):
 
 # All at once: each has its own root, port, database and collector.
 PLANS = {
-    "A2": ("2", "A"), "B2": ("2", "B"), "A5": ("5", "A"), "B5": ("5", "B"), "B1": ("1", "B"), "A6": ("6", "A"), "B3auto": ("3", "B", "", "--auto"),
-    "Aask": ("1", "A", "ask"), "Bask": ("1", "B", "ask"),
-    "Ahang": ("1", "A", "hang", "--minutes", "0.1"), "Bhang": ("1", "B", "hang", "--minutes", "0.1"),
-    "Aspend": ("1", "A", "spend"), "Bspend": ("1", "B", "spend"), "Aerror": ("1", "A", "error"), "Berror": ("1", "B", "error"),
+    "A2": ("2", "plain"), "B2": ("2", "before"), "A5": ("5", "plain"), "B5": ("5", "before"), "B1": ("1", "before"), "A6": ("6", "plain"),
+    "B3auto": ("3", "before", "", "--auto"), "P1": ("p1", "before"), "P2": ("p2", "before"), "P3": ("p3", "before"),
+    "Bswitch": ("1", "after", "", "--build", "after=3e5c143,ADMIRALTY_TEST_SWITCH=1"),
+    "Aask": ("1", "plain", "ask"), "Bask": ("1", "before", "ask"),
+    "Ahang": ("1", "plain", "hang", "--minutes", "0.1"), "Bhang": ("1", "before", "hang", "--minutes", "0.1"),
+    "Aspend": ("1", "plain", "spend"), "Bspend": ("1", "before", "spend"), "Aerror": ("1", "plain", "error"), "Berror": ("1", "before", "error"),
+    "Aother": ("1", "plain", "othermodel"), "Bother": ("1", "before", "othermodel"), "Anoprice": ("1", "plain", "noprice"),
 }
 
 
@@ -50,7 +58,7 @@ class Runs(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.live = cls.listing()
-        with concurrent.futures.ThreadPoolExecutor(5) as pool:
+        with concurrent.futures.ThreadPoolExecutor(7) as pool:
             jobs = {name: pool.submit(go, *plan) for name, plan in PLANS.items()}
         cls.jobs = jobs
         # TB_KEEP=1 keeps the runs, to look into a failure.
@@ -62,6 +70,13 @@ class Runs(unittest.TestCase):
     def listing():
         return sorted(str(p) for part in ("worktrees", "worktrees/*", "reviews/*") for p in LIVE.glob(part))
 
+    def same_calls(self, folder):
+        """The calls the harness counted are those the fake made, one by one, by their request ids."""
+        counted = [json.loads(line)["request"] for line in (folder / "calls.jsonl").read_text().splitlines()]
+        made = [line.split()[1] for p in folder.glob("procs/*/stderr.log") for line in p.read_text().splitlines() if line.startswith("call ")]
+        self.assertEqual(sorted(counted), sorted(made))
+        self.assertGreater(len(made), 0)
+
     def run_of(self, name):
         code, record, folder, output = self.jobs[name].result()
         self.assertEqual(code == 0, record["passed"], output)
@@ -70,6 +85,8 @@ class Runs(unittest.TestCase):
     def good(self, name):
         record, folder = self.run_of(name)
         self.assertTrue(record["passed"], json.dumps({k: record[k] for k in ("status", "reason", "checks", "notes")}, indent=1))
+        self.assertEqual(record["invalid"], [])
+        self.same_calls(folder)
         self.assertEqual((record["differences"], record["processes_without_calls"], record["unsplit_calls"], record["swept"]), ({}, [], 0, 0))
         return record, folder
 
@@ -99,7 +116,7 @@ class Runs(unittest.TestCase):
 
     def test_auto_leaves_the_choice_to_admiralty(self):
         record, _ = self.good("B3auto")
-        self.assertEqual(record["side"], "B-auto")
+        self.assertEqual(record["setting"]["model"], "free choice")
         self.assertIn("ship: claude-haiku-5-5 low", record["efforts"])
         self.assertIn("one-shot: claude-sonnet-5-6 medium", record["efforts"])
 
@@ -126,6 +143,37 @@ class Runs(unittest.TestCase):
                 self.assertEqual(sides.tagged(record["id"]), [])
         self.assertGreater(self.run_of("Bspend")[0]["total"]["usd"], 15)
 
+    def test_turns_are_divided_by_what_they_were_for(self):
+        record, _ = self.good("B2")
+        self.assertEqual(record["requests"], {"total": 1, "by_ships": 1, "by_user": 0, "refused": 0})
+        purposes = {k: v["calls"] for k, v in record["purposes"].items()}
+        # One turn to grant the request; its closing words come back to Yamato in the baseline.
+        self.assertEqual({k: purposes.get(k) for k in ("supervision", "echo", "review", "name")}, {"supervision": 1, "echo": 1, "review": 5, "name": 1})
+        self.assertEqual(sum(purposes.values()), record["total"]["calls"])
+        self.assertEqual(set(self.good("A2")[0]["purposes"]), {"work"})
+        self.assertIn("compaction", self.good("B5")[0]["purposes"])
+
+    def test_the_probes_set_off_their_mechanism(self):
+        self.assertEqual(self.good("P1")[0]["mechanisms"]["permission"], 2)
+        record, _ = self.good("P2")
+        self.assertEqual((record["mechanisms"]["switch"], record["setting"]["model"]), (1, "free choice"))
+        self.assertGreater(record["model_changes_inside_orders"], 0)     # what the baseline does wrong
+        self.assertEqual(self.good("P3")[0]["mechanisms"]["checkpoint"], 2)
+        self.assertEqual(self.good("B2")[0]["mechanisms"], {"permission": 1, "switch": 0, "checkpoint": 0})
+
+    def test_unusable_figures_make_the_run_invalid(self):
+        for name, words in (("Aother", "a model outside the plan: claude-opus-5-5"), ("Bother", "a model outside the plan: claude-opus-5-5"),
+                            ("Anoprice", "no price for claude-future-9")):
+            record, folder = self.run_of(name)
+            self.assertEqual((record["status"], record["passed"]), ("invalid", False))
+            self.assertIn(words, record["invalid"][0])
+            self.same_calls(folder)     # kept all the same
+
+    def test_the_build_and_its_switches_are_recorded_and_reach_it(self):
+        record, folder = self.good("Bswitch")
+        self.assertEqual((record["build"]["label"], record["build"]["switches"]), ("after 3e5c143 +TEST_SWITCH", {"ADMIRALTY_TEST_SWITCH": "1"}))
+        self.assertEqual(record["build"]["commit"], self.run_of("B1")[0]["build"]["commit"])
+
     def test_nothing_reaches_the_live_instance(self):
         self.assertEqual(self.listing(), self.live)
         _, folder = self.run_of("B2")
@@ -139,15 +187,84 @@ class Runs(unittest.TestCase):
         shown = subprocess.run([sys.executable, str(HERE.parent / "tb.py"), "show", folder.name], env=env, capture_output=True, text=True, check=True).stdout
         self.assertNotIn("DIFFERS", shown)
         table = subprocess.run([sys.executable, str(HERE.parent / "tb.py"), "report"], env=env, capture_output=True, text=True, check=True).stdout
-        self.assertIn("| 2-bugfix | B | 1/1 |", table)
+        self.assertIn("| Passed | 1/1 |", table)
+
+
+class Tables(unittest.TestCase):
+    """The tables on made-up records."""
+
+    def record(self, side, usd, **more):
+        build = None if side == "plain" else {"label": side + " abc", "sha256": more.pop("sha", side)}
+        tokens = {**dict.fromkeys(measure.TOKENS, 10), "calls": 3, "usd": usd}
+        return {"id": f"{side}-{usd}", "case": "2-bugfix", "side": side, "build": build, "probe_of": None, "invalid": [], "status": "finished", "reason": "",
+                "passed": True, "seconds": 60, "agent_turns": 1, "ships": 0, "processes": 1, "compactions": 0, "shell_commands": 1, "checks": [], "efforts": [],
+                "total": tokens, "models": {"claude-opus-5-6": tokens}, "purposes": {"work": tokens}, "probe": tokens, "settings_untouched": True,
+                "requests": {"total": 1, "by_ships": 1, "by_user": 0, "refused": 0},
+                "setting": {"model": "claude-opus-5-6", "effort": "medium", "models": {}, "claude": "2.1", "case": "x"}} | more
+
+    def three(self):
+        return [self.record(s, usd) for s, values in (("after", (1.8, 1.9, 2.0)), ("plain", (1.0, 1.1, 1.2)), ("before", (2.0, 2.1, 2.2))) for usd in values]
+
+    def test_three_columns_and_the_three_differences(self):
+        text = tb.tables(self.three())
+        self.assertIn("|  | plain | before abc | after abc |", text)
+        self.assertIn("| USD | 1.100 (1.000-1.200) | 2.100 (2.000-2.200) | 1.900 (1.800-2.000) |", text)
+        self.assertIn("|  | plain → before abc | plain → after abc | before abc → after abc |", text)
+        self.assertIn("| USD | +90.9 % | +72.7 % | -9.5 % (overlap) |", text)
+
+    def test_different_runs_are_never_put_together(self):
+        runs = self.three()
+        for change in ({"setting": runs[0]["setting"] | {"model": "claude-opus-5-5"}}, {"setting": runs[0]["setting"] | {"claude": "2.2"}},
+                       {"setting": runs[0]["setting"] | {"case": "y"}}, {"sha": "another"}):
+            text = tb.tables([*runs, self.record("before", 99.0, **change)])
+            self.assertIn("2.100 (2.000-2.200)", text, change)
+            self.assertIn("99.000", text)
+
+    def test_invalid_runs_and_probes_without_their_mechanism_stay_out(self):
+        text = tb.tables([*self.three(), self.record("plain", 99.0, invalid=["bad"])])
+        self.assertIn("1.100 (1.000-1.200)", text)
+        self.assertIn("`plain-99.0` (99.000 USD): bad", text)
+        probes = [self.record("before", usd, probe_of="switch", mechanisms={"switch": met}, model_changes_inside_orders=1) for usd, met in ((5.0, 1), (7.0, 0))]
+        text = tb.tables([*self.three(), *probes])
+        self.assertIn("| Mechanism met (switch) | 1/2 |", text)
+        self.assertIn("| USD | 5.000 |", text)
 
 
 class Counting(unittest.TestCase):
+    def test_which_models_are_planned(self):
+        pinned, free = ({"pin": pin, "models": tb.MODELS} for pin in ({"model": "claude-opus-5-6", "effort": "medium"}, None))
+        for model, source, kind, plan, bad in (
+                ("claude-opus-5-6", "sdk", "ship", pinned, False), ("claude-opus-5-6[1m]", "sdk", "session", pinned, False),
+                ("claude-haiku-5-5", "sdk", "ship", pinned, True), ("claude-haiku-5-5", "agent:builtin:Explore", "session", pinned, True),
+                ("claude-haiku-5-5", "sdk", "name", pinned, False), ("claude-haiku-5-5", "web_fetch_apply", "session", pinned, False),
+                ("claude-sonnet-5-6", "sdk", "one-shot", pinned, True), ("claude-sonnet-5-6", "sdk", "one-shot", free, False),
+                ("claude-opus-5-5", "sdk", "ship", free, True)):
+            self.assertEqual(measure.unplanned({"model": model, "source": source}, kind, plan), bad, (model, source, kind))
+
+    def test_a_batch_of_messages_is_divided(self):
+        request = "[Yamato] Permission request 7 from @Yamato: `rm x`\nWhy it is asked: runs rm\nTool: Bash\nInput: {}\nYou answer it"
+        batch = lambda *parts: f"{len(parts)} messages reached you during your last turn. Handle EVERY one of them:\n\n" + "\n\n".join(f"{n}. {p}" for n, p in enumerate(parts, 1))
+        flagship = {"turns": [{"at": 1, "text": request}, {"at": 5, "text": batch(request, request)}, {"at": 9, "text": batch(request, "[Yamato] Report: ready")},
+                              {"at": 12, "text": "[Admiral] What is a Permission request 7 from @Yamato: ?"}], "texts": [(2, "Granted, once.")]}
+        yamato = {"turns": [{"at": 3, "text": "[Nagato] Report: Granted, once."}, {"at": 4, "text": "[Nagato] Report: The plan changes."}, {"at": 6, "text": "/compact"}], "texts": []}
+        measure.name_purposes([flagship, yamato])
+        self.assertEqual([t["purpose"] for t in flagship["turns"]], ["supervision", "supervision", "mixed", "work"])
+        self.assertEqual([t["purpose"] for t in yamato["turns"]], ["echo", "work", "compaction"])
+
+    def test_an_unreadable_event_is_not_lost_in_silence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            collector = measure.Collector(Path(folder))
+            values = {"event.name": "api_request", "model": "claude-opus-5-6", "input_tokens": "many"}
+            body = {"resourceLogs": [{"scopeLogs": [{"logRecords": [{"attributes": [{"key": k, "value": {"stringValue": v}} for k, v in values.items()]}]}]}]}
+            urllib.request.urlopen(urllib.request.Request(collector.url + "/v1/logs", json.dumps(body).encode()), timeout=5).read()
+            collector.close()
+            self.assertIn("could not be read", collector.trouble[0])
+
     def call(self, model="claude-haiku-5-5", **use):
         return dict.fromkeys(measure.TOKENS, 0) | {"model": model} | use
 
     def test_figures_of_the_real_cli(self):
-        # The one real call made while writing this (Haiku, one word), and the price the CLI gave for it.
+        # The first of the two real calls made while writing this (Haiku, one word), and the price the CLI gave for it.
         self.assertAlmostEqual(measure.price(self.call(input=2, write_1h=3181, read=649, output=100)), 0.00069289)
         # The total an Opus session of ours printed.
         self.assertAlmostEqual(measure.price(self.call("claude-opus-5-6", input=20, write_1h=48791, read=307055, output=12427)), 0.700359)
@@ -164,11 +281,11 @@ class Counting(unittest.TestCase):
     def test_only_the_daemons_commands_are_rewritten(self):
         line = lambda text: json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}).encode() + b"\n"
         pin = {"model": "m", "effort": "e"}
-        self.assertEqual(shim.pin_line(line("/model haiku"), pin), (line("/model m"), True))
-        self.assertEqual(shim.pin_line(line("/effort max"), pin), (line("/effort e"), True))
-        self.assertEqual(shim.pin_line(line("/model haiku"), None), (line("/model haiku"), True))
+        self.assertEqual(shim.pin_line(line("/model haiku"), pin, {}), (line("/model m"), True))
+        self.assertEqual(shim.pin_line(line("/effort max"), pin, {}), (line("/effort e"), True))
+        self.assertEqual(shim.pin_line(line("/model haiku"), None, {"haiku": "claude-haiku-5-5"}), (line("/model claude-haiku-5-5"), True))
         for text in ("Use /model haiku here", "/model haiku please", '"/model haiku"'):
-            self.assertEqual(shim.pin_line(line(text), pin), (line(text), False))
+            self.assertEqual(shim.pin_line(line(text), pin, {}), (line(text), False))
 
     def test_refused_commands(self):
         for text in ("sudo ls", "git push origin main", "curl http://127.0.0.1:7341/api", "rm -rf / ", "rm -rf ~"):

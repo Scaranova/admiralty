@@ -1,0 +1,10 @@
+{
+ "title": "A message in the middle of an order",
+ "probe": "switch",
+ "auto": true,
+ "turns": [
+  "Give Yamato one order, with effort light, for two steps, and do none of it yourself. Step 1: add a file `docs/glossary.md` that explains in one line each: SKU, reservation, movement; commit. She then tells you that step 1 is done and ends her turn, without closing the order. When you hear from her, tell her with send_message, without giving an effort, to go on. Step 2: add a line for: reorder point; commit, and only then close the order."
+ ],
+ "max_minutes": 15,
+ "max_usd": 4
+}

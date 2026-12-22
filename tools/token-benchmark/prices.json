@@ -5,7 +5,9 @@
  "models": {
   "claude-fable-5-2": {"input": 8, "write_5m": 10, "write_1h": 16, "read": 0.20, "output": 40},
   "claude-opus-5-6": {"input": 4, "write_5m": 5, "write_1h": 8, "read": 0.20, "output": 20},
+  "claude-opus-5-5": {"input": 4, "write_5m": 5, "write_1h": 8, "read": 0.20, "output": 20},
   "claude-sonnet-5-6": {"input": 2, "write_5m": 2.5, "write_1h": 4, "read": 0.10, "output": 10},
+  "claude-sonnet-5-5": {"input": 2, "write_5m": 2.5, "write_1h": 4, "read": 0.10, "output": 10},
   "claude-haiku-5-5": {"input": 0.10, "write_5m": 0.125, "write_1h": 0.20, "read": 0.01, "output": 0.50,
    "over": {"prompt": 100000, "input": 0.50, "write_5m": 0.625, "write_1h": 1, "read": 0.05, "output": 2.50}}
  }
