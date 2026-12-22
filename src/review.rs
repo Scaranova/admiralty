@@ -53,7 +53,9 @@ async fn change(app: &App, me: &Ship, op: i64, whole: bool) -> anyhow::Result<Op
     let o = app.db.lock().await.operation(op)?.ok_or_else(|| anyhow::anyhow!("no operation"))?;
     let dir = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or(o.workdir.clone());
     let head = git(&dir, &["rev-parse", "HEAD"]).await.ok_or_else(|| anyhow::anyhow!("not a git repository"))?;
-    let last = if whole { None } else { app.reviewed.lock().await.get(&(me.id, op)).cloned() };
+    let last = if whole { None } else { app.db.lock().await.reviewed(me.id, op)? };
+    // A commit that is no longer there (its branch was made again) says nothing.
+    let last = match last { Some(c) => git(&dir, &["rev-parse", "--verify", "--quiet", &format!("{c}^{{commit}}")]).await, None => None };
     let from = match last {
         Some(c) => c,
         None => {
@@ -106,7 +108,7 @@ Your four passes, then disprove. Reply with at most 5 findings, one line each, o
     app.progress(op);
     app.post(op, "system", "text", &format!("🔎 @{} reviews @{}'s step ({}): {summary}", reviewer.name, me.name, c.stat)).await;
     crate::deliver(app.clone(), reviewer, op, &me.name, &order).await.map_err(err)?;
-    app.reviewed.lock().await.insert((me.id, op), c.head);
+    app.db.lock().await.set_reviewed(me.id, op, &c.head).map_err(err)?;
     Ok(Json(json!({"ok": true, "note": "Her findings will arrive as a message. Continue meanwhile."})))
 }
 
@@ -129,7 +131,7 @@ pub async fn request_review(app: Arc<App>, me: Ship, op: i64, summary: &str, tes
         // The operation may have been deleted meanwhile.
         if app.db.lock().await.operation(op).ok().flatten().is_none() { return; }
         let text = match outcome {
-            Ok(t) => { app.reviewed.lock().await.insert((me.id, op), c.head.clone()); t }
+            Ok(t) => { full_review_done(&app, me.id, op, &c).await; t }
             Err(e) => format!("the review could not be completed, the branch is NOT reviewed: {e}"),
         };
         app.post(op, &judge.id.to_string(), "text", &format!("→ @{}: {text}", me.name)).await;
@@ -141,6 +143,15 @@ finding against the code, fix exactly what it asks and nothing more, and say wha
         if let Some(b) = boss { app.reply_to.lock().unwrap().insert((me.id, op), b); }
     });
     Ok(Json(json!({"ok": true, "note": "The findings that survive will arrive as a message. End your turn now."})))
+}
+
+/// The whole branch was read up to `c.head`, as it stood when the review began: a step reviewed since is further on.
+async fn full_review_done(app: &App, ship: i64, op: i64, c: &Change) {
+    let last = app.db.lock().await.reviewed(ship, op).ok().flatten();
+    if let Some(l) = last {
+        if git(&c.dir, &["merge-base", "--is-ancestor", &c.head, &l]).await.is_some() { return; }
+    }
+    if let Err(e) = app.db.lock().await.set_reviewed(ship, op, &c.head) { eprintln!("review marker not saved: {e}"); }
 }
 
 async fn full_review(app: &Arc<App>, me: &Ship, finder: &Ship, judge: &Ship, c: &Change, intent: &str) -> anyhow::Result<String> {

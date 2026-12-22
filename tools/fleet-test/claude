@@ -27,6 +27,7 @@ def spend(n):
 
 if opt("--input-format") != "stream-json":
     log(args=args)
+    time.sleep(float(os.environ.get("FAKE_OFFICER_S", 0)))
     spend(1)
     result(1, "RAS")
     sys.exit()

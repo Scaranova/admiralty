@@ -81,12 +81,13 @@ class Fleet:
         """A message of the Admiral's, acted out by whoever receives it."""
         self.api(f"operations/{self.op}/messages", {"text": text + ("\nDO: " + json.dumps(do) if do else "")})
 
-    def tell(self, author, tool, body):
-        """A hub call by `author`, made during a turn of hers."""
+    def tell(self, author, tool, body, idle=True):
+        """A hub call by `author`, made during a turn of hers. Not `idle`: what it set off may still run."""
         n = len(self.entries(author, "answer"))
         self.order(f"@{author} go", [tool, body])
         self.until(lambda: len(self.entries(author, "answer")) > n)
-        self.idle()
+        if idle:
+            self.idle()
         return self.entries(author, "answer")[-1]
 
     def sql(self, q):
@@ -130,8 +131,31 @@ def spending_is_recorded(f):
     assert {k for k, in f.sql("SELECT kind FROM spending WHERE ship=0")} == {"name", "usage"}
 
 
+def steps_are_reviewed_once(f):
+    ranges = lambda: [t.split("STEP REVIEW of @Mutsu (")[1].split(",")[0] for t in f.got("Yahagi") if "STEP REVIEW" in t]
+    f.order("@Mutsu join")
+    f.idle()
+    tree = f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu"
+    base, a = f.git("rev-parse", "HEAD"), f.commit("a", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "a"})
+    # A full review begins at `a`; `b` is reviewed as a step before it ends.
+    f.tell("Mutsu", "request_review", {"summary": "all", "tests": "none"}, idle=False)
+    b = f.commit("b", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "b"}, idle=False)
+    assert len([t for t in f.got("Mutsu") if "full review of your branch" in t]) == 0, "the review ended too early for this test"
+    f.until(lambda: [t for t in f.got("Mutsu") if "full review of your branch" in t])
+    f.idle()
+    f.stop()
+    f.start()
+    c = f.commit("c", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "c"})
+    assert ranges() == [f"{base}..{a}", f"{a}..{b}", f"{b}..{c}"], ranges()
+    assert f.tell("Mutsu", "checkpoint", {"summary": "none"})["ok"] is False
+
+
 # Each test, with the switches its daemon runs with.
-TESTS = [(model_is_kept, {}), (spending_is_recorded, {})]
+TESTS = [(model_is_kept, {}), (spending_is_recorded, {}),
+         (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 
 
 def run(test, env):

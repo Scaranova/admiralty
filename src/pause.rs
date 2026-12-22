@@ -24,10 +24,12 @@ pub struct Pause {
     at: i64,
     ships: Vec<Stopped>,
     mail: Vec<Mail>,
-    /// Held in memory only otherwise: unanswered questions, plans awaiting approval, file locks, reviewed commits, worktrees.
+    /// Held in memory only otherwise: unanswered questions, plans awaiting approval, file locks, worktrees.
     asked: Vec<Key>,
     held: Vec<i64>,
     locks: Vec<(String, String, i64)>,
+    /// Only in a pause saved by an older version: these have their own table now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     reviewed: Vec<(Key, String)>,
     worktrees: Vec<(Key, String)>,
 }
@@ -84,7 +86,7 @@ async fn stop(pids: impl Fn() -> Vec<u32>) {
 }
 
 pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
-    let (locks, reviewed) = (app.locks.lock().await.clone(), app.reviewed.lock().await.clone());
+    let locks = app.locks.lock().await.clone();
     let (n, ops) = {
         let mut g = app.paused.lock().unwrap();
         if g.is_some() { return Ok("Already paused: `/resume` takes up the work.".into()); }
@@ -105,7 +107,7 @@ pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
         let n = ships.len();
         *g = Some(Pause { at: crate::now(), ships, mail: vec![], asked: asked.iter().copied().collect(),
             held: app.held.lock().unwrap().iter().copied().collect(),
-            locks: locks.into_iter().map(|(p, (who, op))| (p, who, op)).collect(), reviewed: reviewed.into_iter().collect(),
+            locks: locks.into_iter().map(|(p, (who, op))| (p, who, op)).collect(), reviewed: vec![],
             worktrees: app.worktrees.lock().unwrap().iter().map(|(k, v)| (*k, v.clone())).collect() });
         (n, ops)
     };
@@ -158,7 +160,10 @@ pub async fn resume(app: &Arc<App>) -> anyhow::Result<String> {
     app.asked.lock().unwrap().extend(p.asked.iter().copied());
     app.held.lock().unwrap().extend(p.held.iter().copied());
     app.locks.lock().await.extend(p.locks.iter().cloned().map(|(path, who, op)| (path, (who, op))));
-    app.reviewed.lock().await.extend(p.reviewed.iter().cloned());
+    for ((ship, op), head) in &p.reviewed {
+        let db = app.db.lock().await;
+        if db.reviewed(*ship, *op)?.is_none() { db.set_reviewed(*ship, *op, head)?; }
+    }
     app.worktrees.lock().unwrap().extend(p.worktrees.iter().cloned());
     app.emit(json!({"kind": "paused", "at": null}));
     for k in &p.asked { app.state(k.0, k.1, "waiting", "question to the Admiral"); }

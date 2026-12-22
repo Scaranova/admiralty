@@ -72,8 +72,6 @@ pub struct App {
     pub costs: std::sync::Mutex<HashMap<Key, f64>>,
     /// Spent by the one-shot officers of each operation (reviews, recon, council).
     pub one_shot_costs: std::sync::Mutex<HashMap<i64, f64>>,
-    /// Last commit an escort reviewed, per working ship.
-    pub reviewed: Mutex<HashMap<Key, String>>,
     pub pids: std::sync::Mutex<HashMap<Key, u32>>,
     /// Messages a one-shot officer wrote in a ship's name: the ship's own session does not know them.
     pub asides: std::sync::Mutex<std::collections::HashSet<i64>>,
@@ -541,7 +539,7 @@ async fn serve() -> anyhow::Result<()> {
         paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
-        costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
+        costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
         files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), own_answers: Default::default(), compacted: Default::default(), wanted_think: Default::default(), thinks: Default::default(), home,
     });
     tokio::spawn(probe_usage(app.clone()));

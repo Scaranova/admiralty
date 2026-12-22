@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, op INTEGER, title TEXT,
   status TEXT, note TEXT, author TEXT);
 CREATE TABLE IF NOT EXISTS pins(msg INTEGER PRIMARY KEY, op INTEGER, by TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS sessions(ship INTEGER, op INTEGER, session_id TEXT, PRIMARY KEY(ship, op));
+CREATE TABLE IF NOT EXISTS reviewed(ship INTEGER, op INTEGER, head TEXT, PRIMARY KEY(ship, op));
 CREATE TABLE IF NOT EXISTS spending(id INTEGER PRIMARY KEY, at INTEGER, ship INTEGER, op INTEGER, session TEXT, kind TEXT,
   model TEXT, input INTEGER, cache_write INTEGER, cache_read INTEGER, output INTEGER, usd REAL, calls INTEGER, ms INTEGER);
 CREATE TABLE IF NOT EXISTS session_totals(session TEXT, model TEXT, input INTEGER, cache_write INTEGER, cache_read INTEGER,
@@ -202,6 +203,7 @@ impl Db {
 
     pub fn delete_operation(&self, op: i64) -> Result<()> {
         self.clear_operation(op)?;
+        self.0.execute("DELETE FROM reviewed WHERE op=?", [op])?;
         self.0.execute("INSERT OR IGNORE INTO retired(id) VALUES(?)", [op])?;
         self.0.execute("DELETE FROM operations WHERE id=?", [op])?;
         Ok(())
@@ -285,6 +287,16 @@ impl Db {
 
     pub fn set_seen(&self, ship: i64, op: i64, message: i64) -> Result<()> {
         self.0.execute("INSERT OR REPLACE INTO seen(ship,op,message) VALUES(?,?,?)", params![ship, op, message])?;
+        Ok(())
+    }
+
+    /// The last commit of a ship's that an escort was given to review.
+    pub fn reviewed(&self, ship: i64, op: i64) -> Result<Option<String>> {
+        Ok(self.0.query_row("SELECT head FROM reviewed WHERE ship=? AND op=?", params![ship, op], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_reviewed(&self, ship: i64, op: i64, head: &str) -> Result<()> {
+        self.0.execute("INSERT OR REPLACE INTO reviewed(ship,op,head) VALUES(?,?,?)", params![ship, op, head])?;
         Ok(())
     }
 
