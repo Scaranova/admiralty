@@ -549,6 +549,11 @@ async fn serve() -> anyhow::Result<()> {
                 axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store")))
             .service(ServeDir::new(ui)))
         .layer(axum::middleware::from_fn_with_state(app.clone(), guard::guard))
+        // Only our own pages may frame these: another site must not lay its own over the permission buttons.
+        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+            axum::http::header::CONTENT_SECURITY_POLICY, axum::http::HeaderValue::from_static("frame-ancestors 'self'")))
+        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+            axum::http::header::X_FRAME_OPTIONS, axum::http::HeaderValue::from_static("SAMEORIGIN")))
         .with_state(app);
     println!("Admiralty listening on {} (local: http://{})", addr(), local_addr());
     axum::serve(tokio::net::TcpListener::bind(addr()).await?, router).await?;

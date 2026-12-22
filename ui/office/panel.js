@@ -43,14 +43,18 @@ export function createPanel(el) {
   const listeners = new Set()
   const drafts = new Map() // what was typed and not sent, per address
   const phone = matchMedia(PHONE)
-  let frame = null, url = null, opener = null, inerted = []
+  // `asked` is the address the frame was opened with; `url` the channel it shows now (a link can lead away).
+  let frame = null, url = null, asked = null, restored = false, opener = null, inerted = []
 
   const composer = () => frame?.contentDocument?.getElementById('t')
+  // A recipient filled in by the page is not something he typed.
+  const typed = box => box.value === box.dataset.auto ? '' : box.value
 
   function keepDraft() {
     const box = composer()
-    if (!box) return
-    box.value ? drafts.set(url, box.value) : drafts.delete(url)
+    // Before this frame has its draft back, an empty box means nothing.
+    if (!box || !restored) return
+    typed(box) ? drafts.set(url, box.value) : drafts.delete(url)
   }
 
   // On a phone the panel covers the office: the rest is out of reach until it closes.
@@ -71,7 +75,8 @@ export function createPanel(el) {
     modal()
     if (next === url) return frame.focus()
     keepDraft()
-    url = next
+    url = asked = next
+    restored = false
     title.textContent = label
     // A new frame each time: changing the address of one would add to the browser's history.
     frame?.remove()
@@ -81,7 +86,9 @@ export function createPanel(el) {
     const mine = frame
     frame.addEventListener('load', () => {
       const box = composer()
-      if (frame === mine && box && drafts.has(next)) box.value = drafts.get(next)
+      if (frame !== mine || !box) return
+      if (drafts.has(next) && !typed(box)) box.value = drafts.get(next)
+      restored = true
     })
     el.append(frame)
     frame.focus()
@@ -94,7 +101,7 @@ export function createPanel(el) {
     modal()
     // Gone with its socket and animations: nothing runs behind a closed panel.
     frame?.remove()
-    frame = url = null
+    frame = url = asked = null
     focusScene()
     for (const fn of listeners) fn()
   }
@@ -117,6 +124,7 @@ export function createPanel(el) {
     if (e.data?.type === 'admiralty-panel-close') close()
     else if (e.data?.type === 'admiralty-panel-title' && typeof e.data.text === 'string') {
       title.textContent = frame.title = e.data.text
+      url = validId(e.data.at) ? `/?embed=1&op=${e.data.at}` : asked
     }
   })
   // Keys typed in the panel are not the office's shortcuts.
