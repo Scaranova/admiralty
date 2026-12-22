@@ -221,7 +221,7 @@ test('what awaits the Admiral is told once, with the new list, and asked again a
 
 test('reloads that fail together are tried again once', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  t.mock.method(console, 'error', () => {});
+  const log = t.mock.method(console, 'error', () => {}).mock;
   const daemon = fakeDaemon();
   const answer = daemon.fetch;
   let down = false, asked = 0;
@@ -235,9 +235,10 @@ test('reloads that fail together are tried again once', async t => {
   await tick();
   for (let round = 0; round < 2; round++) {
     asked = 0;
+    log.resetCalls();
     t.mock.timers.tick(2000);
     await tick();
-    assert.equal(asked, 1);
+    assert.deepEqual([asked, log.callCount()], [1, 1]);
   }
   asked = 0;
   store.stop();

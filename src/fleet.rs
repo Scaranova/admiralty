@@ -577,12 +577,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_stopped_ship_takes_her_requests_with_her() {
-        let (app, rx, msg, mut body) = requested().await;
+        let closed = |rx: &mut oneshot::Receiver<_>| matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+        let (app, mut rx, msg, mut body) = requested().await;
         let _ = crate::recall_ship(app.clone(), 1, 3, "the Admiral").await.unwrap();
-        assert!(rx.await.is_err() && !app.to_admiral(10, 1, msg, &mut body).await);
-        let (app, rx, ..) = requested().await;
+        assert!(closed(&mut rx) && !app.to_admiral(10, 1, msg, &mut body).await);
+        let (app, mut rx, ..) = requested().await;
         crate::stop_ships(&app, 1).await.unwrap();
-        assert!(rx.await.is_err() && app.pending.lock().await.is_empty());
+        assert!(closed(&mut rx) && app.pending.lock().await.is_empty());
     }
 
     #[test]
