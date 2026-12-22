@@ -1,0 +1,157 @@
+"""The daemon as a whole, against a stand-in for Claude Code (./claude): no model is called, no token spent.
+Each test has its own daemon, HOME, database, repository and free port; they run side by side.
+Usage: cargo build && python3 tools/fleet-test/run.py [test names]"""
+import concurrent.futures, http.client, json, os, shutil, socket, sqlite3, subprocess, sys, tempfile, time, traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BIN = os.environ.get("ADMIRALTY_BIN") or os.path.join(HERE, "../../target/debug/admiralty")
+WAIT = 8
+
+
+class Fleet:
+    def __init__(self, **env):
+        self.dir = tempfile.mkdtemp(prefix="fleet-test-")
+        self.repo, self.log, self.db = f"{self.dir}/repo", f"{self.dir}/log", f"{self.dir}/a.db"
+        os.makedirs(f"{self.dir}/bin")
+        shutil.copy(f"{HERE}/claude", f"{self.dir}/bin/claude")
+        open(self.log, "w").close()
+        self.git("init", "-q", "-b", "main", self.repo, cwd=self.dir)
+        self.commit("start")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.addr = "127.0.0.1:%d" % s.getsockname()[1]
+        self.env = {"PATH": f"{self.dir}/bin:/usr/bin:/bin", "HOME": self.dir, "ADMIRALTY_ADDR": self.addr, "ADMIRALTY_DB": self.db,
+                    "ADMIRALTY_WORKDIR": self.repo, "FAKE_LOG": self.log, **env}
+        self.start()
+        self.id = {s["name"]: s["id"] for s in self.api("snapshot")["ships"]}
+        self.op = self.api("operations", {"text": "hello", "workdir": self.repo})["id"]
+        self.until(lambda: self.got("Nagato"))
+        self.idle()
+
+    def start(self):
+        self.p = subprocess.Popen([BIN, "serve"], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.until(lambda: self.api("snapshot"))
+
+    def stop(self):
+        self.p.terminate()
+        self.p.wait()
+
+    def git(self, *a, cwd=None):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd or self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name, cwd=None):
+        with open(f"{cwd or self.repo}/{name}", "w") as f:
+            f.write(name)
+        self.git("add", "-A", cwd=cwd)
+        self.git("commit", "-qm", name, cwd=cwd)
+        return self.git("rev-parse", "HEAD", cwd=cwd)
+
+    def api(self, path, body=None):
+        c = http.client.HTTPConnection(self.addr, timeout=30)
+        c.request("GET" if body is None else "POST", f"/api/{path}", None if body is None else json.dumps(body), {"Content-Type": "application/json"})
+        r = c.getresponse()
+        t = r.read()
+        assert r.status == 200, (path, r.status, t)
+        return json.loads(t)
+
+    def until(self, f):
+        end = time.time() + WAIT
+        while time.time() < end:
+            try:
+                r = f()
+                if r:
+                    return r
+            except OSError:
+                pass
+            time.sleep(0.05)
+        raise AssertionError("waited in vain")
+
+    def idle(self):
+        """No ship is in a turn, for a moment."""
+        quiet = lambda: all(s["state"] in ("standby", "docked") for s in self.api("snapshot")["states"])
+        self.until(lambda: quiet() and (time.sleep(0.3), quiet())[1])
+
+    def entries(self, ship, key):
+        return [v[key] for v in map(json.loads, open(self.log)) if v["ship"] == self.id.get(ship, 0) and key in v]
+
+    def got(self, ship):
+        return self.entries(ship, "got")
+
+    def order(self, text, *do):
+        """A message of the Admiral's, acted out by whoever receives it."""
+        self.api(f"operations/{self.op}/messages", {"text": text + ("\nDO: " + json.dumps(do) if do else "")})
+
+    def tell(self, author, tool, body):
+        """A hub call by `author`, made during a turn of hers."""
+        n = len(self.entries(author, "answer"))
+        self.order(f"@{author} go", [tool, body])
+        self.until(lambda: len(self.entries(author, "answer")) > n)
+        self.idle()
+        return self.entries(author, "answer")[-1]
+
+    def sql(self, q):
+        with sqlite3.connect(f"file:{self.db}?mode=ro", uri=True) as c:
+            return c.execute(q).fetchall()
+
+
+def model_is_kept(f):
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "first"})
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "look", "effort": "light"})
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "a question"})
+    models = lambda: [t for t in f.got("Mutsu") if t.startswith("/model")]
+    assert models() == ["/model haiku"], models()
+    # A compaction with an order right behind it: back to her own model, and she stays at work until that order is done.
+    f.api(f"operations/{f.op}/compact", {})
+    f.order("@Mutsu work", ["sleep", 1.5])
+    f.until(lambda: f.got("Mutsu")[-1].startswith("[Admiral]") and "work" in f.got("Mutsu")[-1])
+    time.sleep(0.5)
+    state = [s["state"] for s in f.api("snapshot")["states"] if s["ship"] == f.id["Mutsu"]]
+    assert state == ["thinking"], state
+    f.idle()
+    assert models() == ["/model haiku", "/model sonnet"], models()
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "more", "effort": "light"})
+    f.order("@Mutsu again")
+    f.idle()
+    assert models()[2:] == ["/model haiku"], models()
+
+
+def spending_is_recorded(f):
+    f.api(f"operations/{f.op}/compact", {})
+    f.idle()
+    f.order("@Nagato go on")
+    f.idle()
+    f.stop()
+    f.start()
+    f.order("@Nagato again")
+    f.idle()
+    mine = f.sql(f"SELECT kind,input,calls FROM spending WHERE ship={f.id['Nagato']} ORDER BY id")
+    # The stand-in starts its totals afresh on a restart; the real one goes on (unit test in src/db.rs).
+    assert mine == [("turn", 10, 1), ("compact", 5, 0), ("turn", 10, 1), ("turn", 10, 1)], mine
+    assert {k for k, in f.sql("SELECT kind FROM spending WHERE ship=0")} == {"name", "usage"}
+
+
+# Each test, with the switches its daemon runs with.
+TESTS = [(model_is_kept, {}), (spending_is_recorded, {})]
+
+
+def run(test, env):
+    f = None
+    try:
+        f = Fleet(**env)
+        test(f)
+        return test.__name__, None
+    except Exception:
+        return test.__name__, traceback.format_exc() + (open(f.log).read()[-3000:] if f else "")
+    finally:
+        if f:
+            f.stop()
+            shutil.rmtree(f.dir)
+
+
+if __name__ == "__main__":
+    chosen = [t for t in TESTS if not sys.argv[1:] or t[0].__name__ in sys.argv[1:]]
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        results = list(pool.map(lambda t: run(*t), chosen))
+    for name, why in results:
+        print("ok  " if why is None else "FAIL", name, why or "")
+    sys.exit(any(why for _, why in results))

@@ -94,7 +94,17 @@ pub fn command(app: Arc<App>, ship: Ship, op: i64, cmd: &str)
     Box::pin(async move {
         if app.paused_at().is_some() { return Ok(()); }
         let existing = app.procs.lock().await.get(&(ship.id, op)).cloned();
-        let tx = match existing { Some(tx) if !tx.is_closed() => tx, _ => spawn(app.clone(), ship.clone(), op).await? };
+        let tx = match existing {
+            Some(tx) if !tx.is_closed() => tx,
+            _ => {
+                let model = app.models.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or(ship.model.clone());
+                spawn(app.clone(), Ship { model, ..ship.clone() }, op).await?
+            }
+        };
+        if cmd == "/compact" {
+            app.own_answers.lock().unwrap().entry((ship.id, op)).or_default().push_back(Own::Compaction);
+            app.compacted.lock().unwrap().insert((ship.id, op));
+        }
         let line = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": cmd}]}});
         tx.send(line.to_string()).await?;
         app.state(ship.id, op, "thinking", &cmd);
@@ -168,27 +178,40 @@ fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::futur
     })
 }
 
+/// A line that Claude Code answers itself.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Own { Switch, Compaction }
+
+/// The model for her next message: the one its author asked for; else the one she is on, since a change rewrites her
+/// whole context to the cache; her own when there is little to rewrite: a new session, or one just compacted.
+fn next_model(asked: Option<String>, current: Option<String>, fresh: bool, own: &str) -> String {
+    asked.or(current.filter(|_| !fresh)).unwrap_or_else(|| own.into())
+}
+
 async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> anyhow::Result<()> {
     let key = (ship.id, op);
     app.busy.lock().unwrap().insert(key);
-    // The model for this order: the effort its author gave, else her own; a report changes nothing.
     let wanted = app.wanted.lock().unwrap().remove(&key);
     let current = app.models.lock().unwrap().get(&key).cloned();
-    let target = match (wanted, &current) {
-        (Some(m), _) => m,
-        (None, Some(c)) if text.contains("] Report:") => c.clone(),
-        _ => ship.model.clone(),
+    // `ship` may come from a process started on another model: her own is in the database.
+    let (own, new_session) = {
+        let db = app.db.lock().await;
+        (db.ship(ship.id)?.map_or(ship.model.clone(), |s| s.model), db.session(ship.id, op)?.is_none())
     };
+    let compacted = app.compacted.lock().unwrap().remove(&key);
     // The effort: the order's, else the one she set herself; nothing asked leaves it where it is.
     // A report keeps the effort for the next real order: it must not use it up.
     let think = if text.contains("] Report:") { None } else { app.wanted_think.lock().unwrap().remove(&key) };
     let cur_think = app.thinks.lock().unwrap().get(&key).cloned();
     let existing = app.procs.lock().await.get(&key).cloned();
+    // A first message still being answered has no session on record yet.
+    let running = existing.as_ref().is_some_and(|tx| !tx.is_closed());
+    let target = next_model(wanted, current.clone(), compacted || new_session && !running, &own);
     let tx = match existing {
         Some(tx) if !tx.is_closed() => {
-            // Claude Code answers /model and /effort with a turn of its own, which is not hers: see `switching`.
+            // Claude Code answers /model and /effort with a turn of its own, which is not hers.
             let switch = |cmd: String| {
-                *app.switching.lock().unwrap().entry(key).or_default() += 1;
+                app.own_answers.lock().unwrap().entry(key).or_default().push_back(Own::Switch);
                 json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": cmd}]}}).to_string()
             };
             if current.as_deref() != Some(target.as_str()) {
@@ -272,6 +295,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
         }
         let _ = child.wait().await;
         reader_app.procs.lock().await.remove(&(ship.id, op));
+        reader_app.own_answers.lock().unwrap().remove(&(ship.id, op));
         reader_app.busy.lock().unwrap().remove(&(ship.id, op));
         // Gone mid-turn: a pause repeats her orders when she wakes (the waiting ones are among them); otherwise
         // what waited is handed to a fresh process now.
@@ -298,6 +322,10 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             let idle = app.states.lock().unwrap().get(&(ship.id, op)).is_some_and(|s| s.0 == "standby");
             if idle { app.state(ship.id, op, "thinking", ""); }
             app.busy.lock().unwrap().insert((ship.id, op));
+        }
+        // Claude Code compacted on its own, in the middle of a turn.
+        Some("system") if v["subtype"] == "compact_boundary" && v["compact_metadata"]["trigger"] == "auto" => {
+            app.compacted.lock().unwrap().insert((ship.id, op));
         }
         // The answer to a /model line is Claude Code's, not hers.
         Some("assistant") if v["message"]["model"] == "<synthetic>" => {}
@@ -331,10 +359,12 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 }
             }
         }
-        Some("result") if {
-            let mut sw = app.switching.lock().unwrap();
-            match sw.get_mut(&(ship.id, op)) { Some(n) if *n > 1 => { *n -= 1; true } Some(_) => { sw.remove(&(ship.id, op)); true } None => false }
-        } => {}
+        Some("result") if v["num_turns"].as_u64().unwrap_or(0) == 0 && own_answer(app, (ship.id, op)).is_some_and(|own| {
+            // A compaction with a message sent behind it: she is at work on that one. A switch always has one.
+            own == Own::Switch || app.turn.lock().unwrap().contains_key(&(ship.id, op))
+        }) => {
+            if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
+        }
         Some("result") => {
             app.orders.lock().unwrap().remove(&(ship.id, op));
             app.busy.lock().unwrap().remove(&(ship.id, op));
@@ -372,6 +402,9 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
         _ => {}
     }
 }
+
+/// Takes the oldest line still to be answered by Claude Code itself.
+fn own_answer(app: &App, key: (i64, i64)) -> Option<Own> { app.own_answers.lock().unwrap().get_mut(&key)?.pop_front() }
 
 /// One human line for a tool call.
 pub fn activity(tool: &str, i: &Value) -> String {
@@ -446,7 +479,17 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
 
 #[cfg(test)]
 mod tests {
-    use super::reply_target;
+    use super::{next_model, reply_target};
+
+    #[test]
+    fn a_model_is_kept_until_another_is_asked_or_the_context_is_small() {
+        let s = |x: &str| Some(x.to_string());
+        assert_eq!(next_model(s("haiku"), s("opus"), false, "opus"), "haiku");
+        assert_eq!(next_model(None, s("haiku"), false, "opus"), "haiku"); // a question, a report, a resume
+        assert_eq!(next_model(None, s("haiku"), true, "opus"), "opus");
+        assert_eq!(next_model(s("sonnet"), s("haiku"), true, "opus"), "sonnet");
+        assert_eq!(next_model(None, None, false, "opus"), "opus");
+    }
 
     #[test]
     fn a_permission_request_is_not_reported_back() {

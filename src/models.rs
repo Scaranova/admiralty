@@ -1,5 +1,6 @@
 //! A model per order, not per ship: whoever assigns an order says how much reasoning it needs, and the ship
-//! keeps her role but works that order on the matching model. No effort given: her own model.
+//! keeps her role but works that order on the matching model. No effort given: the model
+//! she is on, until a compaction or a new session takes her back to her own.
 
 use crate::db::Ship;
 

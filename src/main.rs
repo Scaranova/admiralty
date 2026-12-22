@@ -90,13 +90,15 @@ pub struct App {
     pub tokens: std::sync::Mutex<tokens::Tokens>,
     /// Where the files handed to the Admiral are kept, beside the database.
     pub files: std::path::PathBuf,
-    /// The model each ship's session runs on now, the one asked for her next order, and the sessions
-    /// whose next turn is the answer to a /model line.
+    /// The model each ship's session runs on now, the one asked for her next order.
     pub models: std::sync::Mutex<HashMap<Key, String>>,
     /// The thread each ship's current turn belongs to (see `post`).
     pub threads: std::sync::Mutex<HashMap<Key, i64>>,
     pub wanted: std::sync::Mutex<HashMap<Key, String>>,
-    pub switching: std::sync::Mutex<HashMap<Key, u32>>,
+    /// Lines Claude Code answers with a result of its own, not a turn of hers, in the order they were sent.
+    pub own_answers: std::sync::Mutex<HashMap<Key, std::collections::VecDeque<agent::Own>>>,
+    /// Compacted since her last message: the next one may change her model cheaply.
+    pub compacted: std::sync::Mutex<HashSet<Key>>,
     /// The effort (--effort) wanted for a ship's next turn, and the one her session runs at.
     pub wanted_think: std::sync::Mutex<HashMap<Key, String>>,
     pub thinks: std::sync::Mutex<HashMap<Key, String>>,
@@ -540,7 +542,7 @@ async fn serve() -> anyhow::Result<()> {
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), switching: Default::default(), wanted_think: Default::default(), thinks: Default::default(), home,
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), own_answers: Default::default(), compacted: Default::default(), wanted_think: Default::default(), thinks: Default::default(), home,
     });
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
