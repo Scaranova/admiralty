@@ -593,7 +593,13 @@ function fromCustom(gltf) {
     setActivity(name) { activity = name; play(); },
     setWalking(on) { walking = !!on; play(); },
     update(dt) { mixer.update(dt); },
-    dispose() { mixer.stopAllAction(); mixer.uncacheRoot(model); object3d.removeFromParent(); },
+    dispose() {
+      mixer.stopAllAction();
+      mixer.uncacheRoot(model);
+      // The clone's skeletons are ours (bone textures on the GPU); its geometry and materials stay cached with the loaded file.
+      model.traverse(o => o.skeleton?.dispose());
+      object3d.removeFromParent();
+    },
   };
 }
 
