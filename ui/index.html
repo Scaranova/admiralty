@@ -677,7 +677,9 @@ $('t').onkeydown=e=>{if(menu.length){if(e.key==='ArrowDown'||e.key==='ArrowUp'){
 function toOffice(msg){if(parent!==window)parent.postMessage(msg,location.origin)}
 function tell(){if(EMBED)toOffice({type:'admiralty-panel-title',text:$('title').textContent})}
 function onlyBar(){const bar=$('onlybar'),s=EMBED&&S.cur===EMBED.op&&op()?.kind==='op'&&ship(EMBED.ship);bar.hidden=!s;if(!s)return
-  bar.firstChild.textContent=EMBED.only?`Showing ${s.name}'s messages only`:'Showing all messages'
+  // The filter does not change who receives an order: say so, or one typed to her reaches the flagship unnoticed.
+  const lead=ship(op().flagship)
+  bar.firstChild.textContent=(EMBED.only?`Showing ${s.name}'s messages only`:'Showing all messages')+(lead&&lead.id!==s.id?` · without @${s.name}, orders go to ${lead.name}`:'')
   bar.lastChild.textContent=EMBED.only?'Show all':`Only ${s.name}`}
 function showOnly(on){if(!EMBED||EMBED.only===on)return;EMBED.only=on;relog();stage();$('log').scrollTop=1e9}
 $('onlybar').lastElementChild.onclick=()=>showOnly(!EMBED.only)
@@ -697,6 +699,7 @@ if(EMBED){document.body.classList.add('embed');$('f').hidden=true;$('log').textC
     e.preventDefault()
     if(menu.length)return closeMenu()
     if(!$('pins').hidden){$('pins').hidden=true;$('pinbtn').classList.remove('on');return}
+    if(S.board)return $('boardbtn').click()
     toOffice({type:'admiralty-panel-close'})},true)}
 function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
   ws.onopen=EMBED?()=>load().then(arrive):load;ws.onclose=()=>setTimeout(connect,2000)  // after a restart of the daemon, the old states are gone
