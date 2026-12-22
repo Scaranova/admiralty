@@ -26,9 +26,11 @@ function board() {
 }
 
 function usage() {
-  const used = store.state.usage?.info?.unifiedWindows?.five_hour?.utilization;
+  const w = store.state.usage?.info?.unifiedWindows?.five_hour;
+  // An expired window is empty, even before the next usage event.
+  const used = w && (w.resetsAt * 1000 < Date.now() ? 0 : w.utilization);
   const el = $('hud-usage');
-  el.textContent = used == null ? '' : `⛽ ${Math.round(used * 100)} %` + (store.state.paused ? ' · paused' : '');
+  el.textContent = [used != null && `⛽ ${Math.round(used * 100)} %`, store.state.paused && 'paused'].filter(Boolean).join(' · ');
   el.classList.toggle('high', used >= 0.7);
 }
 
@@ -69,7 +71,7 @@ scene.on('hover', hit => { $('scene').style.cursor = hit && hit.type !== 'floor'
 
 const daylight = () => { const h = new Date().getHours(); scene.setNight(h < 7 || h >= 20); };
 daylight();
-setInterval(daylight, 60_000);
+setInterval(() => { daylight(); usage(); }, 60_000);
 
 director.start();
 try {
