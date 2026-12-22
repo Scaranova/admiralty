@@ -8,7 +8,7 @@ Change a signature here only through the flagship. Everyone codes against it wit
 |---|---|
 | `ui/office/index.html` (import map, canvas `#scene`, `#hud`, `#panel`), `main.js` (wiring), `hud.js`, `office.css` | Yukikaze |
 | `ui/office/vendor/` (three.module.js and its imports, GLTFLoader, OrbitControls if used, LICENSE, VERSION) | Yukikaze |
-| `ui/office/scene.js`, `rooms.js`, `nav.js` | Yamato |
+| `ui/office/scene.js`, `rooms.js`, `nav.js`, `layout.js` (rooms, walls, furniture and seats as plain data, no three.js) | Yamato |
 | `ui/office/store.js`, `director.js`, `director.test.mjs` | Musashi |
 | `ui/office/panel.js`, embed mode in `ui/index.html` | Mutsu |
 | `ui/office/characters.js`, `models.js` | Shimakaze |
@@ -59,12 +59,14 @@ Never show an activity that no state or event supports.
 - `on('pick', fn)`: `{type:'ship'|'op'|'board'|'floor', id?}`; `on('hover', fn)`: same.
 - `stats() -> {fps, drawCalls, triangles}`, `dispose()`. No rendering while `document.hidden`.
 - `setPaused(bool)`: same rules as a hidden page (walks end at once, no frames), for when the scene is wholly covered (the panel on a phone).
+- `setInsets({left, right, top, bottom})`: pixels covered by panels on each side, omitted ones are 0; the view centres on what remains.
 Text from ships is drawn on a canvas or set with `textContent`, never as HTML.
 
 ## characters.js, models.js (Shimakaze)
 `createCharacter(ship) -> Promise<{object3d, setActivity(name), setWalking(bool), update(dt), dispose()}>`; `ship` is a snapshot ship.
 Activities: `idle think work review attention wait damaged talk`. An unknown ship gets a design from her role and colour.
 `models.js`: `loadCustom(name) -> Promise<gltf|null>`: tries `/models/<name>.glb`, name restricted to `[a-z0-9-]`; null when absent.
+The server answers 204, not 404, for a missing `/models/*.glb`, so that an absent model is no console error.
 `ui/models/` is gitignored. Characters are original work only: no asset or likeness from Azur Lane, The Sims or any other work; all adults, in uniform or workwear.
 
 ## panel.js (Mutsu)
@@ -72,6 +74,11 @@ Activities: `idle think work review attention wait damaged talk`. An unknown shi
 The panel is a same-origin iframe on the existing chat, `/?embed=1&op=<id>[&ship=<id>]`: sending, orders, pins, files and permissions
 stay one implementation. Embed mode hides the sidebar; `ship` filters the log to her messages. Escape closes the panel.
 The normal page without `embed` must not change, apart from a link to `/office/`.
+
+## hud.js (Yukikaze)
+`createHud({store, scene, director, openShip, openOp, layout}) -> {show(view), close(refocus?), insets()}`; `view` is `fleet`, `alerts` or `orders`.
+- `openShip(id, op?)` and `openOp(id)` show the conversation and focus the scene; `layout()` tells the page that what covers the scene has changed.
+- `insets()`: the pixels the drawer takes, in the form `scene.setInsets` expects.
 
 ## Testing
 Never use or restart the live server (127.0.0.1:7341) or its database. Run your own:
