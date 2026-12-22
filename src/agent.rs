@@ -235,6 +235,10 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
             spawn(app.clone(), Ship { model: target, ..ship.clone() }, op).await?
         }
     };
+    if crate::switches::on(crate::switches::ONE_CALL_VERDICT) {
+        // Added: the Admiral may break into the turn in which she judges others.
+        app.to_judge.lock().unwrap().entry(key).or_default().extend(crate::verdict::requests(text));
+    }
     let line = json!({"type": "user", "message": {"role": "user",
         "content": [{"type": "text", "text": text}]}});
     tx.send(line.to_string()).await?;
@@ -353,6 +357,8 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                         let t = c["text"].as_str().unwrap_or("").trim();
                         if !t.is_empty() {
                             app.post(op, &ship.id.to_string(), "text", t).await;
+                            // Not a subagent's words, which carry the call that started it.
+                            if v["parent_tool_use_id"].is_null() { crate::fleet::text_verdicts(app, ship, op, t).await; }
                             *app.last_text.lock().unwrap() = (ship.id, t.chars().take(160).collect());
                             app.turn.lock().unwrap().entry((ship.id, op)).or_default().0 = t.to_string();
                         }
@@ -403,6 +409,10 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 let e = v["result"].as_str().unwrap_or("error");
                 app.post(op, "system", "text", &format!("{} reports damage: {e}", ship.name)).await;
                 crate::notify(&format!("{} damaged", ship.name), e);
+            }
+            if let Some(again) = crate::fleet::unanswered(app, ship, op).await {
+                // First in her mail; asked again once only.
+                app.inbox.lock().unwrap().entry((ship.id, op)).or_default().insert(0, (String::new(), again));
             }
             flush(app.clone(), ship.clone(), op).await;
         }

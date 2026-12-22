@@ -487,14 +487,22 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     match &sup {
         Some(x) => {
             let input: String = b["input"].to_string().chars().take(6000).collect();
-            let text = format!("{PERMISSION_HEAD}{id} from @{}: {summary}\n{why}Tool: {}\nInput: {input}\n\
+            let text = if crate::switches::on(crate::switches::ONE_CALL_VERDICT) {
+                format!("{PERMISSION_HEAD}{id} from @{}: {summary}\n{why}Tool: {}\nInput: {input}\n\
+                You answer it in the Admiral's place. Unless you must check something first, your whole message is one line per \
+                request, nothing before or after it, and no tool call:\nGRANT {id}\nor\nREFUSE {id}: the reason, for her to read\n\
+                Any other wording decides nothing. (answer_permission remains for `always`, which grants her this tool for the \
+                rest of the operation, or to add a note to a grant.) \
+                Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
+                scope or outside its working directories. {PERMISSION_TAIL}", me.name, s(&b, "tool_name"))
+            } else { format!("{PERMISSION_HEAD}{id} from @{}: {summary}\n{why}Tool: {}\nInput: {input}\n\
                 You answer it in the Admiral's place: call answer_permission with id {id} and allow true or false \
                 (always true to grant this tool to her for the rest of the operation, reason to explain a refusal \
                 or to add a note to a grant: she receives the reason, not what you write afterwards, and reads \
                 a grant's note only after her current turn, so a grant cannot be conditional: refuse instead). \
                 Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
                 scope or outside its working directories. {PERMISSION_TAIL}",
-                me.name, s(&b, "tool_name"));
+                me.name, s(&b, "tool_name")) };
             crate::deliver(app.clone(), x.clone(), op, &me.name, &text).await.map_err(err)?;
         }
         None => notify(&format!("{} requests permission", me.name), &summary),
@@ -545,6 +553,30 @@ async fn answer_permission(app: Arc<App>, me: crate::db::Ship, b: Value) -> R {
         }
     }
     Ok(Json(json!({"ok": true})))
+}
+
+/// Verdicts written as text by a supervisor, in answer to requests of this operation put to her in this turn.
+pub async fn text_verdicts(app: &App, me: &crate::db::Ship, op: i64, text: &str) {
+    let asked = app.to_judge.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or_default();
+    if asked.is_empty() { return; }
+    let verdicts = crate::verdict::parse(text);
+    // One line about something else than what she was asked, and none of them counts.
+    if verdicts.iter().any(|v| !asked.iter().any(|a| a.id == v.id)) { return; }
+    for v in verdicts {
+        let mut pending = app.pending.lock().await;
+        if !pending.get(&v.id).is_some_and(|p| p.4 == Some(me.id) && p.1 == op) { continue; }
+        let Some((tx, ..)) = pending.remove(&v.id) else { continue };
+        let _ = tx.send((v.refusal.is_none(), v.refusal.map(|r| format!("Denied by @{}: {r}", me.name)).unwrap_or_default()));
+    }
+}
+
+/// Her turn is over: what she was asked and left unanswered is asked once more.
+pub async fn unanswered(app: &App, me: &crate::db::Ship, op: i64) -> Option<String> {
+    let asked = app.to_judge.lock().unwrap().remove(&(me.id, op))?;
+    let pending = app.pending.lock().await;
+    let left: Vec<i64> = asked.iter().filter(|a| !a.again).map(|a| a.id)
+        .filter(|id| pending.get(id).is_some_and(|p| p.4 == Some(me.id) && p.1 == op)).collect();
+    (!left.is_empty()).then(|| crate::verdict::reminder(&left))
 }
 
 /// The repository around a directory: its top, and the folder that holds the fleet's worktrees of it.

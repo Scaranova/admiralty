@@ -9,6 +9,9 @@ pub const SHORT_TOOLS: &str = "ADMIRALTY_SHORT_TOOLS";
 /// ToolSearch loads the hub's own tools; TaskStop ends a shell left in the background.
 pub const SHORT_TOOLS_LIST: &str = "Bash,Read,Edit,Write,Grep,Glob,ToolSearch,TaskStop,WebFetch,WebSearch";
 
+/// Supervisors answer permission requests with a line of text (verdict.rs).
+pub const ONE_CALL_VERDICT: &str = "ADMIRALTY_ONE_CALL_VERDICT";
+
 pub fn on(name: &str) -> bool { is_on(std::env::var(name).ok().as_deref()) }
 
 fn is_on(v: Option<&str>) -> bool { matches!(v.map(str::trim), Some("1" | "true" | "on" | "yes")) }

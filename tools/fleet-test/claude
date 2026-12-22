@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """A stand-in for Claude Code: no model, no tokens. It logs what it receives (FAKE_LOG) and answers in stream-json.
 A message whose last line is `DO: [[what, value], ...]` is acted out: say, sleep, hub (a tool of the ships' hub)."""
-import http.client, json, os, sys, time
+import http.client, json, os, re, sys, time
 
 args = sys.argv[1:]
 opt = lambda k: args[args.index(k) + 1] if k in args else None
@@ -42,6 +42,9 @@ def hub(tool, body):
     return json.loads(c.getresponse().read())
 
 
+# What a supervisor writes at each request put to her, in turn; {id} is its number.
+verdicts = json.loads(os.environ.get("FAKE_VERDICTS", "[]"))
+
 for line in sys.stdin:
     text = json.loads(line)["message"]["content"][0]["text"]
     log(got=text)
@@ -65,6 +68,9 @@ for line in sys.stdin:
             out(type="assistant", message={"model": "fake", "usage": {"input_tokens": v}, "content": []})
         else:
             log(hub=what, answer=hub(what, v))
+    asked = re.search(r"(?:Permission request |Still waiting for your verdict: )(\d+)", text)
+    if asked and verdicts:
+        said = verdicts.pop(0).replace("{id}", asked[1])
     spend(10)
     out(type="assistant", message={"model": "fake", "content": [{"type": "text", "text": said}]})
     result(1, said)

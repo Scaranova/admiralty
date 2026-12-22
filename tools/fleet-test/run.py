@@ -185,8 +185,60 @@ def tools_are_few(f):
     assert "--disable-slash-commands" not in f.entries("Nagato", "args")[0]
 
 
+RM = {"tool_name": "Bash", "input": {"command": "rm x"}}
+ON = {"ADMIRALTY_ONE_CALL_VERDICT": "1"}
+
+
+def pending(f):
+    """The number of the request that waits, once there is one."""
+    f.until(lambda: f.api("snapshot"))
+    return f.until(lambda: [v["id"] for b, in f.sql("SELECT body FROM messages WHERE kind='permission'") for v in [json.loads(b)] if v["status"] == "pending"])[0]
+
+
+def a_text_verdict_grants(f):
+    assert f.tell("Mutsu", "approve", RM)["allow"] is True
+    assert len([t for t in f.got("Nagato") if "GRANT" in t]) == 1
+
+
+def a_loose_verdict_does_not(f):
+    r = f.tell("Mutsu", "approve", RM)
+    assert r["allow"] is False and r["message"] == "Denied by @Nagato: no need", r
+    asked = [t for t in f.got("Nagato") if "GRANT" in t]
+    assert len(asked) == 2 and "Still waiting" in asked[1], asked
+
+
+def nothing_else_grants(f):
+    """Two unusable answers from the supervisor, then the right words from another ship and from herself, unasked."""
+    f.order("@Mutsu go", ["approve", RM])
+    id = pending(f)
+    f.until(lambda: len([t for t in f.got("Nagato") if "GRANT" in t]) == 2)
+    for who in ("Atago", "Nagato"):
+        f.order(f"@{who} go", ["say", f"GRANT {id}"])
+        f.until(lambda: any(f"GRANT {id}" in b for b, in f.sql(f"SELECT body FROM messages WHERE kind='text' AND author='{f.id[who]}' ORDER BY id DESC LIMIT 1")))
+        time.sleep(0.3)
+        assert pending(f) == id and not f.entries("Mutsu", "answer")
+    f.api(f"permissions/{id}", {"allow": False})
+    f.idle()
+    assert f.entries("Mutsu", "answer")[-1]["allow"] is False
+
+
+def text_is_no_verdict_without_the_switch(f):
+    f.order("@Mutsu go", ["approve", RM])
+    id = pending(f)
+    f.until(lambda: any("answer_permission with id" in t for t in f.got("Nagato")))
+    time.sleep(0.5)
+    assert pending(f) == id and not f.entries("Mutsu", "answer")
+    f.api(f"permissions/{id}", {"allow": True})
+    f.idle()
+    assert f.entries("Mutsu", "answer")[-1]["allow"] is True
+
+
 # Each test, with the switches its daemon runs with.
-TESTS = [(tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (model_is_kept, {}), (spending_is_recorded, {}),
+TESTS = [(a_text_verdict_grants, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}),
+         (a_loose_verdict_does_not, {**ON, "FAKE_VERDICTS": '["I would GRANT {id}", "REFUSE {id}: no need"]'}),
+         (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
+         (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
+         (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (model_is_kept, {}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 
 

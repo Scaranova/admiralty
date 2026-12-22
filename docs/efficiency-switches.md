@@ -29,3 +29,17 @@ Tried on Claude Code 2.1.356 with Haiku and the real hub (5 API calls in all):
 - With `--disable-slash-commands` added, all three are refused ("isn't available in this environment"): not used.
 - First request of a session: 10,040 tokens with the list and that flag, 17,315 with the list plus `Skill`. The council
   measured 23,791 with all tools, without the hub. The list alone in a new session was not measured.
+
+## `ADMIRALTY_ONE_CALL_VERDICT`: a permission verdict in one call
+
+A supervisor answers a request with a line of text, instead of a tool call followed by closing words. The rule
+(`src/verdict.rs`, `text_verdicts` in `src/fleet.rs`):
+
+- Her **whole message** is verdict lines, one per request: `GRANT <id>` or `REFUSE <id>: reason`. One other word, mark,
+  code fence or space, a request answered twice, a refusal without a reason: the message decides nothing.
+- It counts only from the ship the request was put to, in the turn that put it to her, for a request that is still
+  pending with her in that operation. One line about any other request, and none of the lines counts.
+- What her turn leaves unanswered is asked once more, then waits; after ten minutes the Admiral is called, as before.
+- `answer_permission` still works, and remains the way to grant `always` or to add a note to a grant.
+
+Not tried with a real model: how often a supervisor writes the line as asked. A line she does not get right costs a turn.
