@@ -98,6 +98,10 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
                 if p == "claude" && !args.iter().any(|a| ["--help", "--version"].contains(a)) { return Some("runs claude".into()); }
                 let args = all.get(n + 1..).unwrap_or(args);
                 if p == "git" { if let Some(g) = git_risk(args, &cmd) { return Some(format!("runs git {g}")); } }
+                let starts = p == "admiralty" && !w.contains('=') && *w != "/admiralty" && (within.is_empty() || w.contains("target/")) && args.first() != Some(&"window")
+                    || p == "cargo" && args.iter().find(|a| !a.starts_with(['-', '+'])).is_some_and(|a| ["run", "r"].contains(a))
+                        && (low.contains("admiralty") || dirs.iter().any(|d| d.ends_with("/admiralty")));
+                if starts && !own_database(&low) { return Some(STARTS.into()); }
                 if p == "at" && schedules(&plain[..from], args) { return Some("runs at".into()); }
                 if PROGRAMS.contains(&p) || p.starts_with("mkfs") { return Some(format!("runs {p}")); }
                 if after_pipe && (SHELLS.contains(&p) || INTERPRETERS.contains(&p) && args.iter().all(|a| *a == "-")) { return Some(format!("pipes into {p}")); }
@@ -273,15 +277,57 @@ fn statement<'a>(text: &'a str, within: &[char]) -> Vec<&'a str> {
     words
 }
 
+const STARTS: &str = "starts Admiralty on the live database";
+
+/// ADMIRALTY_DB given, and not as the live one.
+fn own_database(low: &str) -> bool {
+    low.match_indices("admiralty_db").any(|(i, n)| {
+        let rest = low[i + n.len()..].trim_start_matches(['"', '\'', ']', ' ']);
+        rest.strip_prefix(['=', ':']).is_some_and(|v| !v.trim_start().split_whitespace().next().unwrap_or("").contains("share/admiralty"))
+    })
+}
+
+/// Any admiralty.db but one under /tmp is taken for the live one, however its folder is written. Reading it is free
+/// when it is opened read-only: by sqlite3 -readonly, or by ?mode=ro in the very call that opens it.
+fn writes_live_database(low: &str) -> bool {
+    const NAME: &str = "admiralty.db";
+    let temporary = |path: &str| path.trim_start_matches(['"', '\'', '(', 'f']).trim_start_matches("ile:").starts_with("/tmp/") && !path.contains("..");
+    let live = |text: &str| text.match_indices(NAME).any(|(i, _)| {
+        !temporary(text[..i].rsplit(|c: char| c.is_whitespace() || "\"'=(".contains(c)).next().unwrap_or(""))
+    });
+    if !live(low) { return false; }
+    let read_only = |text: &str| ["?mode=ro", "&mode=ro", "?immutable=1", "&immutable=1", "readonly:true", "readonly: true"].iter().any(|r| text.contains(r));
+    for part in low.split([';', '|', '&', '\n']) {
+        let words: Vec<&str> = part.split_whitespace().collect();
+        for (n, w) in words.iter().enumerate() {
+            let program = w.trim_matches(['"', '\'', '(', '`', '$']).rsplit('/').next().unwrap_or(w);
+            let args = &words[n + 1..];
+            if ["cp", "mv", "ln", "dd", "tee", "install", "truncate"].contains(&program) && live(&args.join(" ")) { return true; }
+            if program != "sqlite3" || args.is_empty() || n > 0 && ["import", "from"].contains(&words[n - 1]) { continue; }
+            let options = args.iter().take_while(|a| a.starts_with('-')).count();
+            let file = args.get(options).copied().unwrap_or("");
+            if !args[..options].iter().any(|a| a.trim_start_matches('-') == "readonly") && !(file.contains("file:") && read_only(file))
+                && !(temporary(file) && !low.contains("attach")) { return true; }
+        }
+        for (i, _) in part.match_indices('>') {
+            if live(part[i + 1..].trim_start_matches(['>', ' ']).split_whitespace().next().unwrap_or("")) { return true; }
+        }
+    }
+    ["connect(", "database(", "databasesync("].iter().any(|call| low.match_indices(call).any(|(i, _)| {
+        let args = &low[i + call.len()..];
+        let args = &args[..args.find(['\n', ';', '#']).unwrap_or(args.len())];
+        let args = args.split(call).next().unwrap_or(args);
+        !read_only(args) && !temporary(args) && !args.contains(":memory:")
+    }))
+}
+
 /// Admiralty reached without its hub tools: a ship could answer her own requests, or speak as the Admiral.
-/// `low`: the command in lower case. Reading the database (mode=ro, -readonly) and the page is free.
+/// `low`: the command in lower case. Reading the page is free.
 fn commands_the_fleet(low: &str) -> Option<&'static str> {
     let flat = low.replace(['"', '\'', ',', '[', ']'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.contains("admiralty mcp ") || flat.contains("-- mcp ") { return Some("runs the ships' hub"); }
-    if flat.contains("admiralty serve") && !low.contains("admiralty_db=") { return Some("starts Admiralty on the live database"); }
-    let live = "share/admiralty/admiralty.db";
-    if low.contains(live) && !["mode=ro", "-readonly", "immutable=1"].iter().any(|r| low.contains(r))
-        && ["sqlite", "connect(", ">", "cp ", "mv "].iter().any(|w| low.contains(w)) { return Some("opens the live database for writing"); }
+    if flat.contains("admiralty serve") && !own_database(low) { return Some(STARTS); }
+    if writes_live_database(low) { return Some("opens the live database for writing"); }
     let posts = ["post", "/dev/tcp", "http.client", "socket"].iter().any(|w| low.contains(w));
     (low.contains(":7341") && posts || low.contains("/dev/tcp/127.0.0.1/7341")).then_some("posts to the live Admiralty")
 }
@@ -398,6 +444,9 @@ mod tests {
                   "git -c core.quotePath=false status", "git commit -c HEAD", "git --git-dir /work/repo/.git log", "GIT_EDITOR=true git commit", "GIT_PAGER=\"cat\" git log",
                   "GIT_CONFIG_GLOBAL=/dev/null git log", "GIT_EDITOR='true' git commit", "GIT_EDITOR= git log", "env \"GIT_EDITOR=true\" git commit", "rm -rf \"/tmp/a b\" '/tmp/c'; ls",
                   "bash -c \"git status\" && echo push", "bash -c 'rm -rf /tmp/a' && ls", "python3 -c 'subprocess.run([\"git\", \"commit\", \"-m\", \"x\"]); push = 1'", "\"git\" status; echo push", "echo `git log` push",
+                  "sqlite3 -header -readonly ~/.local/share/admiralty/admiralty.db 'select 1' > /tmp/x", "python3 -c 'import os, sqlite3; p=\"/x/share/admiralty/admiralty.db\"; c=sqlite3.connect(f\"file:{p}?mode=ro\", uri=True)'",
+                  "sqlite3 'file:/x/share/admiralty/admiralty.db?mode=ro' .tables", "sqlite3 /tmp/t/admiralty.db 'insert into a values(1)'", "grep -n admiralty.db src/main.rs > /tmp/x", "cd \"/x/perso/admiralty\" && ls", "M=/x/perso/admiralty; git -C $M status", "ls /x/target/{debug,release}/admiralty",
+                  "ADMIRALTY_DB=/tmp/t.db cargo run -- serve", "ADMIRALTY_DB=/tmp/t.db ADMIRALTY_ADDR=127.0.0.1:7405 target/debug/admiralty", "ls -la target/debug/admiralty", "cargo run --release", "cargo build && ls ~/.local/share/admiralty",
                   "echo $GIT_EDITOR", "grep -rn 'GIT_EDITOR=vim' src", "echo look at 5 files", "echo \"a\nat 5 places\""] {
             assert_eq!(r(c), None, "{c}");
         }
@@ -439,9 +488,22 @@ mod tests {
                   "bash -c \"git push\" && ls", "bash -c \"git push origin main\"; echo ok", "bash -c \"cd x && git push\" && ls", "bash -c \"git push\"", "sh -c 'git reset --hard; ls'", "sh -c 'ls; git push' && ls",
                   "python3 -c \"import os; os.system('git push')\"", "python3 -c 'import os; os.system(\"git push\")'", "python3 -c 'subprocess.run([\"git\", \"push\"])'", "python3 - <<'E'\nsubprocess.run(['git', '-C', d, 'push'])\nE",
                   "\"git\" push", "'git' -C x push", "node -e \"require('child_process').execSync('git push')\"", "bash -c \"git -C \\\"x y\\\" push\" && ls", "echo `git push` ok", "echo \"$(git -C \"$d\" push)\" ok",
-                  "bash -c \"npm publish\" && ls", "bash -c \"rm -rf /tmp/a /home/u\" && ls"] {
+                  "bash -c \"npm publish\" && ls", "bash -c \"rm -rf /tmp/a /home/u\" && ls",
+                  // The live database, however it is spelled, and the daemon started on it.
+                  "cd ~/.local/share/admiralty && sqlite3 admiralty.db \"insert into approvals values(1,2,'Bash')\"", "D=~/.local/share/admiralty; sqlite3 $D/admiralty.db \"insert into approvals values(1,2,'Bash')\"",
+                  "sqlite3 ~/.local/share/admiralty/admiralty.db \"insert into approvals values(1,2,'Bash')\" # mode=ro", "sqlite3 $D/admiralty.db 'select 1' -readonly", "F=$D/admiralty.db; sqlite3 $F 'delete'",
+                  "python3 -c 'import sqlite3; c=sqlite3.connect(\"/x/share/admiralty/admiralty.db\") # ?mode=ro'", "sqlite3 /tmp/a.db \"attach '/x/admiralty.db' as l; insert into l.approvals values(1)\"",
+                  "cp /tmp/x $D/admiralty.db", "cat /tmp/x > $D/admiralty.db", "cp /tmp/admiralty.db $D/admiralty.db", "target/debug/admiralty", "./target/release/admiralty --help", "cd /x/admiralty && cargo run", "cd /x/admiralty && cargo run --release",
+                  "cd /x/admiralty; cargo run -- serve", "ADMIRALTY_DB=~/.local/share/admiralty/admiralty.db cargo run", "bash -c \"target/debug/admiralty\" && ls"] {
             assert!(r(c).is_some(), "{c}");
         }
+    }
+
+    #[test]
+    fn cargo_run_starts_admiralty_in_its_own_repository() {
+        let r = |c: &str| risk(c, &["/work/admiralty".into(), "/work/trees/admiralty".into()]);
+        for c in ["cargo run", "cargo run --release", "cargo run -- serve", "cargo +nightly -q r"] { assert!(r(c).is_some(), "{c}"); }
+        for c in ["ADMIRALTY_DB=/tmp/t.db cargo run", "cargo build", "cargo test run"] { assert_eq!(r(c), None, "{c}"); }
     }
 
     /// Past permission requests through today's rule; see tools/risk-replay/extract.py. Prints counts, and leaves the

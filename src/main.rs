@@ -543,6 +543,8 @@ async fn ws(State(app): S, up: WebSocketUpgrade) -> impl IntoResponse {
 }
 
 async fn serve() -> anyhow::Result<()> {
+    // First of all: when another daemon runs, stop here, before the database it works on is touched.
+    let listener = tokio::net::TcpListener::bind(addr()).await?;
     let home = std::env::var("ADMIRALTY_WORKDIR").unwrap_or_else(|_| std::env::var("HOME").unwrap());
     let data = std::env::var("ADMIRALTY_DB").unwrap_or_else(|_| {
         let d = format!("{}/.local/share/admiralty", std::env::var("HOME").unwrap());
@@ -592,7 +594,7 @@ async fn serve() -> anyhow::Result<()> {
         .layer(axum::middleware::from_fn_with_state(app.clone(), guard::guard))
         .with_state(app);
     println!("Admiralty listening on {} (local: http://{})", addr(), local_addr());
-    axum::serve(tokio::net::TcpListener::bind(addr()).await?, router).await?;
+    axum::serve(listener, router).await?;
     Ok(())
 }
 

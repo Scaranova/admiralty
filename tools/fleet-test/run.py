@@ -245,6 +245,15 @@ def edits_in_the_worktrees_are_granted(f):
         assert f.entries("Mutsu", "answer")[-1]["allow"] is False, (tool, input)
 
 
+def a_second_daemon_leaves_the_database_alone(f):
+    f.order("@Mutsu go", ["approve", RM])
+    id = pending(f)
+    second = subprocess.run([BIN, "serve"], env=f.env, capture_output=True, text=True, timeout=WAIT)
+    assert second.returncode and "in use" in second.stderr, second
+    assert pending(f) == id
+    f.api(f"permissions/{id}", {"allow": False})
+
+
 def text_is_no_verdict_without_the_switch(f):
     f.order("@Mutsu go", ["approve", RM])
     id = pending(f)
@@ -301,7 +310,7 @@ TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE
          (a_loose_verdict_does_not, {**ON, "FAKE_VERDICTS": '["I would GRANT {id}", "REFUSE {id}: no need"]'}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (edits_in_the_worktrees_are_granted, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (model_is_kept, {}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (model_is_kept, {}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 
 
