@@ -35,7 +35,7 @@ impl App {
     /// Tells the page that what awaits the Admiral changed.
     pub fn attention_changed(&self) { self.emit(json!({"kind": "attention"})); }
 
-    /// The Admiral spoke to her: her question is answered.
+    /// Her question is settled: the Admiral spoke to her, or she was recalled.
     pub fn answered(&self, key: Key) {
         if self.asked.lock().unwrap().remove(&key) { self.attention_changed(); }
     }

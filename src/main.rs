@@ -436,6 +436,7 @@ pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
         app.asked.lock().unwrap().remove(&(s, op));
         app.costs.lock().unwrap().remove(&(s, op));
     }
+    app.attention_changed();
     Ok(())
 }
 
@@ -487,6 +488,7 @@ pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
     app.inbox.lock().unwrap().remove(&(ship, op));  // stopped on purpose: nothing waits for her
+    app.answered((ship, op));  // nor does she wait for the Admiral any more
     let name = app.db.lock().await.ship(ship).map_err(err)?.map(|s| s.name).unwrap_or_default();
     app.post(op, "system", "text", &format!("⚓ {name} recalled to port by {by}.")).await;
     Ok(Json(json!({"ok": pid.is_some()})))

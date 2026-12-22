@@ -257,6 +257,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
         reader_app.pids.lock().unwrap().remove(&(ship.id, op));
         reader_app.set_followed((ship.id, op), vec![]);
         reader_app.state(ship.id, op, "docked", "");
+        reader_app.attention_changed(); // her permission requests went with her
     });
     Ok(tx)
 }
@@ -321,7 +322,8 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             // Her turn broke off (a limit, a lost connection): damaged until her next one.
             else if v["is_error"] == true { app.state(ship.id, op, "error", &v["result"].as_str().unwrap_or("error").chars().take(160).collect::<String>()); }
             else { app.state(ship.id, op, "standby", ""); }
-            auto_compact(app, ship, op).await;
+            // Not after a broken turn: the compaction's own turn would hide the damage.
+            if v["is_error"] != true { auto_compact(app, ship, op).await; }
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
             // A ship ordered by another ship reports back on her own: her last words of the
             // turn go to whoever gave the order, unless she already wrote to her.

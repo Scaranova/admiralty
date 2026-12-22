@@ -39,12 +39,14 @@ test('a ship in several operations shows the most pressing one', () => {
   }
 });
 
-test('what awaits the Admiral comes before everything, also with no ship at work', () => {
+test('what awaits the Admiral comes before everything, but an absent ship stays absent', () => {
   const list = [{ id: 9, op: 7, ship: 2, kind: 'question', text: 'Which port?' }];
-  for (const st of [{}, { '2:1': ['error'] }, { '2:1': ['working'] }]) {
+  for (const st of [{ '2:7': ['waiting'] }, { '2:7': ['thinking'], '2:1': ['error'] }, { '2:7': ['standby'], '2:1': ['working'] }]) {
     const d = of(st, list, [{ from: 2, to: 1, op: 1, text: 'hi' }]);
     assert.deepEqual([d.activity, d.op, d.detail], ['attention', 7, 'Which port?']);
   }
+  for (const st of [{}, { '2:7': ['docked'] }]) assert.equal(of(st, list).activity, 'away');
+  assert.equal(of({ '2:7': ['docked'], '2:1': ['working'] }, list).activity, 'work');
   assert.equal(of({ '1:1': ['working'] }, list, [], nagato).activity, 'work');
 });
 
@@ -151,6 +153,7 @@ test('a lost daemon drops the old states, a reconnection reads them again', asyn
   const { store, director } = await setup(daemon);
   const sockets = daemon.sockets;
   sockets.at(-1).onclose();
+  assert.equal(store.state.connected, false);
   assert.equal(director.describe(2).activity, 'work', 'one quick retry keeps the picture');
   t.mock.timers.tick(2000);
   const second = sockets.at(-1);

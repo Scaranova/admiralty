@@ -113,8 +113,8 @@ export function createStore(env = {}) {
     if (v.kind === 'tasks') { loadTasks(v.op).then(() => emit('tasks', v)); return; }
     emit(v.kind, v);
     if (v.kind === 'operations' || v.kind === 'brief' || v.kind === 'reload') reload();
-    // A pause or a stopped ship ends requests without an 'attention' event of their own.
-    else if (v.kind === 'attention' || v.kind === 'paused' || (v.kind === 'state' && v.state === 'docked')) loadAttention();
+    // /resume brings back the questions of before the pause without an 'attention' event of its own.
+    else if (v.kind === 'attention' || v.kind === 'paused') loadAttention();
   }
 
   /** Nothing is known while the daemon is out of reach: old states would show work that may have stopped. */

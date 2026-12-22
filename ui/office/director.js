@@ -7,7 +7,7 @@ const TALK_MS = 4000;
 const TALK_MAX_MS = 20000;
 const BUBBLE_CHARS = 120;
 
-const RANK = { error: 6, working: 5, thinking: 4, waiting: 3, standby: 2, docked: 1 };
+const RANK = { error: 5, working: 4, thinking: 3, waiting: 2, standby: 1 };
 /** `→ @Name: text`, the line the daemon writes for a message between ships. */
 const TO_SHIP = /^→ @([^:\n]+):\s*([\s\S]*)/;
 const ASKS = /^asks @([^:]+):/;
@@ -38,11 +38,14 @@ const beside = (shipId, states) => shipId != null && present(shipId, states) ? {
 export function decide(ship, states, attention, recent, ships = []) {
   const answer = (activity, op, target, detail) => ({ activity, op, target, detail });
 
-  const asked = attention.find(a => a.ship === ship.id);
+  const mine = entries(ship.id, states).filter(e => e.state !== 'docked')
+    .sort((a, b) => (RANK[b.state] || 0) - (RANK[a.state] || 0) || b.op - a.op);
+  // Absent, whatever she asked before: during a pause her question stays in the list, not on the floor.
+  if (!mine.length) return answer('away', null, null, '');
+
+  const asked = attention.find(a => a.ship === ship.id && mine.some(e => e.op === a.op));
   if (asked) return answer('attention', asked.op, { room: 'front' }, asked.text || '');
 
-  const mine = entries(ship.id, states)
-    .sort((a, b) => (RANK[b.state] || 0) - (RANK[a.state] || 0) || b.op - a.op);
   // Her state already says she asks the Admiral, though the list has not arrived yet.
   const toAdmiral = mine.find(e => e.state === 'waiting' &&
     (e.detail === 'question to the Admiral' || ASKS.exec(e.detail)?.[1] === 'Admiral'));
@@ -52,7 +55,7 @@ export function decide(ship, states, attention, recent, ships = []) {
   if (talk) return answer('talk', talk.op, beside(talk.to, states), talk.text);
 
   const top = mine[0];
-  switch (top?.state) {
+  switch (top.state) {
     case 'error': return answer('damaged', top.op, { room: 'dock' }, top.detail);
     case 'working': return top.detail.startsWith('review:')
       ? answer('review', top.op, { room: 'review' }, top.detail)
