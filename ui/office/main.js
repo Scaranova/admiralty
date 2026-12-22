@@ -79,7 +79,11 @@ director.start();
 // After the director: the lists show what it has just decided.
 // Between a phone and a wide screen the drawer and the conversation do not fit side by side.
 const makeRoom = () => {
-  if (!panelEl.hidden && !phone.matches && innerWidth - panelEl.offsetWidth < 360) panel.close();
+  if (panelEl.hidden || phone.matches || innerWidth - panelEl.offsetWidth >= 360) return;
+  // Closing sends the focus to the scene; a keyboard user keeps their place outside the panel.
+  const held = document.activeElement;
+  panel.close();
+  if (held && !panelEl.contains(held)) held.focus();
 };
 hud = createHud({ store, scene, director, openShip, openOp, layout: frameView, makeRoom });
 frameView();
