@@ -54,6 +54,36 @@ pub async fn attention(State(app): S) -> R {
 mod tests {
     use super::*;
 
+    /// A daemon in memory where ship 2 waits for the Admiral in operation 1 and has no process, as after a
+    /// /resume; and the events it sends from now on.
+    fn asking() -> (std::sync::Arc<App>, tokio::sync::broadcast::Receiver<String>) {
+        let app = crate::open_app(":memory:", String::new()).unwrap();
+        app.asked.lock().unwrap().insert((2, 1));
+        app.state(2, 1, "waiting", "question to the Admiral");
+        let events = app.events.subscribe();
+        (app, events)
+    }
+
+    fn told(events: &mut tokio::sync::broadcast::Receiver<String>) -> bool {
+        std::iter::from_fn(|| events.try_recv().ok()).any(|e| e == json!({"kind": "attention"}).to_string())
+    }
+
+    #[tokio::test]
+    async fn stopping_the_ships_tells_the_page() {
+        let (app, mut events) = asking();
+        crate::stop_ships(&app, 1).await.unwrap();
+        assert!(told(&mut events));
+    }
+
+    #[tokio::test]
+    async fn a_recalled_ship_waits_for_nobody() {
+        let (app, mut events) = asking();
+        let _ = crate::recall_ship(app.clone(), 1, 2, "the Admiral").await.unwrap();
+        assert!(app.open_questions().is_empty());
+        assert!(told(&mut events));
+        assert_eq!(app.states.lock().unwrap()[&(2, 1)].0, "docked");
+    }
+
     #[test]
     fn only_what_the_admiral_must_answer_is_listed() {
         let db = crate::db::Db::open(":memory:").unwrap();
