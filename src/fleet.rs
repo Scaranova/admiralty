@@ -426,6 +426,8 @@ async fn supervisor(app: &App, me: &crate::db::Ship, o: &crate::db::Operation) -
 /// How a permission request handed to a supervisor begins. She answers it with answer_permission, which
 /// returns to the asking ship as her tool result: her closing words are not sent back as a report as well.
 pub const PERMISSION_HEAD: &str = "Permission request ";
+/// And how it ends: both ends are checked, so an order that merely quotes one is not taken for a request.
+pub const PERMISSION_TAIL: &str = "Ask the Admiral (ask_admiral) only if you really cannot judge.";
 
 /// What a supervisor adds to a grant, as the asking ship receives it (a refusal carries its reason itself).
 pub fn grant_note(id: i64, allow: bool, reason: &str) -> Option<String> {
@@ -470,7 +472,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
                 (always true to grant this tool to her for the rest of the operation, reason to explain a refusal \
                 or to attach an instruction to a grant: she receives the reason, not what you write afterwards). \
                 Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
-                scope or outside its working directories. Ask the Admiral (ask_admiral) only if you really cannot judge.",
+                scope or outside its working directories. {PERMISSION_TAIL}",
                 me.name, s(&b, "tool_name"));
             crate::deliver(app.clone(), x.clone(), op, &me.name, &text).await.map_err(err)?;
         }
