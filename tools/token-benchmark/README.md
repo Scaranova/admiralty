@@ -173,7 +173,7 @@ cache, the processor.
 
 - Seen on the installed CLI only against the stand-in API: compaction events, permission requests over stdio, subagents, the
   confinement. No real run has been made yet.
-- A prompt cache can still be warm from the run before or from other sessions on the account. The suite rotates the order; it
+- A prompt cache can still be warm from the run before or from other sessions on the account. The suite starts with another side from case to case and from run to run; it
   does not remove the effect. Cache writes use the lifetime each side chooses.
 - Other work on the machine or the account changes times. Run it when the fleet is quiet.
 - Few runs: the spread is shown because it is large. A difference inside it is not a result.

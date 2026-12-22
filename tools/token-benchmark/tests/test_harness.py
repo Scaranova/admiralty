@@ -3,6 +3,7 @@
 import concurrent.futures
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -280,6 +281,15 @@ class Suite(unittest.TestCase):
         code, text = self.suite("--yes")
         self.assertEqual((code, len(self.records())), (0, 4), text)
         self.assertIn("3 runs planned, 3 already done", text)
+
+    def test_each_side_starts_in_turn(self):
+        for runs in (1, 3):
+            text = self.suite("--runs", str(runs), "--cases", "1,2,3", sides="plain,before,before-auto")[1]
+            plan = [line.split()[-1] for line in text.splitlines() if re.match(r"\d-\w+ +\S+$", line)]
+            first = plan[::3]
+            self.assertEqual((len(plan), sorted(first)), (9 * runs, sorted(["plain", "before", "before-auto"] * runs)), text)
+            for case in range(3):       # and with three runs, within each case too
+                self.assertEqual(len(set(first[case::3])), runs)
 
     def test_a_refused_request_that_was_tried_again_counts_too(self):
         code, text = self.suite("--yes", sides="plain", behaviour="429")

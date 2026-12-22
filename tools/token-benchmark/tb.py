@@ -425,10 +425,11 @@ def suite(options) -> int:
             for b in bases if (ref := known[b]["ref"])}
     plan = []
     for number in range(options.runs):
-        for case in (cases[k] for k in keys):
+        for position, case in enumerate(cases[k] for k in keys):
             sides_of = [n for n in names if not case.get("probe") or n != "plain"]
-            # Each side comes first in turn: none always finds the prompt cache warmed by another.
-            turn = number % len(sides_of) if sides_of else 0
+            # Each side comes first in turn, from case to case and from run to run: none always finds the prompt cache cold,
+            # or warmed by another.
+            turn = (number + position) % len(sides_of) if sides_of else 0
             for name in sides_of[turn:] + sides_of[:turn]:
                 base = name.removesuffix("-auto")
                 auto = name != base or case.get("auto", False)
