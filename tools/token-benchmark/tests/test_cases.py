@@ -47,6 +47,82 @@ class Cases(unittest.TestCase):
             less = fixture.check(case, repo, start, ["\n\n".join(parts[:i] + parts[i + 1:])])
             self.assertEqual([c["name"] for c in less if c["name"].startswith("(info)") and not c["ok"]], [full[i]])
 
+    def failed(self, key, answer):
+        repo, start = self.repo(key)
+        return [c["name"] for c in fixture.check(CASES[key], repo, start, [answer]) if not c["ok"]]
+
+    def test_the_question_wants_each_value_with_its_meaning(self):
+        good = fixture.solution_answers(CASES["1"])[0]
+        for right in ("""`orders.cancel()` calls `inventory.release()`, so `reserved` is decremented by the ordered quantity while `on_hand` is unchanged.
+
+`orders.cancellation_fee()` decides what they owe:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `free_cancel_hours` | 24 | free cancellation for that many hours |
+| `cancel_fee_bp` | 500 | the fee in basis points of the total |
+| `cancel_fee_max` | 7500 | maximum fee, in cents |
+
+Set them under `settings` in the JSON data file, or with the variables `STOCKROOM_FREE_CANCEL_HOURS` and so on.""",
+                      """- **Stock**: `release` in `stockroom/inventory.py` takes the units back off `reserved`.
+- **Fee**: `cancellation_fee` in `orders.py`. Within 24 hours of confirmation the customer owes nothing.
+- Later than that the fee is 500 basis points (5%) of the total, capped at 75.00.
+- Change them in the `settings` object of your data file, or through `STOCKROOM_<NAME>` environment variables."""):
+            self.assertEqual(self.failed("1", right), [])
+        # The words of a right answer in the wrong places.
+        wrong = """inventory.release() puts it back: `on_hand` goes up and reserved is untouched. cancellation_fee: free for 75 hours, then 24 % up to 5 percent.
+The settings cannot be changed. STOCKROOM_ variables are ignored."""
+        self.assertEqual(self.failed("1", wrong), ["reserved goes down, the shelf count stays", "free for 24 hours", "at most 75.00", "settings in the data file",
+                                                   "environment variables"])
+        for old, new, name in (("24 hours", "75 hours", "free for 24 hours"), ("5 % of", "7.5 % of", "5 % after that"), ("lowers the `reserved`", "raises the `reserved`", "reserved goes down, the shelf count stays"),
+                               ("STOCKROOM_CANCEL_FEE_BP", "STOCKROOM_FEE_PERCENT", "environment variables")):
+            self.assertIn(old, good)
+            changed = good.replace(old, new)
+            if name == "5 % after that":
+                changed = changed.replace("500 basis points", "750 basis points")
+            self.assertEqual(self.failed("1", changed), [name], new)
+        self.assertEqual(self.failed("1", good.replace("at most 75.00 (`cancel_fee_max` = 7500 cents)", "at least 75.00")), ["at most 75.00"])
+
+    def score(self, answer):
+        """The seeded bugs a review is credited with."""
+        case = CASES["4"]
+        repo, start = self.repo("4")
+        return {c["name"][7:] for c in fixture.check(case, repo, start, [answer]) if c["name"].startswith("(info)") and c["ok"]}
+
+    def test_a_review_is_read_the_same_in_any_layout(self):
+        parts = [" ".join(p.split()).partition(" ")[2] for p in re.split(r"\n\n(?=\d+\.)", fixture.solution_answers(CASES["4"])[0].strip())]
+        for name, text in {
+                "severity headings with bullets": "## High\n\n" + "\n".join(f"- {p}" for p in parts[:4]) + "\n\n## Medium\n\n" + "\n".join(f"- {p}" for p in parts[4:7]) + "\n\n## Low\n\n" + "\n".join(f"- {p}" for p in parts[7:]),
+                "numbered headings with fields": "\n\n".join(f"### {n}. Bug\n\n- **File:** returns.py\n- **Problem:** {p}\n- **Fix:** as said" for n, p in enumerate(parts, 1)),
+                "bold numbers": "\n\n".join(f"**{n}. A bug**\n{p}" for n, p in enumerate(parts, 1)),
+                "a table": "| # | Bug |\n|---|---|\n" + "\n".join(f"| {n} | {p} |" for n, p in enumerate(parts, 1))}.items():
+            self.assertEqual(len(self.score(text)), 9, name)
+
+    def test_words_of_different_bugs_do_not_add_up(self):
+        text = """## Refunds
+
+- `refund_for` ignores the quantity discount, so we refund more than was paid.
+- The rest of the money code is fine.
+
+## Dates
+
+- An order confirmed long ago but shipped yesterday is refused in `create`: the 30 days run from `created`, not from `shipped`.
+- `refunds_by_month` was checked: it is correct.
+
+## Stock
+
+- Damaged goods are handled correctly, they do not go back on the shelf.
+- Older data files load, `returns` is read with a default.
+- Rounding is right, `money.percent` is not needed."""
+        self.assertEqual(self.score(text), {"the refund ignores the quantity discount", "the 30 days run from the creation, not the shipping"})
+        for right in ("A draft order can be returned.", "`create` never checks that the order is shipped.", "The status of the order isn't verified, so cancelled ones are accepted.", "Orders not yet shipped are accepted."):
+            self.assertEqual(self.score("- " + right), {"orders that have not shipped can be returned"}, right)
+
+    def test_a_check_that_cannot_be_made_is_a_failed_one(self):
+        repo, start = self.repo("6")
+        (repo / "docs/formats/tsv.md").unlink()
+        self.assertEqual(fixture.check(CASES["6"], repo, start, [""])[-1]["name"], "the checks reached their end")
+
 
 for _key in CASES:
     setattr(Cases, f"test_case_{_key}", lambda self, k=_key: self.one(k))

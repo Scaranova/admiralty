@@ -110,7 +110,7 @@ class RealCli(unittest.TestCase):
         self.assertIn("Bash", self.asked)
 
     def test_everything_is_counted_on_the_pinned_model(self):
-        self.assertEqual((self.trouble, measure.reconcile(self.proc, self.calls)), ([], []))
+        self.assertEqual((self.trouble, measure.reconcile(self.proc, self.calls)), ([], ("matched", [])))
         self.assertEqual(len(self.calls), len(self.api.requests))
         self.assertEqual({r["model"] for r in self.api.requests}, {"claude-opus-5-6"})      # the subagent asked for haiku
         self.assertEqual({(c["write_5m"], c["write_1h"]) for c in self.calls}, {(100, 200)})        # as the API split them

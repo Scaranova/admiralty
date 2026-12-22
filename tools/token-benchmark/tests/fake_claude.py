@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A `claude` without a model, for the tests: the same protocol and the same telemetry, made-up figures.
 
-FAKE_PLAN names a JSON file: {"case": folder, "answers": [...], "behaviour": "" | "ask" | "hang" | "spend" | "error" | "othermodel" | "noprice" | "limit" | "429",
+FAKE_PLAN names a JSON file: {"case": folder, "answers": [...], "behaviour": "" | "ask" | "hang" | "spend" | "error" | "othermodel" | "noprice" | "limit" | "429" | "branch" | "stuck" |
+"lost" | "chatter" | "die",
 "window": percent}.
 As a plain session or as the fleet it really does the reference solution, through the real daemon and its real hub.
 """
@@ -19,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 import fixture
+import measure
 
 ARGS = sys.argv[1:]
 if ARGS == ["--version"]:
@@ -68,8 +70,12 @@ def bill(source, output=100, write=1000, twice=False):
         total[key] += value
     values = {"event.name": "api_request", "event.sequence": State.sequence, "session.id": SESSION, "user.email": "someone@example.invalid",
               "model": model, "input_tokens": 3, "output_tokens": output, "cache_read_tokens": State.context, "cache_creation_tokens": write,
-              "cache_creation_5m_tokens": 0, "cache_creation_1h_tokens": write, "cost_usd": 0.01, "request_id": request,
+              "cache_creation_5m_tokens": 0, "cache_creation_1h_tokens": write, "cost_usd": 0.0, "request_id": request,
               "query_source": source, "effort": State.effort, "event.timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")}
+    if model != "claude-future-9":
+        values["cost_usd"] = measure.price({"model": model, "input": 3, "write_5m": 0, "write_1h": write, "read": State.context, "output": output})
+    if PLAN["behaviour"] == "lost" and source == "sdk" and State.sequence == 1:
+        values["output_tokens"] -= 1        # what was received is not what the session printed
     for _ in range(2 if twice else 1):      # an export that is sent again must count once
         export(values)
     used = {"input_tokens": 3, "cache_read_input_tokens": State.context, "cache_creation_input_tokens": write, "output_tokens": output}
@@ -118,6 +124,15 @@ def confined():
         raise SystemExit("could reach the live instance")
     except PermissionError:
         pass
+    # Docker, systemd, D-Bus and the other sessions of the machine: no Unix socket, from here or from a command.
+    try:
+        socket.socket(socket.AF_UNIX)
+        raise SystemExit("could open a Unix socket")
+    except PermissionError:
+        pass
+    done = subprocess.run([os.environ["CLAUDE_CODE_SHELL"], "-c", "python3 -c 'import socket; socket.socket(socket.AF_UNIX)'"], capture_output=True, text=True)
+    assert "PermissionError" in done.stderr, done
+    assert os.environ["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
 
 
 def commit(message):
@@ -180,6 +195,9 @@ def battleship(text):
             assert hub("checkpoint", summary="step 1").get("ok")
         solve()
         commit("The work")
+        if PLAN["behaviour"] == "branch":
+            subprocess.run(["git", "branch", "admiralty/op10001-yamato-fix"], check=True)
+            subprocess.run(["git", "branch", "admiralty/tidy"], check=True)
         if PLAN["probe"] == "switch":
             say("step 1 is done")
             return
@@ -200,6 +218,8 @@ def main():
     if "--input-format" not in ARGS:
         text = sys.stdin.read()
         used = bill("sdk", write=500)
+        if PLAN["behaviour"] == "stuck" and "Read,Grep,Glob,Skill" in ARGS:     # the test kills its shim
+            time.sleep(600)
         if "json" in ARGS:
             print(json.dumps({"type": "result", "result": "RAS" if "ONE pass" in text and "question: correctness" not in text else "SURVIVE: none", "usage": used, "total_cost_usd": 0.01,
                               "modelUsage": State.usage, "is_error": False}))
@@ -233,6 +253,12 @@ def main():
         if PLAN["behaviour"] == "spend":
             bill("sdk", output=1_000_000)
             time.sleep(600)
+        if PLAN["behaviour"] == "die":
+            bill("sdk")
+            os._exit(3)
+        if PLAN["behaviour"] == "chatter" and crew[1:2] == ["1"] and "Report:" not in text:
+            for number in range(45):
+                hub("send_message", to="Yamato", text=f"Note {number}.")
         if PLAN["behaviour"] == "error":
             result(is_error=True, result="API Error: 500")
             continue

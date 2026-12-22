@@ -17,7 +17,7 @@ efficiency council's changes (`after`): tokens, API-equivalent cost, time, and w
     --model, --effort                              another pin than claude-opus-5-6 at medium
 
     python3 tests/test_cases.py                    the checks: fail untouched, pass on the reference solution (20 s)
-    python3 tests/test_harness.py                  all sides end to end with a fake claude, through the real daemon (45 s)
+    python3 tests/test_harness.py                  all sides end to end with a fake claude, through the real daemon (1 min)
     python3 tests/test_real_cli.py                 the installed claude against a local stand-in for the API; no token (5 s)
 
 The pilot is `suite --cases 1,2 --sides plain,before,after`, six runs. `after` has no commit in `builds.json` yet: it is set once the build has passed its review.
@@ -37,15 +37,19 @@ by a supervisor, `p2` a message without an effort that reaches a ship in the mid
 choice: under a pin nothing can change), `p3` two step reviews in a row. Their texts name a ship and a tool, which the six cases never
 do. Each run says whether its mechanism was met; a run where it was not is left out of the medians.
 
-**Plain** is `claude -p` in the user's own setup (settings, plugins, MCP servers), fed one message per turn. **A build** is `admiralty serve`
+**Plain** is `claude -p` in the user's own setup (settings, plugins, MCP servers), fed one message per turn. Only the claude.ai
+connectors are off, on every side: they act outside the machine. **A build** is `admiralty serve`
 from a clean export of a commit, never of a working copy; the harness does what the Admiral does at the page: posts the same text as
 an order, answers what reaches him, presses Merge.
 
 **Counting.** A shim named `claude`, first on the `PATH`, stands in front of every process any side starts; building checks that every launch
 in the source goes through the `PATH`. The shim turns on Claude Code's own telemetry towards a local collector: one event per API call,
 whoever made it (turn, subagent, compaction, helper), with its request id and the 5-minute and 1-hour cache writes apart. Events that are
-sent twice count once; a call is written down before it is priced. Each process's sum is compared with the running total it prints
-(`modelUsage`); a difference, a process without any call or a call without the split is shown by `run` and `report`. Nothing is taken from
+sent twice count once; a call is written down before it is priced. Each process's sum is held against the running total it prints
+(`modelUsage`), with one of three results: matched; differs, which makes the run invalid; cannot be checked, for a process that was
+killed or prints no total (`report` lists them, except the naming helper, which never prints one). A resumed session goes on from the
+total of its earlier process, and is compared so. The price is compared with Claude Code's own (`cost_usd`), and a difference shown.
+Nothing is taken from
 Admiralty's own token figures, which differ between builds. Only the figures of an event are stored, never its account fields.
 
 **What the calls were for.** Each call belongs to the turn during which it ended, and each turn to a purpose read from the message that
@@ -70,7 +74,8 @@ probe, and calls Claude Code makes for itself (whose telemetry `source` is no co
 choice, only the table's IDs.
 
 **Invalid runs**: a call on a model outside that plan, a model without a price, an event that could not be read, a claude process of an
-unknown kind. The first three stop the run at once. Invalid runs are listed with their reason and are in no figure.
+unknown kind, calls that differ from the total a process printed, a limit of the account, a stop by hand, a fault of the harness. The
+first three stop the run at once. Invalid runs are listed with their reason and are in no figure.
 
 **Stopping and going on.** Before each run `suite` reads the share used of the plan's 5-hour window and starts none from 85 %. It asks
 `claude -p /usage`, which asks the account and no model (checked against the stand-in API, and once with the real login: no turn, no
@@ -82,6 +87,15 @@ limit is also done again, and keeps counting as a failure.
 
 Comparisons use tokens and API-equivalent cost, never the share of the plan. A share that is quoted is "measured under the doubled usage
 valid until 3 January".
+
+**Every run leaves `run.json`**, from its first second on, also when the harness is killed: that one counts as invalid, with what it had
+spent. A check that cannot be made is a failed check. A session or daemon that dies has failed its run; a fault of the harness says
+nothing about the side, so it is invalid and stops the suite. A run in which Admiralty's own message limit held the ships back has the
+status `message limit`: it counts as not passed and is in no median.
+
+**First calls.** What the first call of a process reads from the prompt cache was put there by somebody else: an earlier process of the
+run, an earlier run, or a ship of the live fleet, whose prompt starts the same way. The report shows these reads for every side ("First
+of the run", ships after it, resumed ships, helpers). A build that starts warm where `plain` starts cold was favoured.
 
 **Never pooled**: runs that differ in model, effort, table, version of `claude`, or in the case's or fixture's files; builds that differ in
 commit, binary or switches get columns of their own.
@@ -139,11 +153,13 @@ model no longer throws the prompt cache away, which favours the builds.
 | The daemon | the same as `claude`, and the run's database and results |
 | The checks, which run code a model wrote | the repository and the temporary folder |
 
-The same confinement refuses connections to port 7341, signals to processes outside, and `sudo`. A command that writes elsewhere, plain
+The same confinement refuses connections to port 7341, signals to processes outside, `sudo`, and every Unix socket: Docker, systemd,
+D-Bus, the keyring and the other `claude` sessions of the machine are out of reach. Landlock does not cover those, a system call filter
+(seccomp) does. A job that needs a Unix socket would fail; no case does. A command that writes elsewhere, plain
 `/tmp` included, gets "Permission denied"; `TMPDIR` names a folder below `/tmp` that is removed after the run.
 
 It does not cover: reading (a session can read the disk, these files included; nothing points there, and `procs/*/stdout.log` would show
-it), the mode and times of files that exist, services behind a Unix socket, and the network apart from that port. It guards against
+it), the mode and times of files that exist, and the network apart from that port. It guards against
 mistakes, not against a program written to escape.
 
 **The instance** has its own port, database, UI and, through `HOME`, its own worktrees, review files and commands; the harness checks that the
@@ -160,7 +176,7 @@ cache, the processor.
   does not remove the effect. Cache writes use the lifetime each side chooses.
 - Other work on the machine or the account changes times. Run it when the fleet is quiet.
 - Few runs: the spread is shown because it is large. A difference inside it is not a result.
-- Reviews are scored by patterns, per finding. Read `answers.json` before quoting a score; invented bugs are not counted.
+- Cases 1 and 4 are scored by patterns, per sentence and per finding: an unusual wording can be missed. Read `answers.json` before quoting a score; invented bugs are not counted.
 - Case 5 ends far below Claude Code's own compaction threshold, so `plain` probably never compacts, while Admiralty compacts by its own rule.
 - `plain` runs without a terminal (`-p`). A person would also spend time reading and answering; no side shows it.
 - A subagent in the background counts for the turn during which it answers.

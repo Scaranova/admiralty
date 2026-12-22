@@ -87,7 +87,13 @@ def check(case: dict, repo: Path, start: str, answers: list[str]) -> list[dict]:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     run = checklib.Run(case["dir"], repo, start, answers + [""] * (len(case["turns"]) - len(answers)))
-    return [{"name": name, "ok": bool(ok), "detail": detail} for name, ok, detail in module.check(run)]
+    out = []
+    try:
+        for name, ok, detail in module.check(run):
+            out.append({"name": name, "ok": bool(ok), "detail": detail})
+    except Exception as error:      # such as a file the job removed: what cannot be checked is not right
+        out.append({"name": "the checks reached their end", "ok": False, "detail": repr(error)[:300]})
+    return out
 
 
 def passed(checks: list[dict]) -> bool:

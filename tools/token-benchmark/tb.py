@@ -20,10 +20,12 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
 import time
+import traceback
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +46,7 @@ SETTINGS = CONFIG / "settings.json"
 MODELS = {"fable": "claude-fable-5-2", "opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5"}
 WINDOW = 85     # percent of the plan's 5-hour window from which no run is started
 DOUBLED = "measured under the doubled usage valid until 3 January"
+KILLED = "the harness was killed, or the run is still under way"
 OWN_VARIABLES = {"ADMIRALTY_DB", "ADMIRALTY_ADDR", "ADMIRALTY_WORKDIR", "ADMIRALTY_UI"}
 
 
@@ -137,17 +140,26 @@ class Job:
         self.plan = {"pin": self.pin, "models": MODELS}
         self.quiet = options.quiet
         self.max_minutes, self.max_usd = options.minutes or case["max_minutes"], options.usd or case["max_usd"]
+        real = real_claude(options)
+        self.setting = setting_of(case, auto, options, version_of(real))
+        self.claude = real
         self.id = f"{datetime.now():%m%d-%H%M%S}-{case['name'].split('-')[0]}-{side}{'-auto' if auto else ''}"
         self.results, self.work, self.config = ROOT / "results" / self.id, ROOT / "work" / self.id, CONFIG
         # Under /tmp, like the temporary folder of any session: Admiralty's rules treat that place apart.
-        self.tmp = Path("/tmp") / f"tb-{self.id}-{os.getpid()}"
+        self.tag = f"{self.id}-{os.getpid()}"       # marks the run's processes; harnesses with another root run at the same time in the tests
+        self.tmp = Path("/tmp") / f"tb-{self.tag}"
         self.results.mkdir(parents=True)
+        self.started, self.broken = time.time(), []
+        self.limits, self.limit = measure.Limits(self.results), ""
+        self.collector = measure.Collector(self.results)
+        self.commit = ""
+        self.repo = self.work / f"stockroom-{self.id.lower()}"      # a name of its own: worktrees, session logs and memory are filed under it
+
+    def prepare(self) -> None:
+        case, build = self.case, self.build
         (self.work / "home").mkdir(parents=True)
         self.tmp.mkdir(mode=0o700)
-        # A folder name of its own: worktrees, session logs and Claude Code's memory are filed under it.
-        self.repo = self.work / f"stockroom-{self.id.lower()}"
         self.commit = fixture.make(case, self.repo)
-        self.collector = measure.Collector(self.results)
         self.bin = self.work / "bin"
         self.bin.mkdir()
         (self.work / "shell").mkdir()
@@ -155,11 +167,10 @@ class Job:
                                ("confine.py", self.work / "shell/confine.py")):
             shutil.copy(HERE / "lib" / source, target)
             target.chmod(0o755)
-        real = real_claude(options)
         open_to_all = [str(p) for p in (self.repo, self.work / "home", self.tmp)]
         restore = {k: os.environ[k] for k in ("HOME", "DBUS_SESSION_BUS_ADDRESS") if k in os.environ}
         conf = {
-            "claude": real, "procs": str(self.results / "procs"), "collector": self.collector.url, "pin": self.pin, "models": MODELS,
+            "claude": self.claude, "procs": str(self.results / "procs"), "collector": self.collector.url, "pin": self.pin, "models": MODELS,
             "restore": restore, "remove": [k for k in ("DBUS_SESSION_BUS_ADDRESS",) if k not in os.environ],
             "tmp": str(self.tmp), "shell": str(self.work / "shell/bash"), "network": build is None,
             "folders": [*open_to_all, str(CONFIG)],      # claude renews the login and writes its session logs there
@@ -167,11 +178,9 @@ class Job:
             "deny": self.denied()}
         for folder in (self.bin, self.work / "shell"):
             (folder / "shim.json").write_text(json.dumps(conf))
-        self.setting = setting_of(case, auto, options, version_of(real))
-        self.limits, self.limit = measure.Limits(self.results), ""
         # Started from a session of the live fleet, we carry its marks: neither side may see them.
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ADMIRALTY", "OTEL_", "STOCKROOM_", "TB_"))}
-        self.env |= {"PATH": f"{self.bin}:{os.environ['PATH']}", "TB_RUN": self.id, "TMPDIR": str(self.tmp)}
+        self.env |= {"PATH": f"{self.bin}:{os.environ['PATH']}", "TB_RUN": self.tag, "TMPDIR": str(self.tmp)}
         self.started = time.time()
 
     @staticmethod
@@ -207,41 +216,27 @@ class Job:
     def metas(self) -> list[dict]:
         return [json.loads(p.read_text()) for p in (self.results / "procs").glob("*/meta.json")]
 
-    def execute(self) -> dict:
-        side = sides.Fleet(self) if self.build else sides.Plain(self)
-        settings, answers, status, reason = digest(SETTINGS), [], "finished", ""
+    def step(self, what: str, call, otherwise):
+        """One step of the harness's own after the sessions have ended: its failure is noted and does not lose the others."""
         try:
-            side.start()
-            for number, text in enumerate(self.case["turns"], start=1):
-                answers.append(side.turn(text))
-                print(f"  turn {number}/{len(self.case['turns'])}: {side.turns[-1]['seconds']} s, "
-                      f"{self.collector.usd():.3f} USD so far", flush=True)
-        except sides.Stop as stop:
-            status, reason = stop.status, str(stop)
-        except KeyboardInterrupt:
-            status, reason = "error", "interrupted"
-        finally:
-            if hasattr(side, "process"):
-                side.stop()
-            swept = sides.sweep(self.id)
-            time.sleep(0.5)
-            self.collector.close()
-        calls = self.collector.calls
-        if self.limited():
-            status, reason = "rate limit", self.limit
-        checks = fixture.confined_check(self.case, self.repo, self.commit, answers, self.tmp)
-        (self.results / "answers.json").write_text(json.dumps(answers, indent=1, ensure_ascii=False))
-        (self.results / "result.patch").write_text(self.git("diff", "--no-ext-diff", "--no-textconv", self.commit) + "\n")
-        ending = side.finish()
-        figures = measure.summary(self.results, calls, self.plan)
-        shutil.rmtree(self.tmp, ignore_errors=True)
+            return call()
+        except Exception as error:
+            self.broken.append(f"{what}: {error!r}"[:300])
+            return otherwise
+
+    def record(self, side, status: str, reason: str, settings: str, answers: list, checks: list, swept: int, ending: dict) -> dict:
+        figures = self.step("the figures", lambda: measure.summary(self.results, self.collector.calls, self.plan), None) or measure.summary(self.results / "none", [], self.plan)
         invalid = [f"cut by a limit of the account: {self.limit}"] if self.limit else []
+        invalid += [f"the harness failed: {b}" for b in self.broken]
+        invalid += [reason] if status == "interrupted" else []
         invalid += list(dict.fromkeys(self.collector.trouble)) + [f"a model outside the plan: {u}" for u in figures["unplanned"]]
+        invalid += [f"the calls received differ from what {p} printed: {'; '.join(d)}" for p, d in figures["differences"].items()]
         if "other" in figures["kinds"] or "unknown process" in figures["kinds"]:
             invalid.append("a claude process of an unknown kind")
         record = {
-            "id": self.id, "limit": self.limit, "case": self.case["name"], "probe_of": self.case.get("probe"), "side": self.side, "build": self.build, "invalid": invalid, "status": status, "reason": reason,
-            "passed": status == "finished" and not invalid and fixture.passed(checks), "checks": checks,
+            "id": self.id, "tag": self.tag, "limit": self.limit, "broken": self.broken, "case": self.case["name"], "probe_of": self.case.get("probe"), "side": self.side,
+            "build": self.build, "invalid": invalid, "status": status, "reason": reason,
+            "passed": status == "finished" and not invalid and len(answers) == len(self.case["turns"]) and fixture.passed(checks), "checks": checks,
             "seconds": round(sum(t["seconds"] for t in side.turns), 1), "elapsed": round(time.time() - self.started, 1),
             "turns": side.turns, "setting": self.setting,
             "prices": {k: measure.PRICES[k] for k in ("source", "read_on")}, "permissions": side.permissions, "questions": side.replies,
@@ -250,8 +245,52 @@ class Job:
         }
         if self.build:
             record |= {"merges": getattr(side, "merges", []), "uncommitted": getattr(side, "leftovers", []), "orders_left_open": getattr(side, "stalled", 0)}
-        (self.results / "run.json").write_text(json.dumps(record, indent=1, ensure_ascii=False))
+        # In one move: never half a record.
+        temporary = self.results / "run.json.tmp"
+        temporary.write_text(json.dumps(record, indent=1, ensure_ascii=False))
+        temporary.replace(self.results / "run.json")
         return record
+
+    def execute(self) -> dict:
+        side = sides.Fleet(self) if self.build else sides.Plain(self)
+        settings, answers, status, reason, swept = digest(SETTINGS), [], "finished", "", 0
+        nothing = sides.Side.finish(side) | {"mechanisms": {}, "model_changes_inside_orders": 0}
+        # First of all, what stands if the harness itself is killed outright: no code runs then.
+        self.record(side, "interrupted", KILLED, settings, [], [], 0, nothing)
+        try:
+            self.prepare()
+            side.start()
+            for number, text in enumerate(self.case["turns"], start=1):
+                answers.append(side.turn(text))
+                print(f"  turn {number}/{len(self.case['turns'])}: {side.turns[-1]['seconds']} s, "
+                      f"{self.collector.usd():.3f} USD so far", flush=True)
+            if side.capped:
+                status, reason = "message limit", side.capped
+        except sides.Stop as stop:
+            status, reason = stop.status, str(stop)
+        except KeyboardInterrupt:
+            status, reason = "interrupted", "stopped by hand"
+        except Exception as error:
+            status, reason = "error", repr(error)[:300]
+            (self.results / "error.txt").write_text(traceback.format_exc())
+            # A side that died under our hands has failed; anything else is a fault of ours and says nothing of the side.
+            time.sleep(0.3)
+            if not (isinstance(error, OSError) and hasattr(side, "process") and side.process.poll() is not None):
+                self.broken.append(reason)
+        if hasattr(side, "process"):
+            self.step("stopping the side", side.stop, None)
+        swept = self.step("stopping what was left", lambda: sides.sweep(self.tag), 0)
+        time.sleep(0.5)
+        self.step("the collector", self.collector.close, None)
+        if self.step("looking for a limit", self.limited, ""):
+            status, reason = "rate limit", self.limit
+        self.step("the answers", lambda: (self.results / "answers.json").write_text(json.dumps(answers, indent=1, ensure_ascii=False)), None)
+        checks = self.step("the checks", lambda: fixture.confined_check(self.case, self.repo, self.commit, answers, self.tmp), []) if self.commit else []
+        if self.commit:
+            self.step("the patch", lambda: (self.results / "result.patch").write_text(self.git("diff", "--no-ext-diff", "--no-textconv", self.commit) + "\n"), None)
+        ending = nothing | self.step("the side's own record", side.finish, {})
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        return self.record(side, status, reason, settings, answers, checks, swept, ending)
 
 
 def one(case: dict, side: str, auto: bool, options, build: dict | None) -> dict:
@@ -264,6 +303,12 @@ def one(case: dict, side: str, auto: bool, options, build: dict | None) -> dict:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit("a run is under way: two at once would disturb each other's times")
+        # A stop request from the system ends a run as Ctrl-C does: with its record.
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+        signal.signal(signal.SIGHUP, signal.default_int_handler)
+        for old in records():       # a run whose harness was killed may have left a session that spends on
+            if old["reason"] == KILLED and (left := sides.sweep(old["tag"])):
+                print(f"stopped {left} processes left by {old['id']}")
         job = Job(case, side, auto, options, build)
         print(f"{job.id}: {case['title']}, {build['label'] if build else side}{' (free model choice)' if auto else ''}", flush=True)
         record = job.execute()
@@ -273,6 +318,7 @@ def one(case: dict, side: str, auto: bool, options, build: dict | None) -> dict:
         if not check["ok"]:
             print(f"  - {check['name']}: {check['detail']}")
     for name, value in (("INVALID", record["invalid"]), ("figures that differ", record["differences"]), ("processes without any call", record["processes_without_calls"]),
+                        ("not all calls can be checked", unusual(record)), ("price differs", price_differs(record)),
                         ("calls without cache split", record["unsplit_calls"]), ("notes", record["notes"])):
         if value:
             print(f"  ! {name}: {value}")
@@ -377,13 +423,21 @@ def suite(options) -> int:
         if not stop:
             record = one(item["case"], item["side"], item["auto"], options, made.get(item["side"]))
             stop = record["limit"] and f"{record['id']} met a limit: {record['limit']}. It is marked invalid and will be done again"
+            if not stop and (record["broken"] or record["status"] == "interrupted"):
+                stop = f"{record['id']} says nothing about its side: {record['invalid'][0]}. It will be done again"
         if stop:
-            raise SystemExit(f"Stopped: {stop}.\n{len(left) - number} runs left. To go on after the window resets, the same command again:\n  {shlex.join(sys.argv)}")
+            raise SystemExit(f"Stopped: {stop}.\n{len(left) - number} runs left. To go on (after a limit: once the window resets), the same command again:\n  {shlex.join(sys.argv)}")
     return 0
 
 
 def records() -> list[dict]:
-    return [json.loads(p.read_text()) for p in sorted((ROOT / "results").glob("*/run.json"))]
+    found = []
+    for path in sorted((ROOT / "results").glob("*/run.json")):
+        record = json.loads(path.read_text())
+        if record["reason"] == KILLED:      # what it had spent by then is in its other files
+            record |= measure.summary(path.parent, measure.load(path.parent), {"pin": None, "models": MODELS})
+        found.append(record)
+    return found
 
 
 def spread(values: list[float], digits: int = 0) -> str:
@@ -453,13 +507,40 @@ def case_tables(title: str, runs: list[dict]) -> list[str]:
         rows = [[key, c[1], *(spread([r[field].get(key, zero)[k] for r in rs], 3 if k == "usd" else 0) for k in ("calls", *measure.TOKENS, "usd"))]
                 for key in sorted({k for rs in counted.values() for r in rs for k in r[field]}) for c, rs in counted.items() if rs]
         out += table([what, "Side", "API calls", "Fresh input", "Writes 5 min", "Writes 1 h", "Cache reads", "Output", "USD"], rows, 2) if rows else []
-    return out
+    return out + first_table(counted)
+
+
+def unusual(r: dict) -> list[str]:
+    """Processes whose calls could not all be held against a total of their own; the naming helper never prints one."""
+    return [f"{p} ({': '.join(why)})" for p, why in r["unchecked"].items() if why[0] != "name"]
+
+
+def price_differs(r: dict) -> str:
+    """Our price against the one Claude Code gives: another speed, a fee per search or a new list price would show here."""
+    ours, theirs = r["total"]["usd"], r["claude_usd"]
+    return f"{ours:.4f} USD here, {theirs:.4f} by Claude Code" if abs(ours - theirs) > max(0.0005, 0.005 * ours) else ""
+
+
+def first_table(counted: dict) -> list[str]:
+    """What the first call of each process found in the prompt cache, by kind of process."""
+    rows = []
+    for what, wanted in (("First of the run", lambda i, f: i == 0), ("Ships after it", lambda i, f: i and f["kind"] == "ship" and not f["resumed"]),
+                         ("Ships resumed", lambda i, f: i and f["kind"] == "ship" and f["resumed"]), ("Helpers", lambda i, f: i and f["kind"] != "ship")):
+        for column, rs in counted.items():
+            # The naming helper may answer before the first ship: the first conversation is what counts.
+            lists = [sorted(r["first_calls"], key=lambda f: f["kind"] not in ("ship", "session")) for r in rs]
+            calls = [f for some in lists for i, f in enumerate(some) if wanted(i, f)]
+            if calls:
+                rows.append([what, column[1], str(len(calls)), str(sum(f["read"] > 0 for f in calls)),
+                             *(spread([f[k] for f in calls]) for k in ("read", "write"))])
+    return table(["First call of a process", "Side", "Processes", "with cache reads", "Cache reads", "Cache writes"], rows, 2) if rows else []
 
 
 def marks_of(r: dict) -> list[str]:
     marks = [f"{r['status']}: {r['reason']}"] if r["status"] != "finished" else []
     marks += [c["name"] + (f" ({c['detail']})" if c["detail"] else "") for c in r["checks"] if not c["ok"] and not c["name"].startswith("(info)")]
     marks += [f"{k}: {r[k]}" for k in ("differences", "processes_without_calls", "unsplit_calls", "api_errors", "notes", "uncommitted", "orders_left_open") if r.get(k)]
+    marks += [f"{name}: {value}" for name, value in (("not all calls can be checked", unusual(r)), ("price differs", price_differs(r))) if value]
     marks += [f"merge refused: {m['branch']}" for m in r.get("merges", []) if not m["ok"]]
     if r["setting"]["effort"] != "free choice" and (odd := [e for e in r["efforts"] if "haiku" not in e and not e.endswith(f" {r['setting']['effort']}")]):
         marks.append(f"another effort than the pin: {odd}")
@@ -515,6 +596,7 @@ def show(options) -> int:
     head = f"{'at':12} {'model':18} {'source':22} {'purpose':12} {'effort':7}" + "".join(f"{k:>9}" for k in measure.TOKENS) + f"{'USD':>10}"
     procs = measure.processes(folder)
     measure.name_purposes(procs)
+    states = measure.reconciled(procs, calls)
     for proc in procs:
         mine = [c for c in calls if c["proc"] == proc["proc"]]
         print(f"\n{proc['kind']}{'' if proc['ship'] is None else ' ' + str(proc['ship'])}  {proc['proc']}  results {proc['results']}, "
@@ -526,7 +608,9 @@ def show(options) -> int:
         print(f"{'sum':75}" + "".join(f"{t[k]:9}" for k in measure.TOKENS) + f"{t['usd']:10.5f}")
         print("printed by the process itself: " + (json.dumps({m: [u.get(k) for k in ('inputTokens', 'cacheCreationInputTokens', 'cacheReadInputTokens', 'outputTokens', 'costUSD')]
                                                               for m, u in proc["own"].items()}) if proc["own"] else "nothing")
-              + ("  DIFFERS: " + "; ".join(measure.reconcile(proc, mine)) if measure.reconcile(proc, mine) else ""))
+              + "  -> " + ": ".join([states[proc["proc"]][0], *states[proc["proc"]][1]]))
+    print("\nfirst call of each process: " + ("; ".join(f"{f['kind']}{'' if f['ship'] is None else ' ' + str(f['ship'])} {f['read']} read, {f['write']} written"
+                                                      for f in record["first_calls"]) or "none"))
     print(f"\ntask {record['total']}\nprobe {record['probe']}\nby Claude Code's own price list {record['claude_usd']} USD")
     return 0
 

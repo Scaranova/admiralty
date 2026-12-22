@@ -107,18 +107,56 @@ def facts(answer: str, wanted: dict[str, list[str]]):
         yield name, all(re.search(p, answer, re.I) for p in patterns), ""
 
 
+def sentences(answer: str) -> list[str]:
+    """The answer in its smallest pieces: a sentence, a list item, a row of a table."""
+    out = []
+    for block in re.split(r"\n\s*\n|\n(?=\s*(?:[-*|]|\d+[.)]|#{1,6}) *\S)", answer):
+        out += re.split(r"(?<=[.!?;:])[*_`)]*\s+(?=[*_`(\"]*[A-Z\d])", " ".join(block.split())) if not block.lstrip().startswith("|") else [block]
+    return [s for s in out if s.strip()]
+
+
+def says(answer: str, patterns: list[str], never: str = "") -> bool:
+    """One sentence carries every pattern, and none says the contrary."""
+    said = sentences(answer)
+    return any(all(re.search(p, s, re.I) for p in patterns) for s in said) and not (never and any(re.search(never, s, re.I) for s in said))
+
+
+NUMBERED = r"(?:Bug |Finding |Issue |Problem )?#?[A-Z]?\d+\s*[.):\u2013\u2014-]"
+FIELD = re.compile(r"\s*(?:[-*]|\d+[.)]) +[*_]*(files?|functions?|where|locations?|lines?|what|problems?|issues?|impact|why|(suggested |proposed )?fix(es)?|effects?|details?|"
+                   r"consequences?|how|severity|results?|examples?|causes?|bug|expected|actual|spec|docs?|evidence|code)\b[^:\n]{0,30}:", re.I)
+ALL_CLEAR = re.compile(r"\b(?:is|are|looks?|seems?|works?|handled|done) (?:all |also |already )?(?:fine|correct(?:ly)?|ok(?:ay)?|right|good|as documented|as specified|properly)\b|"
+                       r"\bcorrectly \w+ed\b|\bno (?:bugs?|problems?|issues?)\b", re.I)
+
+
+def _items(text: str) -> list[str]:
+    """A section cut at its finest top-level mark, unless its items are the fields of a single finding."""
+    for mark in (r"^ {0,3}(?:[-*] +)?(?:\*\*)?" + NUMBERED, r"^ {0,3}\|", r"^ ?[-*] +", r"^\*\*"):
+        starts = [m.start() for m in re.finditer(mark, text, re.M)]
+        if len(starts) >= 2:
+            parts = [text[a:b] for a, b in zip(starts, starts[1:] + [len(text)])]
+            return [text] if sum(bool(FIELD.match(p)) for p in parts) * 2 >= len(parts) else [text[:starts[0]], *parts]
+    return []
+
+
 def findings(answer: str) -> list[str]:
-    """A review cut into its findings, by the first kind of mark it uses at least three times."""
-    for mark in (r"^ ?(?:#{1,6} *|\*\*|[-*] +(?:\*\*)?)?(?:Bug |Finding )?#?\d+[.):]", r"^#{1,6} ", r"^\|", r"^[-*] ", r"^\*\*"):
-        starts = [m.start() for m in re.finditer(mark, answer, re.M)]
-        if len(starts) >= 3:
-            return [answer[a:b] for a, b in zip(starts, starts[1:] + [len(answer)])]
-    return re.split(r"\n\s*\n", answer)
+    """A review cut into its findings. A numbered heading holds one; below any other heading each item is one, so that
+    words of different bugs never add up."""
+    starts = [0, *(m.start() for m in re.finditer(r"^(?:#{1,6} |\*\*[^*\n]+\*\*:?\s*$)", answer, re.M) if m.start())]
+    out = []
+    for a, b in zip(starts, starts[1:] + [len(answer)]):
+        section = answer[a:b]
+        if re.match(r"(?:#{1,6} +)?(?:\*\*)?`?" + NUMBERED, section) and section.startswith(("#", "**")):
+            out.append(section)
+        else:
+            heading = section.startswith(("#", "**"))
+            out += _items(section) or ([section] if heading else re.split(r"\n\s*\n", section))
+    return out
 
 
 def near(answer: str, patterns: list[str]) -> bool:
-    """One finding carries every pattern."""
-    return any(all(re.search(p, part, re.I | re.S) for p in patterns) for part in findings(answer))
+    """One finding carries every pattern, sentences that find something in order left out."""
+    parts = (" ".join(s for s in sentences(part) if not ALL_CLEAR.search(s)) for part in findings(answer))
+    return any(all(re.search(p, part, re.I | re.S) for p in patterns) for part in parts)
 
 
 def library():

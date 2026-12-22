@@ -4,9 +4,13 @@ import concurrent.futures
 import json
 import os
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import urllib.request
 from pathlib import Path
@@ -34,12 +38,25 @@ def go(key, side, behaviour="", *more):
     (root / "plan.json").write_text(json.dumps({"case": str(case["dir"]), "answers": fixture.solution_answers(case), "behaviour": behaviour, "work": work, "probe": case.get("probe")}))
     if side != "plain":
         (root / "build").symlink_to(REAL_ROOT / "build")
+    if behaviour == "stuck":
+        threading.Thread(target=kill_helpers, args=(root,), daemon=True).start()
     done = subprocess.run([sys.executable, str(HERE.parent / "tb.py"), "run", key, side, "--claude", str(HERE / "fake_claude.py"), "--quiet", "1.5", *more],
                           env=os.environ | {"TB_ROOT": str(root), "FAKE_PLAN": str(root / "plan.json")}, capture_output=True, text=True, timeout=60)
     found = list((root / "results").glob("*/run.json"))
     if not found:
         raise AssertionError(done.stdout + done.stderr)
     return done.returncode, json.loads(found[0].read_text()), found[0].parent, done.stdout + done.stderr
+
+
+def kill_helpers(root):
+    """What the daemon's timeout does to a review process: the shim is killed outright and cannot note its end."""
+    limit, done = time.time() + 45, set()
+    while time.time() < limit:
+        for path in root.glob("results/*/procs/*/meta.json"):
+            if path not in done and json.loads(path.read_text())["kind"] == "one-shot" and (path.parent / "stdin.log").exists():
+                done.add(path)
+                os.kill(int(path.parent.name.rpartition("-")[2]), signal.SIGKILL)
+        time.sleep(0.1)
 
 
 # All at once: each has its own root, port, database and collector.
@@ -50,6 +67,8 @@ PLANS = {
     "Aask": ("1", "plain", "ask"), "Bask": ("1", "before", "ask"),
     "Ahang": ("1", "plain", "hang", "--minutes", "0.1"), "Bhang": ("1", "before", "hang", "--minutes", "0.1"),
     "Aspend": ("1", "plain", "spend"), "Bspend": ("1", "before", "spend"), "Aerror": ("1", "plain", "error"), "Berror": ("1", "before", "error"),
+    "Bbranch": ("2", "before", "branch"), "Bstuck": ("2", "before", "stuck", "--minutes", "0.6"), "Bchatter": ("2", "before", "chatter"),
+    "Alost": ("1", "plain", "lost"), "Blost": ("1", "before", "lost"), "Adie": ("1", "plain", "die"),
     "Aother": ("1", "plain", "othermodel"), "Bother": ("1", "before", "othermodel"), "Anoprice": ("1", "plain", "noprice"),
 }
 
@@ -140,7 +159,7 @@ class Runs(unittest.TestCase):
             for name, status in (("hang", "time limit"), ("spend", "spend limit"), ("error", "error")):
                 record, folder = self.run_of(side + name)
                 self.assertEqual((record["status"], record["passed"]), (status, False), record["reason"])
-                self.assertEqual(sides.tagged(record["id"]), [])
+                self.assertEqual(sides.tagged(record["tag"]), [])
         self.assertGreater(self.run_of("Bspend")[0]["total"]["usd"], 15)
 
     def test_turns_are_divided_by_what_they_were_for(self):
@@ -169,6 +188,38 @@ class Runs(unittest.TestCase):
             self.assertIn(words, record["invalid"][0])
             self.same_calls(folder)     # kept all the same
 
+    def test_a_branch_of_no_ship_is_skipped_and_noted(self):
+        record, _ = self.good("Bbranch")
+        self.assertEqual([m["branch"].rpartition("-")[2] for m in record["merges"]], ["yamato"])
+        self.assertEqual([n.split()[-1] for n in record["notes"]], ["admiralty/op10001-yamato-fix"])
+
+    def test_a_helper_that_was_killed_does_not_hold_the_run(self):
+        record, folder = self.run_of("Bstuck")
+        self.assertEqual((record["status"], record["passed"], record["invalid"]), ("finished", True, []), record["reason"])
+        self.assertTrue([p for p in measure.processes(folder) if p["kind"] == "one-shot" and p["end"] is None])
+        self.assertTrue(any(why[0] == "one-shot" for why in record["unchecked"].values()))      # and it says so
+
+    def test_a_run_held_back_by_the_message_limit_is_not_an_ordinary_one(self):
+        record, _ = self.run_of("Bchatter")
+        self.assertEqual((record["status"], record["passed"]), ("message limit", False), record["reason"])
+
+    def test_figures_that_differ_make_the_run_invalid(self):
+        for name in ("Alost", "Blost"):
+            record, _ = self.run_of(name)
+            self.assertTrue(record["differences"])
+            self.assertIn("differ from what", record["invalid"][0])
+
+    def test_a_session_that_dies_leaves_its_record(self):
+        record, folder = self.run_of("Adie")
+        self.assertEqual((record["status"], record["passed"], record["broken"], record["total"]["calls"]), ("error", False, [], 1))
+        self.assertEqual([why[1] for why in record["unchecked"].values()], ["ended without a total"])
+
+    def test_the_first_call_of_each_process_is_recorded(self):
+        for name, count in (("A2", 1), ("B2", 8)):
+            record, _ = self.good(name)
+            self.assertEqual((len(record["first_calls"]), record["processes"]), (count, count))
+            self.assertAlmostEqual(record["claude_usd"], record["total"]["usd"], 5)
+
     def test_the_build_and_its_switches_are_recorded_and_reach_it(self):
         record, folder = self.good("Bswitch")
         self.assertEqual((record["build"]["label"], record["build"]["switches"]), ("after 3e5c143 +TEST_SWITCH", {"ADMIRALTY_TEST_SWITCH": "1"}))
@@ -188,6 +239,8 @@ class Runs(unittest.TestCase):
         self.assertNotIn("DIFFERS", shown)
         table = subprocess.run([sys.executable, str(HERE.parent / "tb.py"), "report"], env=env, capture_output=True, text=True, check=True).stdout
         self.assertIn("| Passed | 1/1 |", table)
+        self.assertIn("| First of the run | before 3e5c143 | 1 | 0 | 0 | 1,000 |", table)
+        self.assertIn("matched", shown)
 
 
 class Suite(unittest.TestCase):
@@ -246,6 +299,38 @@ class Suite(unittest.TestCase):
         self.assertEqual(self.suite("--yes", "--window-checked", "--runs", "2", sides="plain", window=None)[0], 0)
         self.assertEqual(len(self.records()), 2)
 
+    def test_a_harness_killed_outright_leaves_a_record_and_no_process(self):
+        (self.root / "plan.json").write_text(json.dumps({"case": str(fixture.cases()["1"]["dir"]), "answers": [""], "behaviour": "spend", "work": False, "probe": None}))
+        run = lambda side: subprocess.Popen([sys.executable, str(HERE.parent / "tb.py"), "run", "1", side, "--claude", str(HERE / "fake_claude.py"), "--usd", "100"],
+                                            env=os.environ | {"TB_ROOT": str(self.root), "FAKE_PLAN": str(self.root / "plan.json")}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for side, sign, reason in (("before", signal.SIGKILL, tb.KILLED), ("plain", signal.SIGTERM, "stopped by hand")):
+            process = run(side)
+            limit = time.time() + 30
+            while time.time() < limit and not any(p.read_text() for p in (self.root / "results").glob(f"*-{side}/calls.jsonl")):
+                time.sleep(0.1)
+            process.send_signal(sign)
+            process.wait(40)
+            record = next(r for r in self.records() if r["side"] == side)
+            self.assertEqual((record["status"], record["reason"], bool(record["invalid"])), ("interrupted", reason, True))
+            limit = time.time() + 15
+            while time.time() < limit and any(b"serve" in Path(f"/proc/{p}/cmdline").read_bytes() for p in sides.tagged(record["tag"])):
+                time.sleep(0.1)
+            self.assertFalse([p for p in sides.tagged(record["tag"]) if b"serve" in Path(f"/proc/{p}/cmdline").read_bytes()])
+            sides.sweep(record["tag"])
+        shown = subprocess.run([sys.executable, str(HERE.parent / "tb.py"), "report"], env=os.environ | {"TB_ROOT": str(self.root)}, capture_output=True, text=True, check=True).stdout
+        self.assertIn("(20.", shown.replace("USD): " + tb.KILLED, "", 0))       # what the killed one had spent is still told
+
+    def test_a_fault_of_the_harness_leaves_a_record_and_stops_the_suite(self):
+        blamed = "import sys; sys.path.insert(0, %r); sys.path.insert(0, %r); import tb, sides, fixture\n" % (str(HERE.parent), str(HERE.parent / "lib"))
+        for number, fault in enumerate(("sides.Plain.turn = lambda *_: {}['x']", "fixture.confined_check = lambda *_: 1 / 0", "fixture.make = lambda *_: 1 / 0"), 1):
+            (self.root / "plan.json").write_text(json.dumps({"case": str(fixture.cases()["1"]["dir"]), "answers": ["x"], "behaviour": "", "work": False, "probe": None}))
+            done = subprocess.run([sys.executable, "-c", blamed + fault + "\nsys.argv[0] = 'tb.py'; sys.exit(tb.main())", "suite", "--cases", "1", "--sides", "plain", "--runs", "3",
+                                   "--claude", str(HERE / "fake_claude.py"), "--quiet", "1", "--yes"],
+                                  env=os.environ | {"TB_ROOT": str(self.root), "FAKE_PLAN": str(self.root / "plan.json")}, capture_output=True, text=True, timeout=60)
+            self.assertIn("says nothing about its side", done.stderr, done.stdout)
+            self.assertEqual(len(self.records()), number)
+            self.assertIn("the harness failed", self.records()[-1]["invalid"][0])
+
     def test_only_a_run_of_the_same_kind_is_skipped(self):
         case, setting = fixture.cases()["1"], {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest"}
         build = {"commit": "abc", "sha256": "x", "switches": {}}
@@ -267,7 +352,8 @@ class Tables(unittest.TestCase):
         tokens = {**dict.fromkeys(measure.TOKENS, 10), "calls": 3, "usd": usd}
         return {"id": f"{side}-{usd}", "case": "2-bugfix", "side": side, "build": build, "probe_of": None, "invalid": [], "status": "finished", "reason": "",
                 "passed": True, "seconds": 60, "agent_turns": 1, "ships": 0, "processes": 1, "compactions": 0, "shell_commands": 1, "checks": [], "efforts": [],
-                "total": tokens, "models": {"claude-opus-5-6": tokens}, "purposes": {"work": tokens}, "probe": tokens, "settings_untouched": True,
+                "total": tokens, "models": {"claude-opus-5-6": tokens}, "purposes": {"work": tokens}, "probe": tokens, "unchecked": {}, "claude_usd": usd,
+                "first_calls": [{"kind": "session" if side == "plain" else "ship", "ship": None, "resumed": False, "read": 0 if side == "plain" else 900, "write": 50}], "settings_untouched": True,
                 "requests": {"total": 1, "by_ships": 1, "by_user": 0, "refused": 0},
                 "setting": {"model": "claude-opus-5-6", "effort": "medium", "models": {}, "claude": "2.1", "case": "x"}} | more
 
@@ -297,6 +383,15 @@ class Tables(unittest.TestCase):
         text = tb.tables([*self.three(), *probes])
         self.assertIn("| Mechanism met (switch) | 1/2 |", text)
         self.assertIn("| USD | 5.000 |", text)
+
+    def test_warm_first_calls_are_shown_for_every_side(self):
+        text = tb.tables(self.three())
+        for row in ("| First of the run | plain | 3 | 0 | 0 (0-0) | 50 (50-50) |", "| First of the run | after abc | 3 | 3 | 900 (900-900) | 50 (50-50) |"):
+            self.assertIn(row, text)
+
+    def test_a_price_unlike_claudes_own_is_shown(self):
+        self.assertIn("price differs", tb.tables([self.record("plain", 1.0, claude_usd=2.0)]))
+        self.assertNotIn("price differs", tb.tables([self.record("plain", 1.0)]))
 
 
 class Counting(unittest.TestCase):
@@ -364,10 +459,41 @@ class Counting(unittest.TestCase):
         self.assertAlmostEqual(measure.price(self.call(read=100_000)), 0.001)
         self.assertAlmostEqual(measure.price(self.call(read=100_001)), 100_001 * 0.05 / 1e6)
 
-    def test_a_lost_call_is_seen(self):
-        proc = {"own": {"claude-opus-5-6": {"inputTokens": 5, "outputTokens": 7, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}}}
-        self.assertEqual(measure.reconcile(proc, [{"model": "claude-opus-5-6", "input": 5, "output": 3, "read": 0, "write": 0}]),
-                         ["claude-opus-5-6 output: 3 received, 7 printed"])
+    def proc(self, output=7, **more):
+        use = {"inputTokens": 5, "outputTokens": output, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}
+        return {"proc": "p", "kind": "ship", "end": 1.0, "own_at": 10.0, "own": {"claude-opus-5-6": use} if output else {}} | more
+
+    def test_calls_against_the_printed_total(self):
+        at = lambda second, output, input=0: {"model": "claude-opus-5-6", "input": input, "output": output, "read": 0, "write": 0, "at": f"1970-01-01T00:00:{second:02}Z"}
+        state = lambda *given: measure.reconcile(*given)[0]
+        self.assertEqual(measure.reconcile(self.proc(), [at(5, 3, 5)]), ("differs", ["claude-opus-5-6 output: 3 received, 7 printed"]))
+        self.assertEqual(state(self.proc(), [at(5, 7, 5)]), "matched")
+        self.assertEqual(state(self.proc(), []), "differs")
+        # Killed in the middle of a turn: the calls of that turn have no total; what came before must still agree.
+        self.assertEqual(state(self.proc(), [at(5, 7, 5), at(12, 9)]), "cannot be checked")
+        self.assertEqual(state(self.proc(), [at(5, 6, 5), at(12, 9)]), "differs")
+        self.assertEqual(state(self.proc(0), [at(5, 7, 5)]), "cannot be checked")
+        # Resumed: the total goes on from the session's earlier process.
+        before = [(self.proc(4), [at(2, 4, 5)])]
+        self.assertEqual(state(self.proc(), [at(8, 3)], before), "matched")
+        self.assertEqual(state(self.proc(), [at(8, 2)], before), "differs")
+
+    def test_distinct_calls_are_not_taken_for_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            collector = measure.Collector(Path(folder))
+            for request in ("a", "b", "b"):
+                collector.keep("api_request", "p", {"model": "claude-opus-5-6", "request_id": request})
+            collector.close()
+            self.assertEqual(len(collector.calls), 2)
+
+    def test_no_way_out_through_a_unix_socket(self):
+        with tempfile.TemporaryDirectory() as folder, socket.socket(socket.AF_UNIX) as server:
+            server.bind(f"{folder}/s")
+            server.listen()
+            code = f"import socket; socket.socketpair(); socket.socket(); print('so far', flush=True); socket.socket(socket.AF_UNIX).connect({folder + '/s'!r})"
+            self.assertEqual(subprocess.run([sys.executable, "-c", code]).returncode, 0)
+            done = subprocess.run([sys.executable, "-I", str(HERE.parent / "lib/confine.py"), folder, "--", sys.executable, "-c", code], capture_output=True, text=True)
+            self.assertEqual((done.stdout, "PermissionError" in done.stderr), ("so far\n", True))
 
     def test_only_the_daemons_commands_are_rewritten(self):
         line = lambda text: json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}).encode() + b"\n"

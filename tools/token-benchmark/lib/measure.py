@@ -77,7 +77,7 @@ class Collector:
             if key in values:
                 call[name] = float(values[key]) if name in NUMBERS else values[key]
         # An export that is sent again carries the same events.
-        key = (proc, call.get("session"), call.get("sequence"), event)
+        key = (proc, call.get("session"), call.get("sequence"), call.get("request"), event)
         with self.lock:
             if key in self.seen:
                 return
@@ -113,7 +113,12 @@ class Collector:
 
 def load(folder: Path) -> list[dict]:
     """The calls of a past run, priced again."""
-    calls = [json.loads(line) for line in (folder / "calls.jsonl").read_text().splitlines()]
+    calls = []
+    for line in (folder / "calls.jsonl").read_text().splitlines():
+        try:
+            calls.append(json.loads(line))
+        except ValueError:
+            continue        # cut short by a kill
     for call in calls:
         try:
             call["usd"] = price(call)
@@ -182,9 +187,11 @@ def processes(folder: Path) -> list[dict]:
     for meta in sorted((folder / "procs").glob("*/meta.json")):
         proc = json.loads(meta.read_text())
         proc["results"], proc["own"], proc["compactions"], proc["commands"], proc["texts"] = 0, {}, 0, set(), []
+        proc["own_at"], proc["session"] = 0.0, None
         proc["turns"] = [{"at": at, "text": "\n".join(c.get("text", "") for c in event["message"]["content"] if isinstance(c, dict))}
                          for at, event in _log(meta.parent / "stdin.log") if event.get("type") == "user"]
         for at, event in _log(meta.parent / "stdout.log"):
+            proc["session"] = event.get("session_id") or proc["session"]
             if event.get("type") == "assistant":
                 for part in event["message"]["content"]:
                     if part.get("type") == "tool_use" and part["name"] == "Bash":
@@ -193,7 +200,8 @@ def processes(folder: Path) -> list[dict]:
                         proc["texts"].append((at, part["text"].strip()))
             if event.get("type") == "result":
                 proc["results"] += 1
-                proc["own"] = event.get("modelUsage") or proc["own"]     # a running total: the last one holds
+                if event.get("modelUsage"):
+                    proc["own"], proc["own_at"] = event["modelUsage"], at       # a running total: the last one holds
             elif event.get("subtype") == "compact_boundary":
                 proc["compactions"] += 1
         found.append(proc)
@@ -267,20 +275,66 @@ def unplanned(call: dict, kind: str | None, plan: dict) -> bool:
     return own or model != plan["models"]["haiku"]
 
 
-def reconcile(proc: dict, calls: list[dict]) -> list[str]:
-    """Differences between the calls we received for a process and the total it printed itself."""
+MATCHED, DIFFERS, UNCHECKED = "matched", "differs", "cannot be checked"
+
+
+def _ended(call: dict) -> float:
+    return datetime.fromisoformat(call["at"].replace("Z", "+00:00")).timestamp() if call.get("at") else 0.0
+
+
+def reconcile(proc: dict, calls: list[dict], earlier: list[tuple[dict, list[dict]]] = ()) -> tuple[str, list[str]]:
+    """The calls we received for a process against the total it printed itself: the state, and why it is not `matched`.
+    `earlier`: the processes that had the same session before, with their calls. A resumed session goes on from their total."""
     if not proc["own"]:
-        return []       # plain-text helpers print none; a killed process may not have had the time
-    ours = defaultdict(lambda: defaultdict(float))
-    for call in calls:
-        for k in ("input", "output", "read", "write"):
-            ours[call["model"].split("[")[0]][k] += call[k]
-    theirs = defaultdict(lambda: defaultdict(float))
-    for model, use in proc["own"].items():
-        for k, name in (("input", "inputTokens"), ("output", "outputTokens"), ("read", "cacheReadInputTokens"), ("write", "cacheCreationInputTokens")):
-            theirs[model.split("[")[0]][k] += use.get(name, 0)
-    return [f"{model} {k}: {int(ours[model][k])} received, {int(theirs[model][k])} printed"
-            for model in sorted(set(ours) | set(theirs)) for k in ("input", "output", "read", "write") if ours[model][k] != theirs[model][k]]
+        if proc["kind"] == "name":
+            return UNCHECKED, ["prints no total"]
+        return UNCHECKED, ["ended without a total" if calls else "no call and no total"]
+    kinds = (("input", "inputTokens"), ("output", "outputTokens"), ("read", "cacheReadInputTokens"), ("write", "cacheCreationInputTokens"))
+
+    def against(some: list[dict]) -> list[str]:
+        ours, theirs = (defaultdict(lambda: defaultdict(float)) for _ in range(2))
+        for call in some:
+            for k, _ in kinds:
+                ours[call["model"].split("[")[0]][k] += call[k]
+        for model, use in proc["own"].items():
+            for k, name in kinds:
+                theirs[model.split("[")[0]][k] += use.get(name, 0)
+        return [f"{model} {k}: {int(ours[model][k])} received, {int(theirs[model][k])} printed"
+                for model in sorted(set(ours) | set(theirs)) for k, _ in kinds if ours[model][k] != theirs[model][k]]
+
+    carried = [c for _, some in earlier for c in some]
+    found = against(carried + calls)
+    if not found or (carried and not against(calls)):
+        return MATCHED, []
+    # Calls after the last total, of a turn that was cut: nothing to hold them against. The rest must still agree.
+    covered = [c for c in calls if _ended(c) <= proc["own_at"] + 0.002]
+    if (late := len(calls) - len(covered)) and (not against(carried + covered) or (carried and not against(covered))):
+        return UNCHECKED, [f"{late} calls after the last total"]
+    if any(p["end"] is None or not p["own"] or any(_ended(c) > p["own_at"] + 0.002 for c in some) for p, some in earlier):
+        return UNCHECKED, ["goes on from a session that was cut", *found]
+    return DIFFERS, found
+
+
+def reconciled(procs: list[dict], calls: list[dict]) -> dict[str, tuple[str, list[str]]]:
+    mine = {p["proc"]: [c for c in calls if c["proc"] == p["proc"]] for p in procs}
+    out = {}
+    for p in procs:
+        before = [q for q in procs if p.get("session") and q["session"] == p["session"] and q["start"] < p["start"]]
+        out[p["proc"]] = reconcile(p, mine[p["proc"]], [(q, mine[q["proc"]]) for q in before])
+    return out
+
+
+def first_calls(procs: list[dict], calls: list[dict]) -> list[dict]:
+    """The first call of each process: what it reads from the cache was put there by somebody else, an earlier process of
+    the run, an earlier run or another session of the account."""
+    out = []
+    for p in sorted(procs, key=lambda p: p["start"]):
+        mine = [c for c in calls if c["proc"] == p["proc"]]
+        if mine:
+            call = min(mine, key=lambda c: (_ended(c), c.get("sequence", 0)))
+            out.append({"kind": p["kind"], "ship": p["ship"], "resumed": "--resume" in p["args"], "model": call["model"], "read": int(call["read"]),
+                        "write": int(call["write_5m"] + call["write_1h"]), "input": int(call["input"])})
+    return out
 
 
 def summary(folder: Path, calls: list[dict], plan: dict) -> dict:
@@ -289,7 +343,7 @@ def summary(folder: Path, calls: list[dict], plan: dict) -> dict:
     known = {p["proc"]: p for p in procs}
     kinds = {p["proc"]: p["kind"] for p in procs}
     task = [c for c in calls if kinds.get(c["proc"]) != "probe"]
-    differences = {p["proc"]: d for p in procs if (d := reconcile(p, [c for c in calls if c["proc"] == p["proc"]]))}
+    states = reconciled(procs, calls)
     silent = [p["proc"] for p in procs if not any(c["proc"] == p["proc"] for c in calls)]
     by = lambda key: {k: total([c for c in task if key(c) == k]) for k in sorted({key(c) for c in task})}
     return {
@@ -307,7 +361,10 @@ def summary(folder: Path, calls: list[dict], plan: dict) -> dict:
         "compactions": sum(p["compactions"] for p in procs),
         "claude_usd": round(sum(c.get("claude_usd", 0) for c in task), 6),
         "unsplit_calls": sum(bool(c.get("unsplit")) for c in task),
-        "differences": differences,
+        "differences": {name: why for name, (state, why) in states.items() if state == DIFFERS},
+        "unchecked": {name: [known[name]["kind"], *why] for name, (state, why) in states.items() if state == UNCHECKED},
+        "matched": sum(state == MATCHED for state, _ in states.values()),
+        "first_calls": first_calls([p for p in procs if p["kind"] != "probe"], calls),
         "processes_without_calls": silent,
         "efforts": sorted({f"{kinds.get(c['proc'], '?')}: {c['model']} {c.get('effort')}" for c in task}),
     }

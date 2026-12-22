@@ -7,10 +7,10 @@ What it changes, and nothing else:
   - telemetry is switched on, towards the collector of the run, with the number of this process;
   - aliases (opus, sonnet, haiku, fable) become the exact model IDs of the run's table, also for subagents and helpers;
   - with a pin, --model / --effort and the /model / /effort lines of ship sessions name the pinned ones;
+  - the user's claude.ai connectors are off;
   - the kernel confines claude to the folders of the run (confine.py), and its file tools get the matching deny rules.
 """
 
-import ctypes
 import json
 import os
 import re
@@ -85,7 +85,8 @@ def environment(conf: dict, number: str) -> dict:
         env.update(CLAUDE_CODE_SUBAGENT_MODEL=conf["pin"]["model"], CLAUDE_CODE_SUBAGENT_MODEL_FORCE="1",
                    CLAUDE_CODE_SUBAGENT_EFFORT=conf["pin"]["effort"])
     # The version stays the one of the campaign; commands go through the shell that confines them further.
-    env.update(DISABLE_AUTOUPDATER="1", CLAUDE_CODE_SHELL=conf["shell"], CLAUDE_CODE_TMPDIR=conf["tmp"], TMPDIR=conf["tmp"])
+    # The user's claude.ai connectors act outside the machine, and their tools would weigh on every prompt.
+    env.update(DISABLE_AUTOUPDATER="1", ENABLE_CLAUDEAI_MCP_SERVERS="false", CLAUDE_CODE_SHELL=conf["shell"], CLAUDE_CODE_TMPDIR=conf["tmp"], TMPDIR=conf["tmp"])
     env.update(CLAUDE_CODE_ENABLE_TELEMETRY="1", OTEL_LOGS_EXPORTER="otlp", OTEL_EXPORTER_OTLP_PROTOCOL="http/json",
                OTEL_EXPORTER_OTLP_ENDPOINT=conf["collector"], OTEL_LOGS_EXPORT_INTERVAL="1000",
                OTEL_RESOURCE_ATTRIBUTES=f"tb.proc={number}")
@@ -121,9 +122,7 @@ def main() -> int:
 
     def tied():
         # If this process is killed outright, the real one must not go on alone.
-        ctypes.CDLL(None).prctl(1, signal.SIGTERM)
-        if os.getppid() != parent:
-            os._exit(1)
+        confine.tie(parent)
         confine.apply(conf["folders"], conf["network"])
 
     with open(folder / "stderr.log", "wb") as errors:

@@ -1,5 +1,6 @@
 """The two kinds of side: one plain `claude` session, or a separate Admiralty instance given the same texts."""
 
+import contextlib
 import json
 import os
 import queue
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -42,6 +44,7 @@ class Side:
         self.turns: list[dict] = []
         self.permissions = {"allowed": 0, "refused": 0}
         self.replies = 0
+        self.capped = ""        # the fleet was held back by Admiralty's own message limit
         self.notes: list[str] = []
 
     def guard(self) -> None:
@@ -77,14 +80,17 @@ class Plain(Side):
         args = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                 "--permission-mode", "acceptEdits", "--permission-prompt-tool", "stdio"]
         self.process = subprocess.Popen(args, cwd=job.repo, env=job.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.DEVNULL, start_new_session=True, executable=str(job.bin / "claude"))
+                                        stderr=subprocess.DEVNULL, start_new_session=True, executable=str(job.bin / "claude"),
+                                        preexec_fn=tied())
         self.lines: queue.Queue = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self) -> None:
-        for line in self.process.stdout:
-            self.lines.put(json.loads(line))
-        self.lines.put(None)
+        try:
+            for line in self.process.stdout:
+                self.lines.put(json.loads(line))
+        finally:
+            self.lines.put(None)        # whatever happens, nobody waits for a line that cannot come
 
     def _send(self, data: dict) -> None:
         self.process.stdin.write(json.dumps(data).encode() + b"\n")
@@ -139,7 +145,8 @@ class Plain(Side):
 
     def stop(self) -> None:
         if self.process.poll() is None:
-            self.process.stdin.close()
+            with contextlib.suppress(BrokenPipeError):
+                self.process.stdin.close()
             try:
                 self.process.wait(20)
             except subprocess.TimeoutExpired:
@@ -189,7 +196,7 @@ class Fleet(Side):
         self.process = subprocess.Popen([*job.confined(job.repo, job.work / "home", database.parent, job.tmp, job.results, job.config),
                                          job.build["binary"], "serve"], cwd=job.work, env=env,
                                         stdin=subprocess.DEVNULL, stdout=open(job.results / "daemon.log", "ab"),
-                                        stderr=subprocess.STDOUT, start_new_session=True)
+                                        stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=tied())
         for _ in range(150):
             if self.process.poll() is not None:
                 return False
@@ -248,7 +255,7 @@ class Fleet(Side):
         if any(s["state"] not in ("standby", "docked") for s in self.snapshot["states"]) or self.snapshot["shells"]:
             return True
         # Helpers have no state: a process of theirs that has not ended.
-        if any(p["kind"] in ("one-shot", "name", "other") and p["end"] is None for p in self.job.metas()):
+        if any(p["kind"] in ("one-shot", "name", "other") and running(p, self.job.tag) for p in self.job.metas()):
             return True
         texts = [m["body"] for m in messages if m["author"] == "system"]
         return sum(t.startswith("🧪") for t in texts) > sum(t.startswith(("🔴→🟢", "⚠ Not proven", "⚠ Proof")) for t in texts)
@@ -284,7 +291,7 @@ class Fleet(Side):
         # A last look: what came with the end of the last turn.
         news = [m for m in self._messages() if m["id"] > since]
         if any(m["body"].startswith("⛔") for m in news if m["author"] == "system"):
-            self.notes.append("the message limit between ships was reached")
+            self.capped = "the message limit between ships was reached"
         self._merge()
         self.turns.append({"start": begun, "end": idle_since, "seconds": round(idle_since - begun, 1)})
         # What the Admiral reads: the ships' words to him, not their messages to each other.
@@ -298,8 +305,15 @@ class Fleet(Side):
         for branch in git("for-each-ref", "--sort=committerdate", "--format=%(refname:short)", "refs/heads/admiralty").splitlines():
             if git("rev-list", "--count", f"HEAD..{branch}") in ("", "0"):
                 continue
-            operation, _, ship = branch.removeprefix("admiralty/op").partition("-")
-            ok = self._call(f"/api/operations/{operation}/merge/{ships[ship]}", {})["ok"]
+            name = re.fullmatch(r"admiralty/op(\d+)-(.+)", branch)
+            if not name or name[2] not in ships:        # one a model made: the page has no button for it
+                note = f"not merged, no ship's own branch: {branch}"
+                self.notes += [note] if note not in self.notes else []
+                continue
+            try:
+                ok = self._call(f"/api/operations/{name[1]}/merge/{ships[name[2]]}", {})["ok"]
+            except urllib.error.HTTPError:
+                ok = False
             self.merges.append({"branch": branch, "ok": ok})
         for tree in self.snapshot["worktrees"]:
             if git("status", "--porcelain", where=tree["dir"]):
@@ -314,7 +328,7 @@ class Fleet(Side):
                 self.process.kill()
         # Their pipes are closed: the sessions end by themselves and send their last figures.
         deadline = time.time() + 20
-        while time.time() < deadline and any(p["end"] is None for p in self.job.metas()):
+        while time.time() < deadline and any(running(p, self.job.tag) for p in self.job.metas()):
             time.sleep(0.2)
 
     def finish(self) -> dict:
@@ -353,6 +367,22 @@ class Fleet(Side):
                 inside += sum(not measure.COMMAND.match(t) and "] Report:" not in t for t in later)
                 switches += sum(t.startswith("/model ") for t in later)
         return inside, switches
+
+
+def tied():
+    """For preexec_fn: the process ends when the harness is killed outright, instead of spending on alone."""
+    parent = os.getpid()
+    return lambda: confine.tie(parent)
+
+
+def running(meta: dict, tag: str) -> bool:
+    """Whether a process of the run still works. One killed outright leaves no end in its record: ask the system too."""
+    if meta["end"] is not None:
+        return False
+    try:
+        return f"TB_RUN={tag}".encode() in Path(f"/proc/{meta['proc'].rpartition('-')[2]}/environ").read_bytes().split(b"\0")
+    except OSError:
+        return False
 
 
 def tagged(tag: str) -> list[int]:
