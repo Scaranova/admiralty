@@ -383,9 +383,8 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             if from != "Admiral" && !text.is_empty() && !sent.contains(from) {
                 let to = app.db.lock().await.ships().ok().and_then(|v| v.into_iter().find(|x| x.name == from));
                 if let Some(to) = to {
-                    let report: String = text.chars().take(if ship.role.starts_with("escort") { 4000 } else { 1500 }).collect();
                     if app.allow_chatter(op).await {
-                        let _ = crate::deliver(app.clone(), to, op, &ship.name, &format!("Report: {report}")).await;
+                        let _ = crate::deliver(app.clone(), to, op, &ship.name, &format!("Report: {text}")).await;
                     }
                 }
             }

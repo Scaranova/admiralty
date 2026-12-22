@@ -58,6 +58,20 @@ pub fn headline(summary: &str, title: &str) -> String {
     if base.chars().count() <= MAX { base } else { format!("{}…", base.chars().take(MAX - 1).collect::<String>().trim_end()) }
 }
 
+/// An order as list_tasks shows it: its headline, and the whole text only to the ship who still has it to do.
+fn board_line(t: &Value, me: &str) -> Value {
+    const NOTE: usize = 200;
+    let done = t["status"] == "done";
+    let mut v = json!({"id": t["id"], "order": headline(s(t, "summary"), s(t, "title")), "status": t["status"], "assignee": t["assignee"]});
+    let note = s(t, "note");
+    if !note.is_empty() { v["note"] = if note.chars().count() > NOTE { json!(note.chars().take(NOTE).collect::<String>() + "…") } else { json!(note) }; }
+    if !done {
+        for k in ["author", "after", "effort", "think"] { if !s(t, k).is_empty() { v[k] = t[k].clone(); } }
+        if s(t, "assignee").trim_start_matches('@').eq_ignore_ascii_case(me) { v["text"] = t["title"].clone(); }
+    }
+    v
+}
+
 /// Orders waiting on others are handed over once every prerequisite is done.
 async fn release_waiting(app: &Arc<App>, op: i64) {
     let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
@@ -152,7 +166,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             app.post_by(op, me.id, &format!("🔁 Order {} reassigned to @{} by @{}.", i(&b, "id"), to.name, me.name)).await;
             let task = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == i(&b, "id")).unwrap_or_default();
             want(&app, &to, op, &task);
-            crate::deliver(app.clone(), to, op, &me.name, &format!("Order {} is now yours (reassigned). Check list_tasks.", i(&b, "id"))).await.map_err(err)?;
+            crate::deliver(app.clone(), to, op, &me.name, &format!("Order {} is now yours (reassigned): {}", i(&b, "id"), s(&task, "title"))).await.map_err(err)?;
             json!({"ok": true})
         }
         "broadcast" => {
@@ -172,7 +186,13 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             app.emit(json!({"kind": "brief", "op": op}));
             json!({"ok": true})
         }
-        "list_tasks" => json!(app.db.lock().await.tasks(op).map_err(err)?),
+        "list_tasks" => {
+            let tasks = app.db.lock().await.tasks(op).map_err(err)?;
+            match b["id"].as_i64() {
+                Some(id) => tasks.into_iter().find(|t| t["id"] == id).ok_or_else(|| err("no order with that id here"))?,
+                None => json!(tasks.iter().map(|t| board_line(t, &me.name)).collect::<Vec<_>>()),
+            }
+        }
         "complete_task" => {
             let n = app.db.lock().await.complete_task(op, i(&b, "id"), s(&b, "note")).map_err(err)?;
             if n > 0 {
@@ -585,6 +605,18 @@ mod tests {
         assert_eq!(super::headline("Fix login", "long text"), "Fix login");
         assert_eq!(super::headline("", "Read test.sh. Then report every line of it"), "Read test.sh");
         assert!(super::headline("", &"word ".repeat(50)).chars().count() <= 80);
+    }
+
+    #[test]
+    fn the_board_is_short_and_gives_a_ship_her_own_orders_whole() {
+        let long = "Build it. ".repeat(300);
+        let t = |status: &str, note: &str| serde_json::json!({"id": 4, "title": long, "summary": "Build it", "assignee": "Mutsu", "status": status,
+            "note": note, "author": "Nagato", "after": "", "effort": "deep", "think": ""});
+        let other = super::board_line(&t("open", ""), "Yamato");
+        assert_eq!(other, serde_json::json!({"id": 4, "order": "Build it", "status": "open", "assignee": "Mutsu", "author": "Nagato", "effort": "deep"}));
+        assert_eq!(super::board_line(&t("open", ""), "Mutsu")["text"], long);
+        let done = super::board_line(&t("done", &"é".repeat(900)), "Mutsu");
+        assert!(done["text"].is_null() && done["note"].as_str().unwrap().chars().count() == 201);
     }
 
     #[test]

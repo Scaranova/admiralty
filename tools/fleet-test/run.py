@@ -153,8 +153,13 @@ def steps_are_reviewed_once(f):
     assert f.tell("Mutsu", "checkpoint", {"summary": "none"})["ok"] is False
 
 
+def a_report_arrives_whole(f):
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "x\nDO: " + json.dumps([["say", "é" * 9000 + " the end"]])})
+    assert any(t.startswith("[Mutsu] Report: é") and t.endswith("the end") for t in f.got("Nagato"))
+
+
 # Each test, with the switches its daemon runs with.
-TESTS = [(model_is_kept, {}), (spending_is_recorded, {}),
+TESTS = [(a_report_arrives_whole, {}), (model_is_kept, {}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 
 
