@@ -172,6 +172,8 @@ a.item{text-decoration:none}
 /* Embed mode: one channel inside the office's side panel, without the lists. */
 body.embed{grid-template:minmax(0,1fr)/minmax(0,1fr)}
 body.embed>aside,body.embed #menu{display:none}
+/* The panel's own bar carries the title; without tools the header has nothing left to show. */
+body.embed #title,body.embed header:has(#tools[hidden]){display:none}
 body.embed #log::before{left:0}
 #onlybar{display:flex;align-items:center;gap:12px;padding:6px 16px;font-size:12px;color:var(--ink2);border-bottom:1px solid var(--line)}#onlybar button{margin-left:auto;font-size:12px;padding:2px 10px}
 /* Pins: a popout under the header, a pin button on every message, a mark on pinned ones. */
