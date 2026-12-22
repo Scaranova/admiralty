@@ -1,23 +1,22 @@
-// Wiring only: store -> scene and director, scene picks -> panel.
+// Wiring only: store -> scene, director and HUD; scene picks -> panel.
 import { createStore } from './store.js';
 import { createScene } from './scene.js';
 import { createDirector } from './director.js';
 import { createPanel } from './panel.js';
+import { createHud } from './hud.js';
 import * as characters from './characters.js';
 
 const $ = id => document.getElementById(id);
 const fail = (what, e) => { console.error(what, e); $('hud-status').textContent = what; };
 
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const store = createStore();
 let scene;
 try {
-  scene = createScene($('scene'), { characters, reducedMotion: calm.matches });
+  scene = createScene($('scene'), { characters, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches });
 } catch (e) {
   fail('The 3D view cannot start here (WebGL needed). The chat view still works.', e);
   throw e;
 }
-calm.addEventListener('change', () => scene.setReducedMotion(calm.matches));
 
 const activeOps = () => (store.state.operations || []).filter(o => o.kind === 'op' && o.status !== 'done');
 
@@ -25,59 +24,62 @@ function board() {
   scene.setBoard(activeOps().flatMap(o => store.state.tasks?.get(o.id) || []));
 }
 
-function usage() {
-  const w = store.state.usage?.info?.unifiedWindows?.five_hour;
-  // An expired window is empty, even before the next usage event.
-  const used = w && (w.resetsAt * 1000 < Date.now() ? 0 : w.utilization);
-  const el = $('hud-usage');
-  el.textContent = [used != null && `⛽ ${Math.round(used * 100)} %`, store.state.paused && 'paused'].filter(Boolean).join(' · ');
-  el.classList.toggle('high', used >= 0.7);
-}
-
 // Subscribed before the director: ships and tables exist when it moves them.
 store.on('change', () => {
   scene.setShips(store.state.ships || []);
   scene.setOperations(activeOps());
   board();
-  usage();
   $('hud-status').textContent = '';
 });
 store.on('tasks', board);
-store.on('usage', usage);
-store.on('paused', usage);
 
 const director = createDirector({ store, scene });
 
 const panelEl = $('panel');
 const panel = createPanel(panelEl);
-// The scene centres on what the bar and the panel leave free. On a phone the panel covers everything.
+// The scene centres on what the bar, the drawer and the panel leave free. On a phone the panel covers everything.
 const phone = matchMedia('(max-width:640px)');
-const frameView = () => scene.setInsets({ right: panelEl.hidden || phone.matches ? 0 : panelEl.offsetWidth });
-panel.on('close', () => { panelEl.hidden = true; frameView(); $('scene').focus(); });
+let hud;
+const frameView = () => {
+  const right = panelEl.hidden || phone.matches ? 0 : panelEl.offsetWidth;
+  scene.setPaused(!panelEl.hidden && phone.matches);
+  // The bar wraps beside the panel rather than going under it.
+  $('hud').style.setProperty('--right', `${right}px`);
+  const top = $('topbar').getBoundingClientRect().bottom;
+  $('hud').style.setProperty('--under', `${top + 8}px`);
+  scene.setInsets({
+    top,
+    right,
+    ...hud?.insets(),
+  });
+};
+panel.on('close', () => { panelEl.hidden = true; frameView(); });
 const show = () => { panelEl.hidden = false; frameView(); };
 addEventListener('resize', frameView);
 
+function openShip(id, op = director.describe(id).op ?? undefined) {
+  show();
+  panel.openShip(id, op);
+  scene.focus({ ship: id });
+}
+function openOp(id) {
+  show();
+  panel.openOperation(id);
+  scene.focus({ op: id });
+}
+
 scene.on('pick', ({ type, id }) => {
-  if (type === 'ship') {
-    show();
-    panel.openShip(id, director.describe(id)?.op);
-    scene.focus({ ship: id });
-  } else if (type === 'op') {
-    show();
-    panel.openOperation(id);
-    scene.focus({ op: id });
-  } else if (type === 'board') {
-    const op = activeOps().find(o => store.state.tasks?.get(o.id)?.length);
-    if (op) { show(); panel.openOperation(op.id); }
-  }
+  if (type === 'ship') openShip(id);
+  else if (type === 'op') openOp(id);
+  else if (type === 'board') hud.show('orders');
 });
 scene.on('hover', hit => { $('scene').style.cursor = hit && hit.type !== 'floor' ? 'pointer' : ''; });
 
-const daylight = () => { const h = new Date().getHours(); scene.setNight(h < 7 || h >= 20); };
-daylight();
-setInterval(() => { daylight(); usage(); }, 60_000);
-
 director.start();
+// After the director: the lists show what it has just decided.
+hud = createHud({ store, scene, director, openShip, openOp, layout: frameView });
+frameView();
+new ResizeObserver(frameView).observe($('topbar'));
 try {
   await store.start();
 } catch (e) {
