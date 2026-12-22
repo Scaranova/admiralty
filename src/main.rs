@@ -508,6 +508,16 @@ async fn ws(State(app): S, up: WebSocketUpgrade) -> impl IntoResponse {
     })
 }
 
+/// The office asks for a model of the Admiral's own for every ship: none is the usual answer, not an error
+/// for the browser to report.
+async fn absent_model(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    use axum::{http::StatusCode, response::IntoResponse};
+    let path = req.uri().path();
+    let model = path.starts_with("/models/") && path.ends_with(".glb");
+    let response = next.run(req).await;
+    if model && response.status() == StatusCode::NOT_FOUND { StatusCode::NO_CONTENT.into_response() } else { response }
+}
+
 /// Only our own pages may frame ours: another site must not lay its own over the permission buttons.
 fn no_framing<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> {
     use axum::http::{header, HeaderValue};
@@ -522,6 +532,14 @@ fn no_framing<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> 
 mod tests {
     use super::*;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn a_missing_model_is_empty_not_an_error() {
+        let router: Router = Router::new().layer(axum::middleware::from_fn(absent_model));
+        let status = |path: &str| router.clone().oneshot(axum::http::Request::get(path).body(axum::body::Body::empty()).unwrap());
+        assert_eq!(status("/models/yamato.glb").await.unwrap().status(), 204);
+        assert_eq!(status("/office/missing.js").await.unwrap().status(), 404);
+    }
 
     #[tokio::test]
     async fn framing_policy_keeps_the_handlers_own_policy() {
@@ -589,6 +607,7 @@ async fn serve() -> anyhow::Result<()> {
             .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
                 axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store")))
             .service(ServeDir::new(ui)))
+        .layer(axum::middleware::from_fn(absent_model))
         .layer(axum::middleware::from_fn_with_state(app.clone(), guard::guard));
     let router = no_framing(router).with_state(app);
     println!("Admiralty listening on {} (local: http://{})", addr(), local_addr());

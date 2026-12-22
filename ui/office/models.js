@@ -13,7 +13,7 @@ export function loadCustom(name) {
 async function load(name) {
   try {
     const res = await fetch(`/models/${name}.glb`);
-    if (!res.ok) return null;
+    if (res.status === 204 || !res.ok) return null; // 204: the server's "no such model"
     return await new GLTFLoader().parseAsync(await res.arrayBuffer(), '/models/');
   } catch {
     return null;

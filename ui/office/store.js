@@ -65,16 +65,18 @@ export function createStore(env = {}) {
   async function snapshot() {
     early = [];
     const d = await json('/api/snapshot');
+    const ops = activeOps(d.operations || []);
+    // Everything is fetched before the new lists are put in place: an 'attention' told meanwhile must not show
+    // ships that no 'change' has announced yet (the scene would not know them, the director would not repeat).
+    await Promise.all([loadAttention(), ...ops.map(o => loadTasks(o.id))]);
     state.ships = d.ships || [];
     state.operations = d.operations || [];
     state.states = new Map((d.states || []).map(x => [key(x), { state: x.state, detail: x.detail }]));
     state.shells = new Map((d.shells || []).map(x => [key(x), x.shells]));
     state.usage = d.usage || null;
     state.paused = d.paused ?? null;
-    const ops = activeOps(state.operations);
     for (const op of [...state.tasks.keys()]) if (!ops.some(o => o.id === op)) state.tasks.delete(op);
     for (const op of [...state.messages.keys()]) if (!state.operations.some(o => o.id === op)) state.messages.delete(op);
-    await Promise.all([loadAttention(), ...ops.map(o => loadTasks(o.id))]);
     for (const v of early) apply(v);
   }
 

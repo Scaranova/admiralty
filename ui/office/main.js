@@ -50,8 +50,12 @@ const director = createDirector({ store, scene });
 
 const panelEl = $('panel');
 const panel = createPanel(panelEl);
-panel.on('close', () => { panelEl.hidden = true; $('scene').focus(); });
-const show = () => { panelEl.hidden = false; };
+// The scene centres on what the bar and the panel leave free. On a phone the panel covers everything.
+const phone = matchMedia('(max-width:640px)');
+const frameView = () => scene.setInsets({ right: panelEl.hidden || phone.matches ? 0 : panelEl.offsetWidth });
+panel.on('close', () => { panelEl.hidden = true; frameView(); $('scene').focus(); });
+const show = () => { panelEl.hidden = false; frameView(); };
+addEventListener('resize', frameView);
 
 scene.on('pick', ({ type, id }) => {
   if (type === 'ship') {
