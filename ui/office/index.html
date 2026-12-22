@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Admiralty — Headquarters</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="office.css">
+<script type="importmap">
+{"imports":{"three":"/office/vendor/three.module.js","three/addons/":"/office/vendor/addons/"}}
+</script>
+</head>
+<body>
+<canvas id="scene" tabindex="0" aria-label="Isometric view of the naval headquarters"></canvas>
+<div id="hud">
+  <header id="topbar">
+    <strong>⚓ Headquarters</strong>
+    <span id="hud-usage" title="Plan usage, 5-hour window"></span>
+    <a class="btn" href="/">💬 Chat view</a>
+  </header>
+  <p id="hud-status" role="status"></p>
+</div>
+<aside id="panel" aria-label="Conversation" hidden></aside>
+<script type="module" src="main.js"></script>
+</body>
+</html>
