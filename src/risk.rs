@@ -92,7 +92,7 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
             if start {
                 let p = w.rsplit('/').next().unwrap_or(w);
                 let args = &words[n + 1..];
-                if p == "rm" && only_temporary(args) { break; }
+                if p == "rm" && only_temporary(all.get(n + 1..).unwrap_or(&[])) { break; }
                 if p == "claude" && !args.iter().any(|a| ["--help", "--version"].contains(a)) { return Some("runs claude".into()); }
                 let args = all.get(n + 1..).unwrap_or(args);
                 if p == "git" { if let Some(g) = git_risk(args, &cmd) { return Some(format!("runs git {g}")); } }
@@ -220,10 +220,10 @@ fn commands_the_fleet(low: &str) -> Option<&'static str> {
     (low.contains(":7341") && posts || low.contains("/dev/tcp/127.0.0.1/7341")).then_some("posts to the live Admiralty")
 }
 
-/// rm of files under /tmp only.
+/// rm of files under /tmp only. `args`: the whole statement's, quoted ones included; what the shell would still expand is not judged.
 fn only_temporary(args: &[&str]) -> bool {
-    let mut files = args.iter().filter(|a| !a.starts_with('-')).peekable();
-    files.peek().is_some() && files.all(|f| f.starts_with("/tmp/") && f.len() > 5 && !f.starts_with("/tmp/*") && !f.contains("..") && !f.contains('$'))
+    let mut files = args.iter().map(|a| a.replace(['"', '\''], "")).filter(|a| !a.starts_with('-')).peekable();
+    files.peek().is_some() && files.all(|f| f.starts_with("/tmp/") && f.len() > 5 && !f.starts_with("/tmp/*") && !f.contains("..") && !f.contains(['$', '`', '{']))
 }
 
 /// The command without the quoted arguments of the TEXT programs, unless a "$(…)" in them runs something.
@@ -330,7 +330,8 @@ mod tests {
                   "ADMIRALTY_DB=/tmp/t.db ADMIRALTY_ADDR=127.0.0.1:7405 target/debug/admiralty serve", "timeout -s KILL 60 cargo test", "ls | xargs -I % grep kill %", "node -e 'console.log(process.environment)'",
                   "git -c core.editor=true commit", "git -c user.name=a -c user.email=b commit -m x", "git -c color.ui=always -c advice.detachedHead=false log",
                   "git -c core.quotePath=false status", "git commit -c HEAD", "git --git-dir /work/repo/.git log", "GIT_EDITOR=true git commit", "GIT_PAGER=\"cat\" git log",
-                  "GIT_CONFIG_GLOBAL=/dev/null git log", "GIT_EDITOR='true' git commit", "GIT_EDITOR= git log", "env \"GIT_EDITOR=true\" git commit", "echo $GIT_EDITOR", "grep -rn 'GIT_EDITOR=vim' src", "echo look at 5 files", "echo \"a\nat 5 places\""] {
+                  "GIT_CONFIG_GLOBAL=/dev/null git log", "GIT_EDITOR='true' git commit", "GIT_EDITOR= git log", "env \"GIT_EDITOR=true\" git commit", "rm -rf \"/tmp/a b\" '/tmp/c'; ls",
+                  "echo $GIT_EDITOR", "grep -rn 'GIT_EDITOR=vim' src", "echo look at 5 files", "echo \"a\nat 5 places\""] {
             assert_eq!(r(c), None, "{c}");
         }
     }
@@ -364,7 +365,9 @@ mod tests {
                   "GIT_EDITOR=\"\"./x git commit", "GIT_EDITOR=''./x git commit", "GIT_EDITOR=true\"; ./x\" git commit", "GIT_EDITOR=\"true\"' ; ./x' git commit", "GIT_EDITOR=true\\ ./x git commit",
                   "GIT_EDITOR=\"cat\"./x git commit", "env \"GIT_EDITOR=true ./x\" git commit", "env \"GIT_EDITOR\"=./x git commit", "GIT_EDITOR+=./x git commit", "GIT_EDITOR=$(echo ./x) git commit", "GIT_EDITOR=`echo ./x` git commit",
                   "python3 -c 'import os; os.environ[\"GIT_EDITOR\"] = \"./x\"'", "git -c core.editor=true\"./x\" commit", "git -c core.editor=true\\ ./x commit", "git -c core.editor=true`echo ./x` commit", "git -c core.editor=true$X commit",
-                  "GIT_EDITOR=true`echo ./x` git commit", "GIT_EDITOR=true$(echo ./x) git commit", "GIT_PAGER=`echo ./x` git log", "GIT_EDITOR=\"\"`echo ./x` git commit", "git -c core.editor=\"true ./x\" commit", "git -c \"\"core.pager=./x log", "echo ./x | at now", "at -f x now", "ls; at 5pm < x"] {
+                  "GIT_EDITOR=true`echo ./x` git commit", "GIT_EDITOR=true$(echo ./x) git commit", "GIT_PAGER=`echo ./x` git log", "GIT_EDITOR=\"\"`echo ./x` git commit", "git -c core.editor=\"true ./x\" commit", "git -c \"\"core.pager=./x log", "echo ./x | at now", "at -f x now", "ls; at 5pm < x",
+                  // rm under /tmp, and something else behind a quote, a brace or a backtick.
+                  "rm -rf /tmp/a \"/home/u/project\"", "rm -rf /tmp/a 'src'", "rm -rf /tmp/a {src,docs}", "rm /tmp/a `ls`", "rm /tmp/a \"$X\"", "rm /tmp/\".\"./home/x", "rm -rf /tmp/{a,b}"] {
             assert!(r(c).is_some(), "{c}");
         }
     }
