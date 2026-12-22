@@ -16,12 +16,14 @@ mod fleet;
 mod guard;
 mod knowledge;
 mod models;
+mod named;
 mod proof;
 mod hub;
 mod pause;
 mod review;
 mod risk;
 mod shells;
+mod switches;
 mod tokens;
 mod window;
 
@@ -405,16 +407,29 @@ pub async fn give_order(app: Arc<App>, op: i64, shown: &str, sent: &str, from: &
         app.db.lock().await.ships().map_err(err)?.into_iter().find(|s| s.name == from).map(|s| s.id.to_string()).unwrap_or("system".into())
     };
     if !shown.is_empty() { app.post(op, &author, "text", shown).await; }
+    let mut not_called = vec![];
     let targets: Vec<Ship> = {
         let db = app.db.lock().await;
         let o = db.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
         let ships = db.ships().map_err(err)?;
         let lower = shown.to_lowercase();
         // On a direct line the @ calls nobody: the line is the Admiral's and one ship's.
-        let named: Vec<Ship> = if let Some(t) = to { ships.iter().filter(|s| s.id == t).cloned().collect() } else if o.kind == "dm" { vec![] } else {
+        let only_called = switches::on(switches::NAMED_NO_START).then(|| {
+            let names: Vec<String> = ships.iter().map(|s| s.name.clone()).collect();
+            let called = named::called(shown, &names, from == "Admiral");
+            if to.is_none() && o.kind != "dm" { not_called = named::all(shown, &names).into_iter().filter(|n| !called.contains(n)).collect(); }
+            called
+        });
+        let named: Vec<Ship> = if let Some(t) = to { ships.iter().filter(|s| s.id == t).cloned().collect() } else if o.kind == "dm" { vec![] } else if let Some(c) = &only_called {
+            ships.iter().filter(|s| c.contains(&s.name.to_lowercase())).cloned().collect() } else {
             ships.iter().filter(|s| lower.contains(&format!("@{}", s.name.to_lowercase()))).cloned().collect() };
         if named.is_empty() { vec![ships.iter().find(|s| s.id == o.flagship).unwrap().clone()] } else { named }
     };
+    not_called.retain(|n| !targets.iter().any(|t| t.name.to_lowercase() == *n));
+    if !not_called.is_empty() && from == "Admiral" {
+        let names: Vec<String> = app.db.lock().await.ships().map_err(err)?.into_iter().filter(|s| not_called.contains(&s.name.to_lowercase())).map(|s| s.name).collect();
+        app.post(op, "system", "text", &format!("💤 Named, not called: {}. Begin a line with @Name to call a ship.", names.join(", "))).await;
+    }
     for t in targets { deliver(app.clone(), t, op, from, sent).await.map_err(err)?; }
     Ok(())
 }

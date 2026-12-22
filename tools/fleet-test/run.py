@@ -158,8 +158,23 @@ def a_report_arrives_whole(f):
     assert any(t.startswith("[Mutsu] Report: é") and t.endswith("the end") for t in f.got("Nagato"))
 
 
+def every_named_ship_is_started(f):
+    f.order("@Mutsu builds it, @Atago and @Yahagi stay in port")
+    f.idle()
+    assert f.got("Mutsu") and f.got("Atago") and f.got("Yahagi")
+
+
+def named_ships_are_not_started(f):
+    f.order("@Mutsu builds it, @Atago and @Yahagi stay in port")
+    f.order("so what do you think, @Shinano?")
+    f.idle()
+    assert f.got("Mutsu") and f.got("Shinano") and not f.got("Atago") and not f.got("Yahagi")
+    f.tell("Nagato", "create_operation", {"order": "Split this between @Akagi and @Zuikaku", "name": "new", "flagship": "Yamato"})
+    assert f.got("Yamato") and not f.got("Akagi") and not f.got("Zuikaku")
+
+
 # Each test, with the switches its daemon runs with.
-TESTS = [(a_report_arrives_whole, {}), (model_is_kept, {}), (spending_is_recorded, {}),
+TESTS = [(every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (model_is_kept, {}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 
 
