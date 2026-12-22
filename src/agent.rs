@@ -270,9 +270,9 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
               "--append-system-prompt", &prompt]);
     // Not --disable-slash-commands, which saves more but refuses /compact, /model and /effort (tried on 2.1.356).
     if crate::switches::on(crate::switches::SHORT_TOOLS) { cmd.args(["--tools", &short_tools(&ship.role)]); }
-    // With acceptEdits: she edits from the start in all the fleet's worktrees of this repository.
+    // Not --add-dir (nor an Edit rule) for the fleet's other worktrees: with either, Claude Code runs rm there without
+    // asking (tried on 2.1.356). fleet::approve grants her edits in them instead.
     cmd.args(["--allowedTools", "mcp__admiralty__*"]);
-    if let Some(d) = crate::fleet::worktrees_dir(&operation.workdir).await { cmd.args(["--add-dir", &d]); }
     if let Some(t) = app.thinks.lock().unwrap().get(&(ship.id, op)) { cmd.args(["--effort", t]); }
     if let Some(sid) = &resume { cmd.args(["--resume", sid]); }
     // Inherited by everything she starts: shells that outlive her turn are found by it.

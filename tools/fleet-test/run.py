@@ -222,6 +222,29 @@ def nothing_else_grants(f):
     assert f.entries("Mutsu", "answer")[-1]["allow"] is False
 
 
+def edits_in_the_worktrees_are_granted(f):
+    """Not by --add-dir: with it, Claude Code runs rm in there without a word."""
+    trees = f"{f.dir}/.local/share/admiralty/worktrees/repo"
+    f.order("@Mutsu hello")
+    f.order("@Yamato hello")
+    f.idle()
+    assert not [a for a in f.entries("Mutsu", "args") if "--add-dir" in a]
+    theirs = f"{trees}/op{f.op}-yamato"
+    os.symlink(f.repo, f"{theirs}/link")
+    for tool in ("Read", "Edit", "Write"):
+        for path in ("start", "new/dir/file", ".gitignore"):
+            assert f.tell("Mutsu", "approve", {"tool_name": tool, "input": {"file_path": f"{theirs}/{path}"}}) == {"allow": True}, (tool, path)
+    for tool, input in [("Bash", {"command": "rm -rf ../op1-yamato/src"}), ("Edit", {"file_path": f"{f.repo}/start"}), ("Write", {"file_path": f"{theirs}/link/x"}),
+                        ("Write", {"file_path": f"{theirs}/../../../x"}), ("Write", {"file_path": f"{theirs}/.git"}), ("Write", {"file_path": f"{theirs}/.claude/settings.json"})]:
+        n = len(f.entries("Mutsu", "answer"))
+        f.order("@Mutsu go", ["approve", {"tool_name": tool, "input": input}])
+        id = pending(f)
+        f.api(f"permissions/{id}", {"allow": False})
+        f.until(lambda: len(f.entries("Mutsu", "answer")) > n)
+        f.idle()
+        assert f.entries("Mutsu", "answer")[-1]["allow"] is False, (tool, input)
+
+
 def text_is_no_verdict_without_the_switch(f):
     f.order("@Mutsu go", ["approve", RM])
     id = pending(f)
@@ -278,7 +301,7 @@ TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE
          (a_loose_verdict_does_not, {**ON, "FAKE_VERDICTS": '["I would GRANT {id}", "REFUSE {id}: no need"]'}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (model_is_kept, {}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (model_is_kept, {}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 
 

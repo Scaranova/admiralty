@@ -465,6 +465,24 @@ pub fn grant_note(id: i64, allow: bool, reason: &str) -> Option<String> {
     (allow && !r.is_empty()).then(|| format!("Report: with the grant of your permission request {id}: {r}"))
 }
 
+/// A file tool at work in the fleet's worktrees (`dir`): reading, and editing for a ship who accepts edits. Links are
+/// followed. What git or Claude Code would run or obey (.git, .claude, .mcp.json…) is still asked for.
+fn file_in(mode: &str, tool: &str, input: &Value, dir: &str) -> bool {
+    let edits = ["Edit", "Write", "NotebookEdit"].contains(&tool);
+    if tool != "Read" && !(edits && mode == "acceptEdits") { return false; }
+    let path = std::path::Path::new(s(input, if tool == "NotebookEdit" { "notebook_path" } else { "file_path" }));
+    if path.components().any(|c| c == std::path::Component::ParentDir) || path.is_symlink() && !path.exists() { return false; }
+    // A new file: its nearest folder that exists.
+    let Some(there) = path.ancestors().find(|p| p.exists()) else { return false };
+    let (Ok(real), Ok(dir)) = (there.canonicalize(), std::path::Path::new(dir).canonicalize()) else { return false };
+    let Ok(inside) = real.strip_prefix(&dir) else { return false };
+    let new = path.strip_prefix(there).unwrap_or(path);
+    !inside.components().chain(new.components()).any(|c| {
+        let c = c.as_os_str().to_string_lossy();
+        c.starts_with('.') && !(c == ".gitignore" || c == ".github")
+    })
+}
+
 /// A permission request. Nagato's are granted at once, and so are the shell
 /// commands risk.rs has nothing against. On a direct line the Admiral decides; elsewhere
 /// the ship's supervisor answers with answer_permission, and the Admiral is only called in when she has
@@ -483,6 +501,8 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
             None => return Ok(Json(json!({"allow": true}))),
             Some(w) => why = format!("Why it is asked: {w}\n"),
         }
+    } else if let Some(d) = worktrees_dir(&o.workdir).await {
+        if file_in(&me.permission_mode, s(&b, "tool_name"), &b["input"], &d) { return Ok(Json(json!({"allow": true}))); }
     }
     let sup = if o.kind == "dm" { None } else { supervisor(&app, &me, &o).await };
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
