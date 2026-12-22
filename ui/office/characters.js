@@ -33,6 +33,7 @@ const BONES = [
   ['smoke2', 'root', [0.1, 2.05, 0]],
   ['smoke3', 'root', [-0.05, 2.22, 0]],
 ];
+const HEAD = 1.2, NECK = 1.45;             // heads a little larger than life: faces and hats must read from afar
 const INDEX = Object.fromEntries(BONES.map((b, i) => [b[0], i]));
 const PROPS = ['pad', 'pen', 'dot1', 'dot2', 'dot3', 'smoke1', 'smoke2', 'smoke3'];
 
@@ -50,17 +51,24 @@ const m4 = new THREE.Matrix4(), quat = new THREE.Quaternion(), eul = new THREE.E
 const v3 = new THREE.Vector3(), scl = new THREE.Vector3(), col = new THREE.Color();
 
 class Builder {
-  constructor() { this.pos = []; this.col = []; this.idx = []; }
+  constructor() { this.pos = []; this.col = []; this.idx = []; this.at = new THREE.Matrix4(); }
   add(bone, geo, color, [x, y, z], [sx, sy, sz], [rx, ry, rz] = [0, 0, 0]) {
-    m4.compose(v3.set(x, y, z), quat.setFromEuler(eul.set(rx, ry, rz, 'YXZ')), scl.set(sx, sy, sz));
-    const p = geo.attributes.position;
+    m4.compose(v3.set(x, y, z), quat.setFromEuler(eul.set(rx, ry, rz, 'YXZ')), scl.set(sx, sy, sz)).premultiply(this.at);
+    const p = geo.attributes.position, grow = bone === 'head' ? HEAD : 1;
     col.set(color);
     for (let i = 0; i < p.count; i++) {
       v3.fromBufferAttribute(p, i).applyMatrix4(m4);
-      this.pos.push(v3.x, v3.y, v3.z);
+      this.pos.push(v3.x * grow, (v3.y - NECK) * grow + NECK, v3.z * grow);
       this.col.push(col.r, col.g, col.b);
       this.idx.push(INDEX[bone]);
     }
+  }
+  /** Draws a group of parts in its own frame: moved to `p`, turned by `r`. */
+  within(p, r, draw) {
+    const before = this.at;
+    this.at = before.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(...p), new THREE.Quaternion().setFromEuler(new THREE.Euler(...r, 'YXZ')), new THREE.Vector3(1, 1, 1)));
+    draw();
+    this.at = before;
   }
   box(b, c, p, s, r) { this.add(b, BOX(), c, p, s, r); }
   cyl(b, c, p, s, r, n) { this.add(b, CYL(n), c, p, s, r); }
@@ -80,78 +88,102 @@ class Builder {
 }
 
 // ---------- naval parts ----------
-const GUN = '#3d444c', STEEL = '#8b949e', DECK = '#b08a5a', DARK = '#22262c', GOLD = '#d9b13b', WHITE = '#eef1f4';
+// The office is watched from afar: each ship owes her outline to one or two large pieces, not to details.
+const GUN = '#4a525b', STEEL = '#98a2ad', HULL = '#7c8792', DECK = '#c99a5f', DARK = '#22262c', GOLD = '#e2b93f', WHITE = '#f4f6f8', RED = '#cf3a2c', GLASS = '#a5dcf2';
 
-/** A turret with `n` barrels, facing +Z, base centre at (x,y,z). */
-function turret(b, bone, x, y, z, n, k = 1, color = STEEL, yaw = 0, pitch = -0.12) {
-  const w = (0.08 + 0.04 * n) * k;
-  const c = Math.cos(yaw), s = Math.sin(yaw);
-  b.cyl(bone, DARK, [x, y - 0.035 * k, z], [w * 0.8, 0.03 * k, w * 0.8]);
-  b.box(bone, color, [x, y + 0.015 * k, z], [w, 0.08 * k, 0.13 * k], [0, yaw, 0]);
-  for (let i = 0; i < n; i++) {
-    const o = (i - (n - 1) / 2) * 0.042 * k, d = 0.14 * k;
-    b.cyl(bone, GUN, [x + c * o + s * d, y + 0.035 * k, z - s * o + c * d], [0.024 * k, 0.19 * k, 0.024 * k],
-      [Math.PI / 2 + pitch, yaw, 0], 6);
-  }
+/** A turret of `n` guns, facing +Z, its foot at `p`: sloped gunhouse, rangefinder ears, white canvas at the gun ports. */
+function turret(b, bone, p, n, k = 1, { color = STEEL, yaw = 0, pitch = -0.16 } = {}) {
+  const w = (0.07 + 0.042 * n) * k;
+  b.within(p, [0, yaw, 0], () => {
+    b.cyl(bone, DARK, [0, -0.02 * k, 0], [w * 0.85, 0.05 * k, w * 0.85]);
+    b.box(bone, color, [0, 0.045 * k, -0.02 * k], [w, 0.085 * k, 0.17 * k]);
+    b.box(bone, '#b4bdc6', [0, 0.095 * k, -0.035 * k], [w * 0.8, 0.025 * k, 0.12 * k]);
+    b.cyl(bone, color, [0, 0.085 * k, -0.075 * k], [0.035 * k, w * 1.35, 0.035 * k], [0, 0, Math.PI / 2], 6);
+    for (let i = 0; i < n; i++) {
+      const x = (i - (n - 1) / 2) * 0.047 * k;
+      b.box(bone, WHITE, [x, 0.05 * k, 0.075 * k], [0.038 * k, 0.045 * k, 0.05 * k]);
+      b.cyl(bone, GUN, [x, 0.052 * k - Math.sin(pitch) * 0.14 * k, 0.2 * k], [0.028 * k, 0.28 * k, 0.028 * k], [Math.PI / 2 + pitch, 0, 0], 5);
+    }
+  });
 }
-function funnel(b, bone, x, y, z, h, d, rx = 0, rz = 0, color = STEEL) {
-  b.cyl(bone, color, [x, y, z], [d, h, d * 1.3], [rx, 0, rz]);
-  b.cyl(bone, DARK, [x - Math.sin(rz) * h / 2, y + Math.cos(rz) * Math.cos(rx) * h / 2, z + Math.sin(rx) * h / 2],
-    [d * 1.08, 0.04, d * 1.4], [rx, 0, rz]);
+/** A funnel centred at `p`, black at the top. */
+function funnel(b, bone, p, h, d, r = [0, 0, 0], color = HULL, band = null) {
+  b.within(p, r, () => {
+    b.cyl(bone, color, [0, 0, 0], [d, h, d * 1.35], [0, 0, 0], 10);
+    b.cyl(bone, DARK, [0, h / 2 - 0.03, 0], [d * 1.1, 0.09, d * 1.45], [0, 0, 0], 10);
+    if (band) b.cyl(bone, band, [0, h * 0.18, 0], [d * 1.06, 0.045, d * 1.4], [0, 0, 0], 10);
+  });
 }
-/** Flight deck carried upright on her back, island on side `side` (+1 port, -1 starboard). */
-function flightDeck(b, side, hull, deck, camo) {
-  const z = -0.23;
-  b.box('torso', hull, [0, 1.3, z], [0.46, 0.86, 0.07]);
-  b.box('torso', deck, [0, 1.3, z - 0.042], [0.4, 0.94, 0.025]);
-  if (camo) for (let i = 0; i < 5; i++)
-    b.box('torso', camo, [i % 2 ? 0.08 : -0.08, 0.93 + i * 0.19, z - 0.058], [0.26, 0.09, 0.012], [0, 0, i % 2 ? 0.55 : -0.55]);
-  for (let i = 0; i < 6; i++) b.box('torso', WHITE, [0, 0.9 + i * 0.16, z - 0.066], [0.022, 0.085, 0.008]);
-  b.box('torso', hull, [side * 0.29, 1.6, z], [0.09, 0.24, 0.12]);
-  b.box('torso', STEEL, [side * 0.29, 1.76, z], [0.07, 0.09, 0.09]);
-  b.cyl('torso', DARK, [side * 0.29, 1.87, z], [0.015, 0.16, 0.015], [0, 0, 0], 5);
+/** A length of flight deck, upright in its own frame, showing its planking on both faces. */
+function deck(b, p, r, w, h, { hull = HULL, face = DECK, dashes = 6, camo = null } = {}) {
+  b.within(p, r, () => {
+    b.box('torso', hull, [0, 0, 0], [w, h, 0.055]);
+    b.box('torso', face, [0, 0, 0], [w * 0.86, h * 1.03, 0.075]);
+    for (const z of [0.041, -0.041]) {
+      if (camo) for (let i = 0; i < 4; i++) b.box('torso', camo[i % camo.length], [(i % 2 ? 0.16 : -0.16) * w, (i - 1.5) * h * 0.25, z], [w * 0.52, h * 0.13, 0.012], [0, 0, i % 2 ? 0.7 : -0.5]);
+      for (let i = 0; i < dashes; i++) b.box('torso', WHITE, [0, (i - (dashes - 1) / 2) * (h / dashes), z * 1.12], [0.035, (h / dashes) * 0.55, 0.012]);
+      for (const s of [1, -1]) b.box('torso', RED, [s * w * 0.2, h * 0.47, z * 1.1], [w * 0.28, 0.035, 0.012]);
+    }
+  });
+}
+function island(b, p, k = 1, color = STEEL) {
+  const [x, y, z] = p;
+  b.box('torso', color, [x, y, z], [0.12 * k, 0.26 * k, 0.17 * k]);
+  b.box('torso', GLASS, [x, y + 0.075 * k, z], [0.128 * k, 0.035 * k, 0.178 * k]);
+  b.box('torso', '#b4bdc6', [x, y + 0.17 * k, z], [0.09 * k, 0.1 * k, 0.11 * k]);
+  b.cyl('torso', DARK, [x, y + 0.31 * k, z], [0.02, 0.2 * k, 0.02], [0, 0, 0], 5);
+  b.box('torso', DARK, [x, y + 0.33 * k, z], [0.13 * k, 0.015, 0.015]);
 }
 
 // ---------- body ----------
 function body(b, d) {
-  const { skin, coat, pants, boots, accent } = d;
-  // legs
+  const { skin, coat, pants, boots, accent } = d, bare = d.sleeves === 'none', aw = d.arm || 1; // arm: arm thickness
   for (const [leg, shin, s] of [['legL', 'shinL', 1], ['legR', 'shinR', -1]]) {
-    b.add(leg, TAPER(1.25), pants, [s * 0.1, 0.7, 0], [0.13, 0.44, 0.15]);
-    b.add(shin, TAPER(1.3), pants, [s * 0.1, 0.3, 0], [0.095, 0.4, 0.11]);
-    b.box(shin, boots, [s * 0.1, 0.08, 0.025], [0.13, 0.16, 0.22]);
+    if (d.trousers === 'wide') {
+      b.add(leg, TAPER(0.85), pants, [s * 0.1, 0.68, 0], [0.185, 0.46, 0.2]);
+      b.add(shin, TAPER(0.85), pants, [s * 0.1, 0.32, 0], [0.2, 0.34, 0.21]);
+    } else {
+      b.add(leg, TAPER(1.3), pants, [s * 0.1, 0.69, 0], [0.135, 0.46, 0.155]);
+      b.add(shin, TAPER(1.3), pants, [s * 0.1, 0.33, 0], [0.115, 0.36, 0.125]);
+      b.add(shin, TAPER(1.15), boots, [s * 0.1, 0.18, 0], [0.13, 0.26, 0.145]);
+    }
+    b.box(shin, boots, [s * 0.105, 0.045, 0.04], [0.12, 0.09, 0.25]);
+    if (d.coatTo) {                       // coat tails hang on the legs, so that she can walk and sit in them
+      b.add(leg, TAPER(0.74, 10), coat, [s * 0.095, 0.71, -0.01], [0.255, 0.46, 0.3]);
+      if (d.coatTo < 0.45) b.add(shin, TAPER(0.9, 10), coat, [s * 0.1, (0.52 + d.coatTo) / 2, -0.015], [0.285, 0.52 - d.coatTo, 0.33]);
+      if (d.trim) b.cyl(d.coatTo < 0.45 ? shin : leg, d.trim, [s * 0.0975, d.coatTo < 0.45 ? d.coatTo + 0.02 : 0.5, -0.012], [0.292, 0.035, 0.338], [0, 0, 0], 10);
+    }
   }
-  // hips and torso
-  b.box('hips', pants, [0, 0.9, 0], [0.33, 0.17, 0.2]);
-  b.box('hips', DARK, [0, 0.99, 0], [0.34, 0.05, 0.21]);
-  b.box('hips', GOLD, [0, 0.99, 0.108], [0.06, 0.04, 0.01]);
-  b.add('torso', TAPER(1.3), coat, [0, 1.2, 0], [0.33, 0.42, 0.23]);
-  b.box('torso', coat, [0, 1.38, 0], [0.42, 0.09, 0.2]);
-  b.box('torso', accent, [0, 1.33, 0.106], [0.06, 0.16, 0.02]); // tie
-  b.box('torso', d.collar || WHITE, [0.06, 1.39, 0.1], [0.09, 0.05, 0.04], [0, 0, 0.5]);
-  b.box('torso', d.collar || WHITE, [-0.06, 1.39, 0.1], [0.09, 0.05, 0.04], [0, 0, -0.5]);
-  b.cyl('torso', skin, [0, 1.44, 0], [0.09, 0.07, 0.09]);
-  // arms
+  // hips, waist, chest, shoulders
+  b.cyl('hips', d.coatTo ? coat : pants, [0, 0.91, 0], [0.35, 0.17, 0.23], [0, 0, 0], 10);
+  b.cyl('hips', d.belt || DARK, [0, 0.995, 0], [0.335, 0.055, 0.235], [0, 0, 0], 10);
+  b.box('hips', GOLD, [0, 0.995, 0.118], [0.06, 0.045, 0.012]);
+  b.add('torso', TAPER(1.18, 10), coat, [0, 1.11, 0], [0.31, 0.2, 0.215]);
+  b.add('torso', TAPER(1.08, 10), coat, [0, 1.28, 0], [0.366, 0.18, 0.25]);
+  b.ball('torso', coat, [0, 1.365, 0], [0.5, 0.15, 0.255]);
+  if (d.front) b.box('torso', d.front, [0, 1.22, 0.112], [0.13, 0.34, 0.03], [-0.06, 0, 0]);
+  if (d.buttons) for (const s of [1, -1]) for (let i = 0; i < 3; i++) b.box('torso', d.buttons, [s * 0.075, 1.1 + i * 0.09, 0.122], [0.026, 0.026, 0.02]);
+  if (d.tie !== null) b.box('torso', d.tie || accent, [0, 1.3, 0.13], [0.055, 0.17, 0.02], [-0.06, 0, 0]);
+  for (const s of [1, -1]) b.box('torso', d.collar || WHITE, [s * 0.062, 1.405, 0.095], [0.1, 0.05, 0.06], [0, 0, s * 0.5]);
+  b.cyl('torso', skin, [0, 1.44, 0], [0.1, 0.09, 0.1]);
   for (const [arm, fore, s] of [['armL', 'foreL', 1], ['armR', 'foreR', -1]]) {
-    b.ball(arm, coat, [s * 0.23, 1.36, 0], [0.13, 0.13, 0.13]);
-    b.add(arm, TAPER(1.2), coat, [s * 0.245, 1.23, 0], [0.085, 0.27, 0.095]);
-    b.add(fore, TAPER(1.25), d.sleeves === 'rolled' ? skin : coat, [s * 0.25, 0.99, 0], [0.065, 0.23, 0.075]);
-    b.box(fore, d.sleeves === 'rolled' ? coat : accent, [s * 0.25, d.sleeves === 'rolled' ? 1.095 : 0.9, 0], [0.095, 0.04, 0.1]);
-    b.box(fore, d.gloves || skin, [s * 0.25, 0.835, 0], [0.065, 0.09, 0.075]);
+    b.ball(arm, bare ? skin : coat, [s * 0.235, 1.355, 0], [0.145 * aw, 0.15, 0.15 * aw]);
+    b.add(arm, TAPER(1.2), bare ? skin : coat, [s * 0.248, 1.22, 0], [0.095 * aw, 0.28, 0.105 * aw]);
+    b.add(fore, TAPER(1.2), d.sleeves ? skin : coat, [s * 0.25, 0.985, 0], [0.08 * aw, 0.24, 0.088 * aw]);
+    if (!d.sleeves) b.cyl(fore, d.cuffs || accent, [s * 0.25, 0.895, 0], [0.1, 0.05, 0.105]);
+    if (d.sleeves === 'rolled') b.cyl(fore, coat, [s * 0.25, 1.085, 0], [0.115, 0.055, 0.12]);
+    if (bare) b.ball(fore, skin, [s * 0.25, 1.09, 0], [0.098 * aw, 0.11, 0.108 * aw]); // elbow
+    b.ball(fore, d.gloves || skin, [s * 0.25, 0.83, 0.005], [0.085 * aw, 0.11, 0.095 * aw]);
   }
   // head and face
   b.ball('head', skin, [0, 1.585, 0], [0.245, 0.27, 0.235]);
   for (const s of [1, -1]) {
-    b.box('head', d.eyes || DARK, [s * 0.048, 1.59, 0.113], [0.03, 0.036, 0.012]);
-    b.box('head', d.hair, [s * 0.05, 1.63, 0.113], [0.05, 0.012, 0.012]);
+    b.box('head', d.eyes || DARK, [s * 0.05, 1.568, 0.112], [0.036, 0.048, 0.014]);
+    b.box('head', d.hair, [s * 0.05, 1.612, 0.113], [0.052, 0.012, 0.014]);
   }
-  b.box('head', '#b5655c', [0, 1.525, 0.108], [0.05, 0.012, 0.01]);
+  b.box('head', '#b5655c', [0, 1.508, 0.1], [0.05, 0.012, 0.012]);
   hair(b, d);
   hat(b, d);
-  if (d.longCoat) {
-    for (const s of [1, -1]) b.box('hips', coat, [s * 0.13, 0.75, -0.015], [0.11, 0.4, 0.23], [0, 0, s * 0.09]);
-    b.box('hips', coat, [0, 0.73, -0.11], [0.32, 0.44, 0.035], [0.08, 0, 0]);
-  }
   // hand props and effects
   b.box('pad', DECK, [0.25, 0.81, 0.09], [0.19, 0.25, 0.022], [-0.5, 0, 0]);
   b.box('pad', WHITE, [0.25, 0.815, 0.104], [0.16, 0.2, 0.01], [-0.5, 0, 0]);
@@ -166,40 +198,44 @@ function body(b, d) {
 
 function hair(b, d) {
   const c = d.hair;
-  b.add('head', DOME(), c, [0, 1.615, -0.012], [0.285, 0.27, 0.275], [-0.25, 0, 0]);
-  b.box('head', c, [0, 1.565, -0.1], [0.23, 0.14, 0.07]);
+  b.add('head', DOME(), c, [0, 1.612, -0.014], [0.29, 0.28, 0.285], [-0.25, 0, 0]);
+  b.ball('head', c, [0, 1.58, -0.06], [0.275, 0.25, 0.2]);
+  if (d.fringe !== false) for (const [x, y, w, r] of [[-0.072, 1.668, 0.085, 0.25], [0.005, 1.68, 0.08, 0], [0.077, 1.668, 0.085, -0.25]]) b.box('head', c, [x, y, 0.108], [w, 0.05, 0.03], [0, 0, r]);
   switch (d.hairStyle) {
-    case 'long':
-      b.box('head', c, [0, 1.38, -0.13], [0.24, 0.42, 0.07], [0.06, 0, 0]);
-      for (const s of [1, -1]) b.box('head', c, [s * 0.125, 1.52, 0.03], [0.04, 0.22, 0.07]);
+    case 'long': // straight, to the waist
+      b.add('head', TAPER(0.75), c, [0, 1.36, -0.135], [0.31, 0.44, 0.12], [0.08, 0, 0]);
+      for (const s of [1, -1]) b.box('head', c, [s * 0.138, 1.5, 0.015], [0.04, 0.25, 0.08]);
       break;
-    case 'ponytail':
-      b.ball('head', d.accent, [0, 1.66, -0.15], [0.09, 0.09, 0.09]);
-      b.add('head', TAPER(2.6), c, [0, 1.42, -0.24], [0.07, 0.5, 0.08], [0.35, 0, 0]);
+    case 'ponytail': // high and very long, sweeping out behind her
+      b.ball('head', d.accent, [0, 1.71, -0.13], [0.11, 0.11, 0.11]);
+      b.add('head', TAPER(0.8), c, [0, 1.6, -0.25], [0.14, 0.26, 0.12], [0.7, 0, 0]);
+      b.add('head', TAPER(1.9), c, [0, 1.33, -0.33], [0.08, 0.42, 0.09], [0.05, 0, 0]);
+      for (const s of [1, -1]) b.box('head', c, [s * 0.128, 1.54, 0.05], [0.035, 0.17, 0.05]);
       break;
-    case 'streamed': // swept back, as if at forty knots
-      b.ball('head', d.accent, [0, 1.68, -0.14], [0.08, 0.08, 0.08]);
-      b.add('head', TAPER(1.3), c, [0, 1.65, -0.26], [0.11, 0.24, 0.06], [1.35, 0, 0]);
-      b.add('head', TAPER(2.4), c, [0, 1.56, -0.45], [0.08, 0.3, 0.045], [0.85, 0, 0]);
+    case 'streamed': // tied at the nape and swept back, as if at forty knots
+      b.ball('head', d.accent, [0, 1.53, -0.165], [0.09, 0.09, 0.08]);
+      b.add('head', TAPER(0.8), c, [0, 1.49, -0.27], [0.13, 0.2, 0.09], [-1.95, 0, 0]);
+      b.add('head', TAPER(0.25), c, [0, 1.4, -0.44], [0.13, 0.26, 0.08], [-2.15, 0, 0]);
+      for (const s of [1, -1]) b.box('head', c, [s * 0.128, 1.56, 0.02], [0.03, 0.13, 0.08]);
       break;
     case 'bun':
-      b.ball('head', c, [0, 1.66, -0.14], [0.14, 0.13, 0.13]);
-      b.cyl('head', GOLD, [0, 1.67, -0.15], [0.012, 0.24, 0.012], [0, 0, 1.1], 5);
+      b.ball('head', c, [0, 1.745, -0.09], [0.16, 0.15, 0.15]);
+      b.cyl('head', GOLD, [0, 1.75, -0.09], [0.014, 0.27, 0.014], [0, 0, 1.15], 5);
       break;
     case 'bob':
-      for (const s of [1, -1]) b.box('head', c, [s * 0.128, 1.54, -0.01], [0.055, 0.17, 0.17]);
-      b.box('head', c, [0, 1.525, -0.1], [0.27, 0.13, 0.08]);
+      for (const s of [1, -1]) b.add('head', TAPER(0.85), c, [s * 0.115, 1.545, -0.015], [0.1, 0.21, 0.21], [0, 0, s * 0.06]);
+      b.add('head', TAPER(0.85), c, [0, 1.52, -0.09], [0.3, 0.17, 0.15]);
       break;
-    case 'wavy':
-      for (let i = 0; i < 3; i++) for (const s of [1, -1])
-        b.ball('head', c, [s * (0.12 + (i % 2) * 0.025), 1.55 - i * 0.1, -0.06], [0.11, 0.13, 0.11]);
-      b.ball('head', c, [0, 1.4, -0.11], [0.22, 0.2, 0.12]);
+    case 'wavy': // wide waves to the shoulders
+      for (let i = 0; i < 3; i++) for (const s of [1, -1]) b.ball('head', c, [s * (0.14 + (i % 2) * 0.03), 1.585 - i * 0.095, -0.045], [0.14, 0.15, 0.15]);
+      b.ball('head', c, [0, 1.42, -0.12], [0.3, 0.27, 0.15]);
       break;
     case 'spiky':
-      for (let i = -2; i <= 2; i++) b.add('head', TAPER(0), c, [i * 0.055, 1.74 - Math.abs(i) * 0.02, -0.03], [0.08, 0.14, 0.09], [-0.4, 0, -i * 0.32]);
+      for (let i = -2; i <= 2; i++) b.add('head', TAPER(0), c, [i * 0.075, 1.755 - Math.abs(i) * 0.03, -0.02], [0.12, 0.17, 0.12], [-0.3, 0, -i * 0.38]);
+      for (let i = -1; i <= 1; i++) b.add('head', TAPER(0), c, [i * 0.09, 1.66, -0.13], [0.13, 0.2, 0.12], [-1.2, -i * 0.4, 0]);
       break;
     case 'braids':
-      for (const s of [1, -1]) for (let i = 0; i < 4; i++) b.ball('head', i === 3 ? d.accent : c, [s * 0.135, 1.5 - i * 0.08, 0.02], [0.07, 0.095, 0.07]);
+      for (const s of [1, -1]) for (let i = 0; i < 4; i++) b.ball('head', i === 3 ? d.accent : c, [s * (0.155 + i * 0.012), 1.5 - i * 0.075, 0.03], [0.085, 0.095, 0.085]);
       break;
     default: // short
       for (const s of [1, -1]) b.box('head', c, [s * 0.122, 1.6, -0.02], [0.035, 0.09, 0.13]);
@@ -209,180 +245,225 @@ function hair(b, d) {
 function hat(b, d) {
   const top = d.hatColor || d.coat;
   switch (d.hat) {
-    case 'peaked':
-      b.cyl('head', DARK, [0, 1.69, 0], [0.25, 0.045, 0.25]);
-      b.add('head', TAPER(1.2, 10), top, [0, 1.735, -0.005], [0.26, 0.06, 0.26]);
-      b.box('head', DARK, [0, 1.672, 0.14], [0.17, 0.018, 0.08], [0.2, 0, 0]);
-      b.box('head', GOLD, [0, 1.715, 0.136], [0.05, 0.045, 0.012]);
+    case 'peaked': {
+      const k = d.capScale || 1; // a smaller cap shows more of the face
+      b.cyl('head', d.hatBand || DARK, [0, 1.705, -0.01], [0.27 * k, 0.05, 0.275 * k], [-0.08, 0, 0], 10);
+      b.add('head', TAPER(1.12, 10), top, [0, 1.757, -0.02], [0.33 * k, 0.065, 0.335 * k], [-0.12, 0, 0]);
+      b.box('head', DARK, [0, 1.703, 0.132], [0.17, 0.018, 0.05], [0.2, 0, 0]);
+      b.box('head', GOLD, [0, 1.735, 0.143], [0.06, 0.06, 0.02]);
       break;
+    }
     case 'beret':
-      b.ball('head', d.accent, [0.03, 1.72, -0.01], [0.3, 0.1, 0.29], [0, 0, -0.18]);
+      b.ball('head', top, [0.04, 1.74, -0.045], [0.35, 0.12, 0.32], [-0.2, 0, -0.2]);
+      b.box('head', GOLD, [-0.06, 1.735, 0.105], [0.045, 0.045, 0.02]);
       break;
-    case 'sailor':
-      b.cyl('head', WHITE, [0, 1.71, -0.01], [0.22, 0.07, 0.22], [-0.12, 0, 0]);
-      b.cyl('head', d.accent, [0, 1.69, -0.008], [0.225, 0.022, 0.225], [-0.12, 0, 0]);
+    case 'sailor': // round cap, ribbons behind
+      b.cyl('head', d.accent, [0, 1.7, -0.012], [0.265, 0.05, 0.27], [-0.1, 0, 0], 10);
+      b.add('head', TAPER(1.1, 10), WHITE, [0, 1.748, -0.02], [0.3, 0.06, 0.305], [-0.1, 0, 0]);
+      for (const s of [1, -1]) b.box('head', d.accent, [s * 0.035, 1.6, -0.18], [0.035, 0.2, 0.012], [0.2, 0, s * 0.15]);
       break;
     case 'field': // soft field cap
-      b.add('head', DOME(), top, [0, 1.66, -0.005], [0.27, 0.19, 0.27]);
-      b.box('head', top, [0, 1.665, 0.15], [0.15, 0.018, 0.1], [0.1, 0, 0]);
+      b.cyl('head', top, [0, 1.71, -0.012], [0.285, 0.1, 0.29], [-0.06, 0, 0], 10);
+      b.add('head', DOME(), top, [0, 1.75, -0.015], [0.27, 0.1, 0.275]);
+      b.box('head', d.hatBand || top, [0, 1.7, 0.138], [0.17, 0.02, 0.06], [0.1, 0, 0]);
+      if (d.hatBand) b.cyl('head', d.hatBand, [0, 1.69, -0.012], [0.292, 0.03, 0.297], [-0.06, 0, 0], 10);
       break;
-    case 'goggles':
-      b.cyl('head', DARK, [0, 1.675, 0], [0.275, 0.03, 0.27]);
+    case 'goggles': // pushed up on the forehead
+      b.cyl('head', DARK, [0, 1.69, -0.005], [0.29, 0.035, 0.29], [-0.12, 0, 0], 10);
       for (const s of [1, -1]) {
-        b.cyl('head', STEEL, [s * 0.055, 1.685, 0.13], [0.075, 0.035, 0.075], [1.35, 0, 0]);
-        b.cyl('head', '#9fe0ef', [s * 0.055, 1.69, 0.15], [0.052, 0.012, 0.052], [1.35, 0, 0]);
+        b.cyl('head', GOLD, [s * 0.062, 1.71, 0.135], [0.1, 0.045, 0.1], [1.2, 0, 0]);
+        b.cyl('head', GLASS, [s * 0.062, 1.716, 0.155], [0.074, 0.02, 0.074], [1.2, 0, 0]);
       }
       break;
-    case 'headset':
-      b.add('head', RING(), DARK, [0, 1.6, -0.01], [0.34, 0.36, 0.18]);
-      for (const s of [1, -1]) b.ball('head', d.accent, [s * 0.14, 1.585, 0], [0.06, 0.09, 0.09]);
+    case 'headset': // the band rides over the crown; the pads sit by the ears, clear of the eyes
+      b.add('head', RING(), DARK, [0, 1.7, -0.02], [0.3, 0.34, 0.22]);
+      for (const s of [1, -1]) b.ball('head', DARK, [s * 0.15, 1.59, -0.02], [0.065, 0.1, 0.1]);
       b.box('head', DARK, [0.1, 1.52, 0.09], [0.012, 0.012, 0.13], [0.2, -0.6, 0]);
+      break;
+    case 'band': // cloth tied round the brow, ends loose
+      b.cyl('head', WHITE, [0, 1.665, -0.01], [0.287, 0.045, 0.287], [-0.1, 0, 0], 10);
+      b.ball('head', RED, [0, 1.68, 0.135], [0.05, 0.05, 0.025]);
+      for (const s of [1, -1]) b.box('head', WHITE, [s * 0.05, 1.6, -0.17], [0.045, 0.17, 0.015], [0.25, 0, s * 0.3]);
       break;
   }
 }
 
 // ---------- the fleet: one design per ship ----------
-const BASE = { skin: '#e9bd96', hair: '#2b2320', hairStyle: 'short', coat: '#5b6673', pants: '#2f3742', boots: '#1d2025', accent: '#48a', hat: null, height: 1 };
+// `height` scales her, `bulk` widens her; `coatTo` is the hem of a long coat (metres above the floor).
+const BASE = { skin: '#efc49d', hair: '#2b2320', hairStyle: 'short', coat: '#5b6673', pants: '#2f3742', boots: '#1d2025', accent: '#4488aa', hat: null, height: 1, bulk: 1 };
 
 export const DESIGNS = {
-  // Flagship: admiral's greatcoat, pagoda mast on her back, four twin 41 cm turrets, bent forward funnel.
-  nagato: { coat: '#4d5966', pants: '#333b47', accent: '#c0392b', hair: '#1c1a22', hairStyle: 'long', hat: 'peaked', hatColor: '#e9e6dc', longCoat: true, height: 1.04, gloves: WHITE,
+  // Flagship: navy greatcoat, crimson cape, white cap. Her pagoda mast towers behind her, with the bent forward funnel.
+  nagato: { coat: '#2b3553', pants: '#20273c', accent: RED, hair: '#1d1b26', hairStyle: 'long', hat: 'peaked', hatColor: WHITE, hatBand: RED, capScale: 0.8, coatTo: 0.36, trim: GOLD, buttons: GOLD, height: 1.05, gloves: WHITE, cuffs: GOLD, stance: 'behind',
     gear(b) {
-      for (let i = 0; i < 6; i++) b.box('torso', i % 2 ? STEEL : '#6d7782', [0, 1.3 + i * 0.13, -0.2 - i * 0.004], [0.22 - i * 0.025 + (i % 2) * 0.07, 0.11, 0.1]);
-      funnel(b, 'torso', 0, 1.42, -0.34, 0.24, 0.1, -0.5);
-      funnel(b, 'torso', 0, 1.26, -0.4, 0.2, 0.11);
+      b.add('torso', TAPER(0.62, 8), RED, [0, 0.98, -0.15], [0.74, 0.86, 0.17], [0.1, 0, 0]); // cape
       for (const s of [1, -1]) {
-        b.box('torso', '#c0392b', [s * 0.24, 1.43, 0], [0.14, 0.035, 0.17]); // red boards
-        turret(b, 'torso', s * 0.34, 1.34, -0.14, 2, 1.15);
-        turret(b, 'hips', s * 0.25, 0.95, -0.08, 2, 0.95);
+        b.ball('torso', RED, [s * 0.225, 1.33, -0.02], [0.22, 0.09, 0.24]); // shoulder cape, flat, below the chin
+        b.box('torso', GOLD, [s * 0.27, 1.36, -0.01], [0.12, 0.025, 0.14]);
+        turret(b, 'torso', [s * 0.47, 1.08, -0.26], 2, 1.05);
+        b.box('torso', HULL, [s * 0.3, 1.06, -0.26], [0.3, 0.06, 0.08]);
       }
-      b.box('torso', GOLD, [0.09, 1.25, 0.116], [0.05, 0.05, 0.012]);
+      const tiers = [0.34, 0.24, 0.36, 0.22, 0.3, 0.18, 0.24]; // the pagoda: platforms wide and narrow
+      tiers.forEach((w, i) => b.box('torso', i % 2 ? HULL : '#b4bdc6', [0, 1.36 + i * 0.105, -0.3], [w, 0.1, 0.17 - i * 0.01]));
+      b.cyl('torso', DARK, [0, 2.13, -0.3], [0.025, 0.2, 0.025], [0, 0, 0], 5);
+      b.cyl('torso', STEEL, [0, 1.95, -0.3], [0.03, 0.36, 0.03], [0, 0, Math.PI / 2], 6);
+      funnel(b, 'torso', [0, 1.3, -0.44], 0.4, 0.16, [-0.55, 0, 0]);
     } },
-  // Largest of all: three triple 46 cm turrets, gold chrysanthemum, single raked funnel, clipper-bow collar.
-  yamato: { coat: '#6f7781', pants: '#8a6a48', accent: '#8e44ad', hair: '#3a2418', hairStyle: 'ponytail', longCoat: true, height: 1.07, boots: '#4a2a22',
+  // The largest: purple greatcoat, a triple 46 cm turret out at each shoulder, gold chrysanthemum, tall raked funnel.
+  yamato: { coat: '#7a4a9e', pants: '#3d2754', accent: '#f0b8d8', hair: '#23262e', hairStyle: 'short', coatTo: 0.3, trim: GOLD, belt: GOLD, tie: null, front: WHITE, height: 1.12, boots: '#4a2f55', cuffs: GOLD,
     gear(b) {
-      turret(b, 'torso', 0.38, 1.46, -0.16, 3, 1.3);
-      turret(b, 'torso', -0.38, 1.46, -0.16, 3, 1.3);
-      turret(b, 'hips', 0, 0.98, -0.26, 3, 1.3, STEEL, Math.PI);
-      funnel(b, 'torso', 0, 1.45, -0.27, 0.38, 0.14, -0.42);
-      b.box('torso', DECK, [0, 1.25, -0.17], [0.34, 0.5, 0.09]);
-      b.ball('torso', GOLD, [0, 1.23, 0.135], [0.09, 0.09, 0.03]);
-      b.box('head', GOLD, [0.1, 1.68, 0.09], [0.06, 0.06, 0.02], [0, 0, 0.78]);
-    } },
-  // Sister of Yamato, in workwear: rolled sleeves, hard-worn, one great triple turret on the shoulder, tool belt.
-  musashi: { coat: '#4a4f57', pants: '#4b4034', accent: '#6c3483', skin: '#c98e66', hair: '#d8d4cc', hairStyle: 'spiky', sleeves: 'rolled', boots: '#5a3b22', gloves: '#6b5036', height: 1.06,
-    gear(b) {
-      turret(b, 'torso', 0.34, 1.52, -0.03, 3, 1.55, '#737b84');
-      b.box('torso', '#737b84', [0.29, 1.43, -0.03], [0.19, 0.08, 0.24]);
-      b.box('torso', DECK, [0, 1.2, -0.16], [0.3, 0.38, 0.09]);
-      funnel(b, 'torso', -0.08, 1.45, -0.23, 0.3, 0.12, -0.42);
-      for (const [x, c] of [[-0.14, '#7a5230'], [-0.05, '#7a5230'], [0.14, '#7a5230']]) b.box('hips', c, [x, 0.9, 0.12], [0.075, 0.11, 0.05]);
-      b.cyl('hips', STEEL, [0.2, 0.82, 0.04], [0.03, 0.26, 0.03]);
-      b.box('hips', STEEL, [0.2, 0.68, 0.04], [0.08, 0.05, 0.05]);
-    } },
-  // Nagato's steady partner: short jacket, bob, field cap, turrets worn low at the hips, straight twin funnels.
-  mutsu: { coat: '#6b4440', pants: '#3b3f47', accent: '#a93226', hair: '#7a4326', hairStyle: 'bob', hat: 'field', hatColor: '#a93226', height: 1.0,
-    gear(b) {
+      b.box('torso', DECK, [0, 1.27, -0.2], [0.42, 0.5, 0.12]);
       for (const s of [1, -1]) {
-        turret(b, 'hips', s * 0.29, 1.02, 0, 2, 1.2);
-        turret(b, 'hips', s * 0.3, 0.86, -0.1, 2, 1.0);
-        funnel(b, 'torso', s * 0.08, 1.4, -0.2, 0.34, 0.1);
+        b.box('torso', HULL, [s * 0.32, 1.42, -0.2], [0.36, 0.09, 0.14]);
+        turret(b, 'torso', [s * 0.47, 1.5, -0.26], 3, 1.3);
       }
-      b.box('torso', STEEL, [0, 1.2, -0.16], [0.3, 0.3, 0.08]);
-      b.box('torso', GOLD, [-0.09, 1.25, 0.116], [0.05, 0.03, 0.012]);
+      funnel(b, 'torso', [0, 1.62, -0.36], 0.55, 0.19, [-0.38, 0, 0], STEEL);
+      b.ball('torso', GOLD, [0, 1.32, 0.135], [0.13, 0.13, 0.045]);
+      b.ball('head', GOLD, [0.125, 1.68, 0.06], [0.07, 0.07, 0.05]);
     } },
-  // Takao-class heavy cruiser: the great raked bridge, joined funnels, five twin 20 cm turrets, lookout's binoculars.
-  atago: { coat: '#2f4f78', pants: '#26344a', accent: '#2e86c1', hair: '#caa04f', hairStyle: 'wavy', hat: 'beret', height: 1.02,
+  // Her sister, a dock hand: bare arms, braces, white crop of hair; one enormous triple turret on the left shoulder.
+  musashi: { coat: '#ece2cc', pants: '#5b3a7e', accent: '#6c3483', hair: '#4a4f5a', hairStyle: 'spiky', fringe: false, sleeves: 'none', arm: 1.5, tie: null, collar: '#ece2cc', trousers: 'wide', boots: '#6b4526', gloves: '#6b4526', height: 1.09, bulk: 1.08, stance: 'akimbo',
     gear(b) {
-      b.box('torso', '#77828e', [0, 1.36, -0.2], [0.27, 0.44, 0.14], [-0.14, 0, 0]);
-      b.box('torso', STEEL, [0, 1.63, -0.23], [0.34, 0.13, 0.17]);
-      b.box('torso', '#9fd4ee', [0, 1.65, -0.14], [0.3, 0.03, 0.01]);
-      funnel(b, 'torso', 0.1, 1.2, -0.3, 0.36, 0.09, -0.55);
-      for (const s of [1, -1]) { turret(b, 'hips', s * 0.24, 0.98, -0.05, 2, 0.8); turret(b, 'hips', s * 0.27, 0.84, -0.13, 2, 0.75); }
-      turret(b, 'torso', 0.3, 1.45, -0.06, 2, 0.75);
-      for (const s of [1, -1]) b.cyl('torso', DARK, [s * 0.04, 1.19, 0.15], [0.065, 0.1, 0.065], [1.4, 0, 0]);
-      b.box('torso', DARK, [0, 1.3, 0.12], [0.16, 0.012, 0.012]);
+      b.box('torso', HULL, [0.3, 1.5, -0.24], [0.26, 0.3, 0.1]);
+      turret(b, 'torso', [0.42, 1.66, -0.34], 3, 1.9); // high behind the shoulder, clear of the arm
+      for (const s of [1, -1]) {
+        b.box('torso', '#4a2f1c', [s * 0.1, 1.21, 0.118], [0.045, 0.38, 0.03], [-0.05, 0, 0]);
+        b.box('torso', '#4a2f1c', [s * 0.1, 1.21, -0.118], [0.045, 0.38, 0.03], [0.05, 0, 0]);
+        b.box('hips', '#8a5a30', [s * 0.13, 0.9, 0.12], [0.11, 0.13, 0.06]);
+      }
+      funnel(b, 'torso', [-0.12, 1.35, -0.24], 0.42, 0.15, [-0.38, 0, 0], STEEL);
+      b.within([-0.2, 0.83, 0.0], [0.12, 0, 0], () => { // a maul in the belt
+        b.cyl('hips', DECK, [0, 0, 0], [0.035, 0.4, 0.035], [0, 0, 0], 6);
+        b.box('hips', GUN, [0, -0.2, 0], [0.09, 0.09, 0.17]);
+      });
     } },
-  // Agano-class light cruiser: slim, headset, floatplane on a catapult over her shoulder, torpedo tubes, 15 cm twins.
-  yahagi: { coat: '#2f6d66', pants: '#23403f', accent: '#1abc9c', hair: '#20303a', hairStyle: 'bun', hat: 'headset', height: 0.99,
+  // Nagato's steady partner: short red jacket, cream trousers; all four turrets low at the hips, like a broad skirt of steel.
+  mutsu: { coat: '#b23a2e', pants: '#efe3c6', accent: '#7c2119', hair: '#8a4a24', hairStyle: 'bob', hat: 'peaked', hatColor: '#b23a2e', hatBand: '#efe3c6', buttons: GOLD, boots: '#5a2a20', height: 1.01, tie: '#efe3c6',
     gear(b) {
-      b.box('torso', STEEL, [0.14, 1.52, -0.19], [0.07, 0.05, 0.5], [-0.25, 0, 0]);
-      b.cyl('torso', '#8ea58c', [0.14, 1.62, -0.19], [0.065, 0.34, 0.065], [Math.PI / 2 - 0.25, 0, 0]);
-      b.box('torso', '#8ea58c', [0.14, 1.64, -0.17], [0.42, 0.014, 0.09], [-0.25, 0, 0]);
-      b.box('torso', '#c0392b', [0.3, 1.65, -0.17], [0.05, 0.016, 0.05], [-0.25, 0, 0]);
-      b.box('torso', '#8ea58c', [0.14, 1.72, -0.39], [0.012, 0.1, 0.06]);
-      funnel(b, 'torso', -0.04, 1.28, -0.2, 0.3, 0.1, -0.3);
-      for (const s of [1, -1]) turret(b, 'hips', s * 0.24, 0.95, 0, 2, 0.75);
-      for (let i = 0; i < 4; i++) b.cyl('hips', GUN, [-0.12 + i * 0.075, 0.9, -0.16], [0.055, 0.34, 0.055], [0, 0, Math.PI / 2 - 1.2], 6);
+      b.cyl('hips', HULL, [0, 0.96, -0.06], [0.66, 0.08, 0.4], [0, 0, 0], 10);
+      for (const s of [1, -1]) {
+        turret(b, 'hips', [s * 0.45, 0.98, 0.0], 2, 1.65, { yaw: s * 0.25 });
+        turret(b, 'hips', [s * 0.36, 0.94, -0.27], 2, 1.5, { yaw: s * 0.9 });
+      }
+      funnel(b, 'torso', [0, 1.22, -0.22], 0.44, 0.17, [-0.1, 0, 0], HULL, '#efe3c6');
     } },
-  // Kagero-class "lucky" destroyer: sailor work dress and cap, lifebuoy across the back, two funnels, depth charges.
-  yukikaze: { coat: '#eef1f4', pants: '#2b4468', accent: '#2f7fc4', collar: '#2b4468', hair: '#5a3a2a', hairStyle: 'bob', hat: 'sailor', height: 0.97,
+  // Takao class: the bridge like a castle fills her back, with its joined funnel. Beret, golden waves, lookout's glasses.
+  atago: { coat: '#3a4a5e', pants: '#f0f3f7', accent: '#f2c14e', hair: '#8c3b26', hairStyle: 'short', hat: 'beret', hatColor: '#1d2025', boots: '#2a2f38', cuffs: WHITE, height: 1.03, stance: 'hip',
     gear(b) {
-      b.box('torso', '#2b4468', [0, 1.35, -0.115], [0.3, 0.17, 0.02]);
-      b.add('torso', RING(), '#e8663d', [0, 1.14, -0.18], [0.46, 0.46, 0.5]);
-      for (const s of [1, -1]) b.box('torso', WHITE, [s * 0.18, 1.14, -0.18], [0.085, 0.07, 0.11]);
-      funnel(b, 'torso', 0.09, 1.45, -0.19, 0.24, 0.08, -0.2);
-      funnel(b, 'torso', -0.09, 1.4, -0.19, 0.2, 0.08, -0.2);
-      turret(b, 'hips', -0.24, 0.93, 0.02, 2, 0.75);
-      for (let i = 0; i < 3; i++) b.cyl('hips', '#4b5a4b', [-0.11 + i * 0.11, 0.94, -0.15], [0.085, 0.1, 0.085], [0, 0, Math.PI / 2]);
-      b.cyl('torso', STEEL, [0.2, 1.62, -0.14], [0.012, 0.5, 0.012], [0, 0, 0], 5);
-      b.box('torso', WHITE, [0.29, 1.82, -0.14], [0.17, 0.09, 0.008]);
-      b.ball('torso', '#c0392b', [0.29, 1.82, -0.132], [0.05, 0.05, 0.008]);
+      b.box('torso', HULL, [0, 1.3, -0.27], [0.52, 0.62, 0.2]);
+      b.box('torso', '#b4bdc6', [0, 1.56, -0.26], [0.7, 0.12, 0.25]);
+      b.box('torso', GLASS, [0, 1.655, -0.26], [0.6, 0.06, 0.23]);
+      b.box('torso', '#b4bdc6', [0, 1.75, -0.27], [0.64, 0.12, 0.23]);
+      b.box('torso', HULL, [0, 1.87, -0.28], [0.36, 0.13, 0.17]);
+      b.cyl('torso', STEEL, [0, 1.96, -0.28], [0.045, 0.5, 0.045], [0, 0, Math.PI / 2], 6);
+      funnel(b, 'torso', [0, 1.35, -0.46], 0.5, 0.17, [-0.5, 0, 0]);
+      for (const s of [1, -1]) {
+        turret(b, 'hips', [s * 0.33, 0.95, -0.12], 2, 1.15, { yaw: s * 0.35 });
+        b.cyl('torso', DARK, [s * 0.045, 1.17, 0.165], [0.075, 0.12, 0.075], [1.4, 0, 0]);
+      }
     } },
-  // Forty knots, fifteen torpedo tubes: goggles, windbreaker, streaming tail, three quintuple mounts on her back.
-  shimakaze: { coat: '#48c9b0', pants: '#2c3a42', accent: '#f4f6f7', collar: '#2c3a42', hair: '#b9a58a', hairStyle: 'streamed', hat: 'goggles', height: 0.98, boots: '#e8eaed',
+  // Agano class: slim, black coverall and teal vest, hair up; her floatplane rides its catapult above her shoulders.
+  yahagi: { coat: '#b8862e', pants: '#2e2a24', accent: '#ffd257', hair: '#1c2733', hairStyle: 'bun', fringe: false, hat: 'headset', sleeves: 'rolled', boots: '#1f1b16', tie: '#2e2a24', collar: '#2e2a24', height: 1.0, bulk: 0.94,
     gear(b) {
-      for (let row = 0; row < 3; row++) {
-        const y = 1.06 + row * 0.16, z = -0.19 - row * 0.015;
-        b.box('torso', STEEL, [0, y, z], [0.46, 0.05, 0.13]);
+      b.box('torso', HULL, [0, 1.35, -0.2], [0.16, 0.5, 0.1]);
+      b.box('torso', GUN, [0.03, 1.32, -0.3], [0.1, 0.1, 0.3]); // the catapult's arm, holding the plane
+      b.within([0.05, 1.44, -0.44], [-0.12, -0.35, 0.14], () => { // her plane rides the catapult on her back, not above her head
+        b.box('torso', GUN, [0, -0.12, 0], [0.07, 0.06, 0.66]);
+        b.cyl('torso', '#dfe4c4', [0, 0.05, 0], [0.12, 0.56, 0.12], [Math.PI / 2, 0, 0]);
+        b.ball('torso', DARK, [0, 0.05, 0.28], [0.13, 0.13, 0.1]);
+        b.box('torso', '#dfe4c4', [0, 0.02, 0.1], [1.06, 0.025, 0.17]);
+        b.box('torso', '#dfe4c4', [0, 0.17, 0.11], [0.9, 0.025, 0.15]);
+        for (const s of [1, -1]) {
+          b.cyl('torso', RED, [s * 0.36, 0.187, 0.11], [0.12, 0.012, 0.12], [0, 0, 0], 10);
+          b.box('torso', '#ffd257', [s * 0.3, 0.02, 0.187], [0.42, 0.03, 0.02]);
+          b.box('torso', GUN, [s * 0.3, 0.095, 0.1], [0.018, 0.14, 0.018]);
+        }
+        b.box('torso', '#dfe4c4', [0, 0.06, -0.26], [0.32, 0.02, 0.1]);
+        b.box('torso', RED, [0, 0.13, -0.27], [0.02, 0.15, 0.1]);
+        b.add('torso', TAPER(0.4), '#b9c2a0', [0, -0.05, 0.08], [0.09, 0.46, 0.08], [Math.PI / 2, 0, 0]);
+      });
+      for (const s of [1, -1]) turret(b, 'hips', [s * 0.29, 0.93, 0.02], 2, 1.05);
+      for (let i = 0; i < 4; i++) b.cyl('hips', GUN, [0, 0.84 + (i % 2) * 0.075, -0.17 - (i >> 1) * 0.075], [0.07, 0.62, 0.07], [0, 0, Math.PI / 2 - 0.12], 6);
+    } },
+  // Kagero class, the lucky one: white sailor's work dress, an orange lifebuoy slung round her, a signal flag flying.
+  yukikaze: { coat: '#fbfcfd', pants: '#27508c', accent: '#27508c', collar: '#27508c', hair: '#6b4128', hairStyle: 'short', hat: 'sailor', cuffs: '#27508c', tie: RED, trousers: 'wide', boots: '#f0f0ec', height: 1.02, bulk: 1.04, front: '#27508c', buttons: GOLD,
+    gear(b) {
+      b.box('torso', '#27508c', [0, 1.34, -0.135], [0.36, 0.2, 0.02]);
+      b.within([0, 1.06, 0], [0, 0, -0.72], () => { // the lifebuoy, from her right shoulder to her left hip
+        b.add('torso', RING(), '#ff6b2b', [0, 0, 0], [0.8, 0.72, 0.85], [Math.PI / 2, 0, 0]);
+        for (let i = 0; i < 4; i++) {
+          const a = Math.PI / 4 + i * Math.PI / 2;
+          b.box('torso', WHITE, [Math.cos(a) * 0.32, 0, Math.sin(a) * 0.29], [0.13, 0.1, 0.19], [0, -a, 0]);
+        }
+      });
+      funnel(b, 'torso', [0.09, 1.42, -0.24], 0.3, 0.11, [-0.2, 0, 0], STEEL, WHITE);
+      funnel(b, 'torso', [-0.09, 1.36, -0.24], 0.26, 0.11, [-0.2, 0, 0], STEEL, WHITE);
+      b.cyl('torso', DARK, [0.23, 1.66, -0.2], [0.018, 0.66, 0.018], [0, 0, -0.12], 5);
+      b.within([0.42, 1.88, -0.2], [0, 0, -0.12], () => {
+        b.box('torso', '#2f6fd0', [0, 0, 0], [0.3, 0.19, 0.014]);
+        b.box('torso', WHITE, [0, 0, 0], [0.16, 0.09, 0.02]);
+      });
+      turret(b, 'hips', [-0.3, 0.92, 0.0], 2, 1.0);
+    } },
+  // Forty knots and fifteen torpedo tubes: mint windbreaker, streaming hair and scarf, three quintuple mounts fanned on her back.
+  shimakaze: { coat: '#43e0bd', pants: '#22303a', accent: WHITE, collar: WHITE, hair: '#e3c98f', hairStyle: 'streamed', hat: 'goggles', front: '#22303a', cuffs: '#22303a', tie: null, height: 0.98, bulk: 0.95, boots: WHITE, stance: 'ready',
+    gear(b) {
+      for (const [x, y] of [[-0.34, 1.16], [0.34, 1.16], [0, 0.86]]) { // three quintuple mounts, muzzles to the sky
+        b.box('torso', HULL, [x, y - 0.06, -0.27], [0.24, 0.2, 0.1]);
         for (let i = 0; i < 5; i++) {
-          b.cyl('torso', GUN, [-0.176 + i * 0.088, y + 0.05, z - 0.03], [0.07, 0.34, 0.07], [Math.PI / 2 + 0.2, 0, 0]);
-          b.ball('torso', '#d9534a', [-0.176 + i * 0.088, y + 0.015, z + 0.14], [0.055, 0.055, 0.075]);
+          const dx = x + (i - 2) * 0.046;
+          b.cyl('torso', '#5d6771', [dx, y + 0.04, -0.27], [0.042, 0.46, 0.042], [0, 0, 0], 5);
+          b.cyl('torso', RED, [dx, y + 0.29, -0.27], [0.044, 0.05, 0.044], [0, 0, 0], 5);
         }
       }
-      for (const s of [1, -1]) {
-        turret(b, 'hips', s * 0.23, 0.92, 0.02, 2, 0.7);
-        b.box('torso', WHITE, [s * 0.14, 1.18, 0.105], [0.035, 0.34, 0.02], [0, 0, s * 0.1]);
-      }
+      b.cyl('torso', WHITE, [0, 1.42, 0], [0.24, 0.08, 0.22], [0, 0, 0], 10); // scarf, both ends trailing back over her shoulder
+      b.box('torso', WHITE, [0.07, 1.3, -0.36], [0.09, 0.26, 0.03], [0.3, 0, 0.25]);
+      b.box('torso', WHITE, [0.12, 1.1, -0.42], [0.08, 0.22, 0.03], [0.4, 0, 0.25]);
     } },
-  // Akagi: converted hull, long flight deck, the island unusually to PORT, one huge down-curved funnel to starboard.
-  akagi: { coat: '#8d4a26', pants: '#3a2f2a', accent: '#d35400', hair: '#191516', hairStyle: 'long', hat: null, height: 1.03, longCoat: true,
+  // First fleet carrier of her line: the three stepped decks she was built with, island to PORT, one great funnel turned down.
+  akagi: { coat: '#d9541e', pants: '#43302a', accent: '#43302a', hair: '#1b1719', hairStyle: 'long', hat: 'band', trousers: 'wide', cuffs: WHITE, tie: WHITE, height: 1.04,
     gear(b) {
-      flightDeck(b, 1, '#6d747c', DECK);
-      b.box('torso', STEEL, [-0.3, 1.34, -0.21], [0.17, 0.13, 0.16]);
-      b.cyl('torso', STEEL, [-0.4, 1.23, -0.21], [0.13, 0.26, 0.17], [0, 0, -0.55]);
-      b.cyl('torso', DARK, [-0.47, 1.12, -0.21], [0.14, 0.04, 0.18], [0, 0, -0.55]);
-      b.box('head', '#d35400', [0, 1.69, 0.05], [0.27, 0.035, 0.2], [0.25, 0, 0]); // hachimaki-style work band
+      deck(b, [0, 1.36, -0.34], [-0.28, 0, 0], 0.66, 1.0, { dashes: 9 }); // one long deck, leaning back over her shoulders
+      island(b, [0.4, 1.5, -0.2], 1.15);
+      b.box('torso', HULL, [-0.36, 1.42, -0.33], [0.2, 0.2, 0.2]);
+      b.within([-0.5, 1.28, -0.33], [0, 0, -0.75], () => {
+        b.cyl('torso', STEEL, [0, 0, 0], [0.2, 0.4, 0.25], [0, 0, 0], 10);
+        b.cyl('torso', DARK, [0, -0.19, 0], [0.22, 0.07, 0.27], [0, 0, 0], 10);
+      });
     } },
-  // Zuikaku: splinter camouflage deck, island to starboard with two down-turned funnels, braids.
-  zuikaku: { coat: '#5d7a4a', pants: '#34442f', accent: '#e67e22', hair: '#4b2f20', hairStyle: 'braids', hat: 'field', hatColor: '#3f5a34', height: 1.0,
+  // Late-war camouflage: her deck in green splinters slung aslant like a surfboard, island and twin funnels to starboard.
+  zuikaku: { coat: '#6d9440', pants: '#3d5230', accent: '#ff9a2e', hair: '#5b3520', hairStyle: 'braids', hat: 'field', hatColor: '#4d6f2e', hatBand: '#ff9a2e', cuffs: '#3d5230', front: '#a9c46c', height: 1.0,
     gear(b) {
-      flightDeck(b, -1, '#596b5c', '#6f8a52', '#35502f');
-      for (const y of [1.3, 1.1]) {
-        b.cyl('torso', STEEL, [-0.31, y, -0.22], [0.09, 0.16, 0.11], [0, 0, -0.9]);
-        b.cyl('torso', DARK, [-0.375, y - 0.052, -0.22], [0.1, 0.035, 0.12], [0, 0, -0.9]);
-      }
-      for (const s of [1, -1]) b.box('torso', '#8fa668', [s * 0.11, 1.17, 0.11], [0.09, 0.07, 0.03]);
+      b.within([0, 1.3, -0.25], [0, 0, -0.72], () => {
+        deck(b, [0, 0, 0], [0, 0, 0], 0.42, 1.62, { hull: '#4b6040', face: '#86ab50', camo: ['#2f4d2a', '#c5cf8e'], dashes: 7 });
+        island(b, [-0.26, 0.42, 0], 0.95, '#6b8560');
+        for (const y of [0.12, -0.08]) {
+          b.cyl('torso', STEEL, [-0.28, y, 0], [0.11, 0.2, 0.13], [0, 0, -1.1]);
+          b.cyl('torso', DARK, [-0.36, y - 0.04, 0], [0.12, 0.045, 0.14], [0, 0, -1.1]);
+        }
+      });
+      b.cyl('torso', '#ff9a2e', [0, 1.42, 0], [0.22, 0.07, 0.21], [0, 0, 0], 10); // neckerchief
+      b.box('torso', '#ff9a2e', [0, 1.34, 0.14], [0.09, 0.13, 0.03]);
     } },
-  // Shinano: armoured deck on a Yamato hull, funnel integrated in the island and canted outward; calm, pale greatcoat.
-  shinano: { coat: '#a9b8d0', pants: '#5c6578', accent: '#4a5a80', hair: '#e8ebf2', hairStyle: 'long', hat: 'peaked', hatColor: '#a9b8d0', longCoat: true, height: 1.05, gloves: '#4a5a80',
+  // Built on a battleship's hull: pale coat to the ankles, dark grey bob, her armoured deck raised on her back, funnel canted out.
+  shinano: { coat: '#dfe8f6', pants: '#7283a3', accent: '#5a78b8', collar: '#5a78b8', hair: '#3a4150', hairStyle: 'bob', hat: 'peaked', hatColor: '#5a78b8', hatBand: WHITE, coatTo: 0.2, trim: '#5a78b8', buttons: '#5a78b8', cuffs: '#5a78b8', belt: '#5a78b8', gloves: '#5a78b8', height: 1.08, stance: 'clasped',
     gear(b) {
-      flightDeck(b, -1, '#7d8699', '#8e96a5');
-      b.box('torso', '#7d8699', [0, 0.89, -0.23], [0.54, 0.1, 0.11]); // anti-torpedo bulge
-      b.box('torso', '#7d8699', [0, 1.73, -0.23], [0.5, 0.06, 0.1]);  // armoured lip
-      funnel(b, 'torso', -0.37, 1.76, -0.23, 0.24, 0.09, 0, 0.45);
-      for (const s of [1, -1]) b.box('torso', GOLD, [s * 0.17, 1.43, 0.05], [0.09, 0.025, 0.1]);
+      deck(b, [0, 1.42, -0.36], [-0.3, 0, 0], 0.5, 1.2, { hull: '#4c5f86', face: '#8b9bbb', dashes: 7 }); // her armoured deck, raised on the back, clear of the shoulders
+      b.box('torso', '#4c5f86', [-0.4, 1.54, -0.3], [0.44, 0.08, 0.16]); // the sponson that carries island and funnel
+      island(b, [-0.36, 1.7, -0.28], 1.05, '#c3cfe4');
+      funnel(b, 'torso', [-0.52, 1.72, -0.28], 0.36, 0.14, [0, 0, 0.42], '#c3cfe4');
+      for (const s of [1, -1]) b.box('torso', '#5a78b8', [s * 0.24, 1.44, 0], [0.16, 0.035, 0.18]);
     } },
 };
 
 // A ship we do not know: the look of her role, in her colour.
 const ROLE_STYLE = {
-  flagship: { hat: 'peaked', longCoat: true, turrets: 3, height: 1.04 },
-  battleship: { hat: 'field', turrets: 3, height: 1.04 },
-  'escort-lead': { hat: 'beret', turrets: 2, height: 1.01 },
-  escort: { hat: 'headset', turrets: 2, height: 0.99 },
-  destroyer: { hat: 'sailor', turrets: 1, height: 0.97 },
-  carrier: { hat: null, deck: true, height: 1.02, longCoat: true },
+  flagship: { hat: 'peaked', hatColor: WHITE, coatTo: 0.36, turrets: 3, height: 1.05 },
+  battleship: { hat: 'field', turrets: 3, height: 1.06 },
+  'escort-lead': { hat: 'beret', turrets: 2, height: 1.02 },
+  escort: { hat: 'headset', turrets: 2, height: 1 },
+  destroyer: { hat: 'sailor', turrets: 1, height: 0.96 },
+  carrier: { hat: 'band', deck: true, height: 1.03 },
 };
 const hash = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 const validColor = c => /^#[0-9a-f]{6}$/i.test(c || '');
@@ -390,17 +471,21 @@ const validColor = c => /^#[0-9a-f]{6}$/i.test(c || '');
 function designFor(ship) {
   const key = String(ship.name || '').toLowerCase();
   if (Object.hasOwn(DESIGNS, key)) return { ...BASE, ...DESIGNS[key] };
-  const style = ROLE_STYLE[ship.role] || ROLE_STYLE.destroyer;
+  const style = Object.hasOwn(ROLE_STYLE, ship.role) ? ROLE_STYLE[ship.role] : ROLE_STYLE.destroyer;
   const h = hash(key);
   const accent = validColor(ship.color) ? ship.color : '#48a9c9';
   return {
-    ...BASE, ...style, accent, coat: '#' + new THREE.Color(accent).multiplyScalar(0.55).getHexString(),
-    hair: ['#2b2320', '#6a4228', '#caa04f', '#8a3b2a', '#d8d4cc'][h % 5],
-    hairStyle: ['short', 'bob', 'ponytail', 'bun', 'long', 'wavy'][(h >>> 3) % 6],
+    ...BASE, accent, coat: '#' + new THREE.Color(accent).multiplyScalar(0.7).getHexString(), hatColor: accent,
+    hair: ['#2b2320', '#6a4228', '#e0b45a', '#8a3b2a', '#e6e2da'][h % 5],
+    hairStyle: ['short', 'bob', 'ponytail', 'bun', 'long', 'wavy'][(h >>> 3) % 6], ...style,
     gear(b) {
-      if (style.deck) return flightDeck(b, h & 1 ? 1 : -1, STEEL, DECK);
-      for (let i = 0; i < style.turrets; i++) turret(b, i ? 'hips' : 'torso', i === 2 ? -0.28 : 0.3, i ? 0.95 : 1.45, -0.1, 2, 1);
-      funnel(b, 'torso', 0, 1.35, -0.2, 0.32, 0.1, -0.3);
+      const side = h & 1 ? 1 : -1;
+      if (style.deck) { deck(b, [0, 1.3, -0.24], [0, 0, side * 0.2], 0.5, 1.1); island(b, [side * 0.34, 1.6, -0.24]); return; }
+      turret(b, 'torso', [side * 0.42, 1.44, -0.12], 2, 1.5);
+      b.box('torso', HULL, [side * 0.3, 1.38, -0.14], [0.26, 0.07, 0.14]);
+      if (style.turrets > 1) turret(b, 'hips', [-side * 0.34, 0.95, -0.05], 2, 1.2);
+      if (style.turrets > 2) turret(b, 'hips', [side * 0.34, 0.95, -0.05], 2, 1.2);
+      funnel(b, 'torso', [0, 1.34, -0.24], 0.44, 0.15, [-0.3, 0, 0]);
     },
   };
 }
@@ -408,6 +493,15 @@ function designFor(ship) {
 // ---------- shared resources ----------
 let material = null, users = 0;
 const geometries = new Map(); // design key -> {geo, refs}
+
+/** Lit like the rest, with a little light of her own: she must stay legible in the evening office. */
+function createMaterial() {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true });
+  m.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += diffuseColor.rgb * 0.16;');
+  };
+  return m;
+}
 
 function acquire(key, design) {
   let e = geometries.get(key);
@@ -418,7 +512,7 @@ function acquire(key, design) {
     geometries.set(key, e = { geo: b.build(), refs: 0 });
   }
   e.refs++;
-  material ||= new THREE.MeshLambertMaterial({ vertexColors: true });
+  material ||= createMaterial();
   users++;
   return e.geo;
 }
@@ -498,6 +592,15 @@ const POSES = {
   },
 };
 
+// How she stands at rest, over the idle pose.
+const STANCES = {
+  behind(B) { for (const [s, k] of [['L', 1], ['R', -1]]) { B['arm' + s].rotation.set(0.45, 0, k * 0.16); B['fore' + s].rotation.set(-0.1, 0, -k * 0.75); } },
+  akimbo(B) { for (const [s, k] of [['L', 1], ['R', -1]]) { B['arm' + s].rotation.set(0.15, 0, k * 0.72); B['fore' + s].rotation.set(-0.35, 0, -k * 1.5); } B.legL.rotation.z = 0.12; B.legR.rotation.z = -0.12; },
+  hip(B) { B.armR.rotation.set(0.1, 0, -0.68); B.foreR.rotation.set(-0.35, 0, 1.45); B.hips.rotation.z = 0.05; B.legL.rotation.z = -0.02; },
+  ready(B) { B.torso.rotation.x = 0.14; B.head.rotation.x = -0.12; for (const [s, k] of [['L', 1], ['R', -1]]) { B['arm' + s].rotation.set(0.3, 0, k * 0.22); B['fore' + s].rotation.x = -0.9; } B.legL.rotation.x = -0.16; B.legR.rotation.x = 0.12; B.shinL.rotation.x = 0.1; },
+  clasped(B) { for (const [s, k] of [['L', 1], ['R', -1]]) { B['arm' + s].rotation.set(-0.3, 0, -k * 0.02); B['fore' + s].rotation.set(-0.5, 0, -k * 0.85); } },
+};
+
 function walkPose(B, t) {
   const w = t * 8;
   for (const [s, o, k] of [['L', 0, 1], ['R', Math.PI, -1]]) {
@@ -529,9 +632,9 @@ function fromGeometry(ship) {
   mesh.bind(skeleton);
   // Generous fixed bounds, for culling and picking in every pose.
   mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 1.45);
-  mesh.boundingBox = new THREE.Box3(new THREE.Vector3(-0.7, 0, -0.7), new THREE.Vector3(0.7, 2.4, 0.7));
+  mesh.boundingBox = new THREE.Box3(new THREE.Vector3(-0.8, 0, -0.8), new THREE.Vector3(0.8, 2.4, 0.8));
   const object3d = new THREE.Group();
-  mesh.scale.setScalar(design.height);
+  mesh.scale.set(design.height * design.bulk, design.height, design.height * design.bulk);
   object3d.add(mesh);
 
   const B = Object.fromEntries(bones.map(b => [b.name, b]));
@@ -543,7 +646,7 @@ function fromGeometry(ship) {
     for (const n of PROPS) B[n].scale.setScalar(0);
     B.torso.scale.setScalar(1 + sin(t * 1.8) * 0.008); // breathing
     if (walking) walkPose(B, t);
-    else POSES[activity](B, t);
+    else { POSES[activity](B, t); if (activity === 'idle') STANCES[design.stance]?.(B); }
   }
   pose();
 
