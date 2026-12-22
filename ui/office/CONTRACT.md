@@ -58,6 +58,7 @@ Never show an activity that no state or event supports.
 - `setBoard(tasks)`: wall order board, `[{id, summary, assignee, status}]`.
 - `on('pick', fn)`: `{type:'ship'|'op'|'board'|'floor', id?}`; `on('hover', fn)`: same.
 - `stats() -> {fps, drawCalls, triangles}`, `dispose()`. No rendering while `document.hidden`.
+- `setPaused(bool)`: same rules as a hidden page (walks end at once, no frames), for when the scene is wholly covered (the panel on a phone).
 Text from ships is drawn on a canvas or set with `textContent`, never as HTML.
 
 ## characters.js, models.js (Shimakaze)

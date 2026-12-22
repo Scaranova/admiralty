@@ -217,7 +217,10 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
   }
   const colorOf = name => safeColor([...ships.values()].find(s => s.ship.name === name)?.ship.color);
   const finish = s => { const f = s.done; s.done = null; f?.(); };
-  const instantly = () => still || document.hidden;
+  // Nobody watches: the page is hidden, or the caller has covered the scene (setPaused).
+  let paused = false;
+  const asleep = () => document.hidden || paused;
+  const instantly = () => still || asleep();
   const atDesk = s => s.visible && !s.walking && s.spot?.group === 'desk';
   function paintDesks() {
     const lit = new Set([...ships.values()].filter(s => atDesk(s) && BUSY.has(s.activity)).map(s => seating.desk(s.id)));
@@ -588,10 +591,11 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
     if (quality.shadows) { quality.shadows = false; shadowsStale = true; }
     else if (quality.ratio > 1) { quality.scale *= 0.8; resize(); }
   }
-  const wake = () => { cancelAnimationFrame(raf); raf = 0; if (!document.hidden && !disposed) { last = 0; lastRender = performance.now(); frames = []; dirty = true; raf = requestAnimationFrame(frame); } };
+  const wake = () => { cancelAnimationFrame(raf); raf = 0; if (!asleep() && !disposed) { last = 0; lastRender = performance.now(); frames = []; dirty = true; raf = requestAnimationFrame(frame); } };
+  const endWalks = () => { for (const s of ships.values()) if (s.walking) walk(s, s.leaving ? layout.door : s.spot); };
   on(document, 'visibilitychange', () => {
     // Nobody watches: end the walks at once, so that what is shown on return is true.
-    if (document.hidden) for (const s of ships.values()) if (s.walking) walk(s, s.leaving ? layout.door : s.spot);
+    if (document.hidden) endWalks();
     wake();
   });
   on(canvas, 'webglcontextrestored', () => { shadowsStale = true; invalidate(); });
@@ -604,8 +608,15 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
     setNight(on) { nightGoal = on ? 1 : 0; if (still || performance.now() - started < 1500) { nightK = nightGoal; rooms.setNight(nightK); } invalidate(); },
     setReducedMotion(on) {
       still = !!on; overlay.classList.toggle('still', still);
-      if (still) for (const s of ships.values()) if (s.walking) walk(s, s.leaving ? layout.door : s.spot);
+      if (still) endWalks();
       invalidate();
+    },
+    /** The scene is wholly covered: no frames until resumed, same rules as a hidden page. */
+    setPaused(on) {
+      if (paused === !!on || disposed) return;
+      paused = !!on;
+      if (paused) endWalks();
+      wake();
     },
     /** Pixels covered by panels on each side: the view centres on what remains. */
     setInsets(next) { insets = { left: 0, right: 0, top: 0, bottom: 0, ...next }; if (!touched && follow == null) home(); invalidate(); },
