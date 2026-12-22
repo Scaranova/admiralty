@@ -187,9 +187,9 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
       const old = ships.get(ship.id);
       if (old) { old.ship = ship; dress(old); continue; }
       const s = {
-        id: ship.id, ship, holder: new THREE.Group(), char: null, pos: { ...layout.door }, yaw: layout.door.yaw, spot: null, place: null, path: [], sit: 0,
+        id: ship.id, ship, holder: new THREE.Group(), char: null, pos: { ...layout.door }, yaw: layout.door.yaw, spot: null, place: null, path: [], sit: 0, chair: null,
         activity: 'idle', visible: false, leaving: false, walking: false, marker: null, bubble: null, done: null, gone: false,
-        fresh: performance.now() - started < 8000,            // at page load she is simply there; later she comes in by the door
+        fresh: true,                                          // not placed yet, see justLoaded
       };
       s.holder.visible = false;
       s.label = createLabel('ship', { type: 'ship', id: ship.id }, () => ({ x: s.holder.position.x, y: TALL + 0.18 - s.sit * 0.35 + (s.marker ? 1.2 : 0), z: s.holder.position.z }));
@@ -222,6 +222,8 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
     for (let i = 0; i < layout.seats.desk.length; i++) rooms.setDesk(i, { lit: lit.has(i), color: color.get(i) || null });
     invalidate();
   }
+  // At page load she is simply there; later she comes in by the door.
+  const justLoaded = s => s.fresh && performance.now() - started < 8000;
   const wantsSeat = s => !!s.spot?.sit && !s.walking && SEATED.has(s.activity);
   const facing = s => (s.spot?.group === 'front' ? view.az : wantsSeat(s) ? s.spot.sit.yaw : s.spot?.yaw ?? s.yaw);
 
@@ -232,8 +234,9 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
     else if (s.spot) s.pos = { x: s.spot.x, z: s.spot.z };
     paintDesks(); finish(s); invalidate();
   }
+  function takeSeat(s) { s.yaw = facing(s); s.sit = wantsSeat(s) ? 1 : 0; s.chair = s.spot?.sit ?? null; }
   function walk(s, to) {
-    if (instantly() || !s.visible) { s.pos = { x: to.x, z: to.z }; arrive(s); s.yaw = facing(s); s.sit = wantsSeat(s) ? 1 : 0; return; }
+    if (instantly() || !s.visible) { s.pos = { x: to.x, z: to.z }; arrive(s); takeSeat(s); return; }
     s.path = grid.path(s.pos, to);
     if (!s.path.length) return arrive(s);
     if (!s.walking) { s.walking = true; s.char?.setWalking(true); paintDesks(); }
@@ -253,7 +256,7 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
     s.spot = spot;
     return new Promise(resolve => {
       s.done = resolve;
-      if (s.fresh && s.visible) { s.fresh = false; s.pos = { x: spot.x, z: spot.z }; arrive(s); s.yaw = facing(s); s.sit = wantsSeat(s) ? 1 : 0; }
+      if (justLoaded(s) && s.visible) { s.fresh = false; s.pos = { x: spot.x, z: spot.z }; arrive(s); takeSeat(s); }
       else walk(s, spot);
     });
   }
@@ -268,7 +271,7 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
       if (!s.visible || s.leaving) return;
       finish(s); seating.release(id); s.spot = null; s.place = null; s.leaving = true;
       setMarker(id, null);
-      if (s.fresh) arrive(s); else walk(s, layout.door);
+      if (justLoaded(s)) arrive(s); else walk(s, layout.door);
     }
     paintDesks(); invalidate();
   }
@@ -313,10 +316,13 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
       }
       if (!s.path.length) { arrive(s); h.visible = s.visible; if (!s.visible) return true; }
     }
-    const sit = wantsSeat(s) ? 1 : 0, yaw = s.walking ? s.heading ?? s.yaw : facing(s), k = still ? 1 : 1 - Math.exp(-dt * 10);
+    // She gets up from the chair she is leaving before the next one counts.
+    const next = s.spot?.sit;
+    if (next && s.sit < 0.01) s.chair = next;
+    const chair = s.chair, same = !!next && !!chair && next.x === chair.x && next.z === chair.z;
+    const sit = wantsSeat(s) && same ? 1 : 0, yaw = s.walking ? s.heading ?? s.yaw : facing(s), k = still ? 1 : 1 - Math.exp(-dt * 10);
     if (abs(sit - s.sit) > 0.002) { s.sit += (sit - s.sit) * k; moved = true; } else s.sit = sit;
     if (abs(turn(s.yaw, yaw)) > 0.002) { s.yaw += turn(s.yaw, yaw) * k; moved = true; }
-    const chair = s.spot?.sit;
     h.position.set(chair ? s.pos.x + (chair.x - s.pos.x) * s.sit : s.pos.x, 0, chair ? s.pos.z + (chair.z - s.pos.z) * s.sit : s.pos.z);
     h.rotation.y = s.yaw;
     if (s.marker) {
@@ -481,7 +487,7 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
   // ---------- tags ----------
   let tidied = 0;
   function placeLabels(now) {
-    const scale = clamp(view.ppm / 42, 0.86, 1.25), focused = document.activeElement;
+    const scale = round(clamp(view.ppm / 42, 0.86, 1.25) * 20) / 20, focused = document.activeElement;
     for (const l of labels) {
       const s = l.hit.type === 'ship' ? ships.get(l.hit.id) : null;
       const should = s ? s.visible && !s.bubble : true;
