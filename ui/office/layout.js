@@ -63,16 +63,16 @@ export function buildLayout(slots = 0) {
   // --- front desk: she who needs the Admiral stands on the rug, before the counter
   put('counter', 0.75, 5.6); put('bell', -2.8, 11.3); put('plant', 4.4, 11.4); put('plant', -2.9, 3.2);
   seats.front = [];
-  for (const z of [9.3, 7.7]) for (const dx of [-0.7, 0.7, -2.1, 2.1]) seats.front.push(seat(0.75 + dx, z, 0));
+  for (const [dx, z] of [[0, 9.4], [-1.8, 9.4], [1.8, 9.4], [-0.9, 7.8], [0.9, 7.8], [-2.6, 7.8], [2.6, 7.8]]) seats.front.push(seat(0.75 + dx, z, 0));
 
   // --- archive
   for (const z of [-1.2, 0.7, 2.6]) put('shelf', 8.1, z);
   seats.archive = [seat(7.2, -0.25, PI), seat(8.6, 1.65, PI), seat(7.2, 3.5, PI), seat(9, -0.25, PI), seat(7, 1.65, PI)];
 
   // --- workshop, open on the slipway
-  put('hull', 14, 1.2); put('workbench', 13, 3.9, 0); put('crate', 11.4, 3.7); put('drum', 16.3, -1.4); put('drum', 15.6, -1.5);
-  seats.dock = [seat(12.4, 0.4, PI / 2), seat(15.6, 0.4, -PI / 2), seat(12.4, 1.8, PI / 2), seat(15.6, 1.8, -PI / 2),
-    seat(13.4, -1.3, 0), seat(14.7, -1.3, 0)];
+  put('hull', 13.8, 1.3, 1); put('workbench', 13, 3.9, 0); put('crate', 11.4, 3.7); put('drum', 16.3, -1.4); put('drum', 15.6, -1.5);
+  seats.dock = [];
+  for (const x of [13.8, 12.6, 15]) seats.dock.push(seat(x, -0.35, 0), seat(x, 2.9, PI));
 
   // --- lounge
   seats.lounge = [];
@@ -91,6 +91,8 @@ export function buildLayout(slots = 0) {
   put('coffeeTable', 14.6, 8.2, 1);
   put('bar', 14.6, 11.4); put('plant', 5.6, 11.4); put('plant', 16.4, 5.1); put('plant', 11.6, 5.1);
   seats.lounge.push(seat(13.6, 10.55, 0), seat(14.6, 10.55, 0), seat(15.6, 10.55, 0), seat(8, 10.4, PI), seat(9.4, 10.9, PI));
+  // Handed out sofa by sofa, so that the first to rest do not crowd one of them.
+  seats.lounge = [0, 4, 6, 9, 2, 7, 13, 8, 1, 11, 5, 3, 10, 12].map(i => seats.lounge[i]);
 
   // --- meeting hall: one round table per operation slot, five chairs, five standing places between them
   const tables = [];
