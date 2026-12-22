@@ -34,6 +34,8 @@ h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2
 h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);margin:16px 0 6px}
 .item{padding:5px 8px;border-radius:6px;cursor:pointer;color:var(--ink2);display:flex;gap:8px;align-items:center}
 .pill{margin-left:auto;width:8px;height:8px;border-radius:50%;background:#fff;flex:none;box-shadow:0 0 4px #fff8}
+.pill.ping{width:auto;min-width:16px;height:16px;padding:0 5px;box-sizing:border-box;border-radius:8px;background:#f23f43;color:#fff;box-shadow:none;font:700 11px/16px system-ui,sans-serif;text-align:center}
+.item .pill~.mv,.item.fh .pill~.n{margin-left:0}
 .item.unread{color:var(--ink);font-weight:600}
 .fold .fh{font-weight:600}.fold .fh .n{margin-left:auto;font-size:11px;opacity:.6;font-weight:400}.fold .fb{margin-left:12px;border-left:1px solid var(--line);padding-left:4px}
 .item .mv{margin-left:auto;opacity:0;font-size:12px}.item:hover .mv{opacity:.7}.item .mv:hover{opacity:1}
@@ -211,7 +213,7 @@ main{position:relative}
 </main>
 <script src="rig.js"></script>
 <script>
-const S={briefs:{},unread:new Set((()=>{try{return JSON.parse(localStorage.getItem('admiralty-unread')||'[]')}catch(e){return[]}})()),ships:[],ops:[],states:{},wt:{},service:{},cur:null,pendingDm:null,msgs:[]}
+const S={briefs:{},pings:(()=>{try{return JSON.parse(localStorage.getItem('admiralty-pings')||'{}')}catch(e){return{}}})(),unread:new Set((()=>{try{return JSON.parse(localStorage.getItem('admiralty-unread')||'[]')}catch(e){return[]}})()),ships:[],ops:[],states:{},wt:{},service:{},cur:null,pendingDm:null,msgs:[]}
 const $=id=>document.getElementById(id)
 const ship=id=>S.ships.find(s=>String(s.id)===String(id))
 const ST={standby:'Standby',docked:'Docked',thinking:'Thinking',working:'In action',waiting:'Awaiting orders',error:'Damaged'}
@@ -335,15 +337,18 @@ function gauges(){
     +(rows.map(([id,n])=>{const s=ship(id);return row(`<b>${s?esc(s.name):'One-shot officers'}</b>`,human(n))+`<div class="bar"><b style="width:${Math.max(2,100*n/top)}%;background:${s?.color||'#9aa'}"></b></div>`}).join('')||'No tokens spent yet.')
     +`<h3>Since the start</h3>`+row('Total',`<b>${human(T)}</b>`)+row('Read again from cache',human(tot[2]))+row('New input',human(tot[0]+tot[1]))+row('Written',human(tot[3]))}
 setInterval(()=>{if(!document.hidden)gauges()},2000)
-function saveUnread(){badge();try{localStorage.setItem('admiralty-unread',JSON.stringify([...S.unread]))}catch(e){}}
+function saveUnread(){badge();try{localStorage.setItem('admiralty-unread',JSON.stringify([...S.unread]));localStorage.setItem('admiralty-pings',JSON.stringify(S.pings))}catch(e){}}
+// Unread channels: a white dot, or a red badge with the number of messages that call the Admiral.
+const pill=(ids,css='')=>{ids=ids.filter(i=>S.unread.has(i));if(!ids.length)return ''
+  const n=ids.reduce((a,i)=>a+(S.pings[i]||0),0);return `<span class="pill${n?' ping':''}" style="${css}"${n?` title="${n} message${n>1?'s':''} for you"`:''}>${n?n>99?'99+':n:''}</span>`}
 function side(){
   // Closed operations leave the list.
   // Folders first (folded unless opened), then the operations in none.
   const live=S.ops.filter(o=>o.kind==='op'&&o.status!=='done'),open_=S.openFolders??=new Set(JSON.parse(localStorage.getItem('admiralty-folders')||'[]'))
-  const item=o=>`<div class="item ${S.cur===o.id?'on':''} ${S.unread.has(o.id)?'unread':''}" data-op="${o.id}" draggable="true">${ANCHOR}${esc(o.name)}${S.unread.has(o.id)?'<span class="pill"></span>':''}<span class="mv" data-mv="${o.id}" title="Store in a folder">📁</span></div>`
+  const item=o=>`<div class="item ${S.cur===o.id?'on':''} ${S.unread.has(o.id)?'unread':''}" data-op="${o.id}" draggable="true">${ANCHOR}${esc(o.name)}${pill([o.id])}<span class="mv" data-mv="${o.id}" title="Store in a folder">📁</span></div>`
   const names=[...new Set(live.filter(o=>o.folder).map(o=>o.folder))].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}))
   $('ops').innerHTML=names.map(f=>{const in_=live.filter(o=>o.folder===f),u=in_.some(o=>S.unread.has(o.id)),on=open_.has(f)
-    return `<div class="fold" data-folder="${esc(f)}"><div class="item fh ${u?'unread':''}">${on?'▾':'▸'} 📁 ${esc(f)}${u&&!on?'<span class="pill"></span>':''}<span class="n">${in_.length}</span></div>${on?`<div class="fb">${in_.map(item).join('')}</div>`:''}</div>`}).join('')
+    return `<div class="fold" data-folder="${esc(f)}"><div class="item fh ${u?'unread':''}">${on?'▾':'▸'} 📁 ${esc(f)}${on?'':pill(in_.map(o=>o.id))}<span class="n">${in_.length}</span></div>${on?`<div class="fb">${in_.map(item).join('')}</div>`:''}</div>`}).join('')
     +live.filter(o=>!o.folder).map(item).join('')
   document.querySelectorAll('.fold .fh').forEach(e=>e.onclick=()=>{const f=e.parentNode.dataset.folder;open_.has(f)?open_.delete(f):open_.add(f)
     try{localStorage.setItem('admiralty-folders',JSON.stringify([...open_]))}catch(x){};side()})
@@ -356,7 +361,7 @@ function side(){
   document.querySelectorAll('.fold').forEach(e=>target(e,el=>el.dataset.folder));target($('ops'),()=>'')
   draw($('dms'),S.ships.map(s=>{const o=S.ops.find(o=>o.kind==='dm'&&o.flagship===s.id)
     const u=o&&S.unread.has(o.id)
-    return `<div class="item ${o&&S.cur===o.id?'on':''} ${u?'unread':''}" data-dm="${s.id}" data-key="${s.id}">${pfp(s)}${s.name}<span style="margin-left:auto">${badges(s,false,true,true)}</span>${u?'<span class="pill" style="margin-left:6px"></span>':''}</div>`}).join(''))
+    return `<div class="item ${o&&S.cur===o.id?'on':''} ${u?'unread':''}" data-dm="${s.id}" data-key="${s.id}">${pfp(s)}${s.name}<span style="margin-left:auto">${badges(s,false,true,true)}</span>${o?pill([o.id],'margin-left:6px'):''}</div>`}).join(''))
   document.querySelectorAll('[data-op]').forEach(e=>e.onclick=()=>open(+e.dataset.op))
   document.querySelectorAll('[data-dm]').forEach(e=>e.onclick=()=>{const id=+e.dataset.dm,o=S.ops.find(o=>o.kind==='dm'&&o.flagship===id)
     if(o)open(o.id);else{S.cur=null;S.pendingDm=id;$('title').textContent='Direct line — '+ship(id).name;$('log').innerHTML='';S.msgs=[];refresh()}})}
@@ -429,9 +434,9 @@ $('menu').onclick=e=>{e.stopPropagation();document.body.classList.toggle('nav')}
 document.querySelector('main').addEventListener('click',()=>document.body.classList.remove('nav'))
 // Phone and background tab: the title counts what waits, and the Admiral is told when he is called.
 function badge(){const n=S.unread.size;document.title=n?`(${n}) Admiralty`:'Admiralty'}
-function notify(m){if(!document.hidden||m.author==='admiral')return
-  // Only what is addressed to him: his questions, the permissions he must decide, an explicit @Admiral.
-  const callsMe=m.kind==='question'||m.kind==='permission'&&/"status":"pending"/.test(m.body)&&/"to":"Admiral"/.test(m.body)||m.kind==='text'&&/@admiral\b/i.test(m.body);if(!callsMe)return
+// What is addressed to him: his questions, the permissions he must decide, an explicit @Admiral.
+const callsMe=m=>m.author!=='admiral'&&(m.kind==='question'||m.kind==='permission'&&/"status":"pending"/.test(m.body)&&/"to":"Admiral"/.test(m.body)||m.kind==='text'&&/@admiral\b/i.test(m.body))
+function notify(m){if(!document.hidden||!callsMe(m))return
   navigator.vibrate?.(200);if(!('Notification'in window)||Notification.permission!=='granted')return
   const who=ship(m.author)?.name||'Admiralty',text=m.kind==='question'?'has a question for you':m.kind==='permission'?'asks for a permission':m.body.slice(0,140)
   new Notification(`${who}`,{body:text,tag:`admiralty-${m.op}`})}
@@ -597,7 +602,7 @@ document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if
   const b=e.target.closest('[data-perm],[data-answer]');if(!b)return
   if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1',always:b.dataset.always==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
-async function open(id){S.cur=id;S.pins=[];S.pinned=new Set();pinUI();document.body.classList.remove('nav');if(S.board)board(true);S.pendingDm=null;S.unread.delete(id);saveUnread();const o=op();$('title').innerHTML=o.kind==='dm'?'Direct line — '+esc(ship(o.flagship).name):ANCHOR+esc(o.name)
+async function open(id){S.cur=id;S.pins=[];S.pinned=new Set();pinUI();document.body.classList.remove('nav');if(S.board)board(true);S.pendingDm=null;S.unread.delete(id);delete S.pings[id];saveUnread();const o=op();$('title').innerHTML=o.kind==='dm'?'Direct line — '+esc(ship(o.flagship).name):ANCHOR+esc(o.name)
   S.msgs=await api(`/api/operations/${id}/messages`);relog();loadPins(true);refresh();$('log').scrollTop=1e9}
 $('uref').onclick=e=>{e.stopPropagation();$('uat').textContent='…';api('/api/usage/refresh',{})}
 function fold(open){$('usage').classList.toggle('open',open);$('utog').setAttribute('aria-expanded',open);try{localStorage.setItem('admiralty-gauges',open?1:'')}catch(e){};gauges()}
@@ -661,7 +666,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
     if(v.kind==='model'){(S.models??={})[`${v.ship}:${v.op}`]=v.model;if(v.op===S.cur)stage();return}
     if(v.kind==='message')notify(v.message)
     if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){const was=m.body;m.body=v.body;if(m.kind==='permission'&&!/"to":"Admiral"/.test(was))notify({...m,op:v.op??S.cur});document.querySelector(`[data-id="${v.id}"]`).outerHTML=render(m)}}
-    if(v.kind==='message'&&v.message.op!==S.cur&&v.message.author!=='admiral'&&v.message.kind!=='activity'){S.unread.add(v.message.op);saveUnread();side()}
+    if(v.kind==='message'&&v.message.op!==S.cur&&v.message.author!=='admiral'&&v.message.kind!=='activity'){const p=v.message.op;S.unread.add(p);if(callsMe(v.message))S.pings[p]=(S.pings[p]||0)+1;saveUnread();side()}
     if(v.kind==='brief')load()
     if(v.kind==='message'&&v.message.op===S.cur){const l=$('log'),end=v.message.author==='admiral'||l.scrollHeight-l.scrollTop-l.clientHeight<80
       S.msgs.push(v.message);place(v.message,l);liven(v.message);if(end)l.scrollTop=1e9;else if(v.message.kind!=='activity')S.below=(S.below||0)+1  // an older passage being read stays in place

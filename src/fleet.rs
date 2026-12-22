@@ -8,10 +8,6 @@ use std::sync::Arc;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
-/// Ship-to-ship messages allowed per operation between two orders of the Admiral:
-/// a guard against ships bouncing messages forever.
-pub const CHATTER_LIMIT: u32 = 40;
-
 fn i(v: &Value, k: &str) -> i64 { v[k].as_i64().unwrap_or(0) }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 
@@ -117,7 +113,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             let to = ship_by_name(&app, s(&b, "to")).await.ok_or_else(|| err("no such ship in the fleet"))?;
             if to.id == ship { return Ok(Json(json!({"error": "you cannot message yourself"}))); }
             if !app.allow_chatter(op).await {
-                return Ok(Json(json!({"error": "message or budget limit reached for this operation; report to the Admiral and wait for orders"})));
+                return Ok(Json(json!({"error": "budget limit reached for this operation; report to the Admiral and wait for orders"})));
             }
             app.turn.lock().unwrap().entry((ship, op)).or_default().1.insert(to.name.clone());
             app.post(op, &ship.to_string(), "text", &format!("→ @{}: {}", to.name, s(&b, "text"))).await;
@@ -180,6 +176,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "complete_task" => {
             let n = app.db.lock().await.complete_task(op, i(&b, "id"), s(&b, "note")).map_err(err)?;
             if n > 0 {
+                app.progress(op);
                 app.post_by(op, me.id, &format!("✅ Order {} done by @{}. {}", i(&b, "id"), me.name, s(&b, "note"))).await;
                 release_waiting(&app, op).await;
             }
@@ -202,7 +199,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "recall" => crate::knowledge::recall(&app, me.id, op, s(&b, "query")).await.map_err(err)?,
         "forget_fact" => crate::knowledge::forget(&app, i(&b, "id")).await.map_err(err)?,
         "prove_fix" => {
-            // It runs a shell command: the same permission as Bash, from the same supervisor.
+            // It runs a shell command: the same rule as Bash.
             let Json(ok) = approve(app.clone(), me.clone(), op, json!({"tool_name": "Bash", "input": {"command": s(&b, "test")}})).await?;
             if ok["allow"] != true { return Ok(Json(json!({"error": "permission to run the test was refused"}))); }
             crate::proof::prove(app.clone(), me.clone(), op, &b).await.map_err(err)?
@@ -331,7 +328,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "post_to_operation" => {
             let o = find_op(&*app.db.lock().await, s(&b, "name")).ok_or_else(|| err("no such operation"))?;
             if o.kind == "dm" { return Err(err("direct lines are private")); }
-            if !app.allow_chatter(o.id).await { return Ok(Json(json!({"error": "message limit reached there"}))); }
+            if !app.allow_chatter(o.id).await { return Ok(Json(json!({"error": "budget limit reached there"}))); }
             crate::order_from(app.clone(), o.id, s(&b, "text").to_string(), &me.name).await?;
             json!({"ok": true})
         }
@@ -401,6 +398,7 @@ pub async fn admiral_task(State(app): S, Path((op, id)): Path<(i64, i64)>, Json(
         }
     } else if b["done"] == true {
         if app.db.lock().await.complete_task(op, id, "closed by the Admiral").map_err(err)? > 0 {
+            app.progress(op);
             app.post(op, "system", "text", &format!("✅ Order {id} closed by the Admiral.")).await;
             release_waiting(&app, op).await;
         }
@@ -425,7 +423,8 @@ async fn supervisor(app: &App, me: &crate::db::Ship, o: &crate::db::Operation) -
     pick.cloned()
 }
 
-/// A permission request. Nagato's are granted at once. On a direct line the Admiral decides; elsewhere
+/// A permission request. Nagato's are granted at once, and so are the shell
+/// commands risk.rs has nothing against. On a direct line the Admiral decides; elsewhere
 /// the ship's supervisor answers with answer_permission, and the Admiral is only called in when she has
 /// not answered within ten minutes. The request stays in the chat with buttons, so the Admiral can
 /// always decide first.
@@ -434,6 +433,15 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
         return Ok(Json(json!({"allow": true})));
     }
     let o = app.db.lock().await.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
+    // Shell commands are the ship's own call, unless they look destructive or reach outside the work.
+    let mut why = String::new();
+    if s(&b, "tool_name") == "Bash" {
+        let dirs: Vec<String> = [Some(o.workdir.clone()), worktrees_dir(&o.workdir).await].into_iter().flatten().collect();
+        match crate::risk::risk(s(&b["input"], "command"), &dirs) {
+            None => return Ok(Json(json!({"allow": true}))),
+            Some(w) => why = format!("Why it is asked: {w}\n"),
+        }
+    }
     let sup = if o.kind == "dm" { None } else { supervisor(&app, &me, &o).await };
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, mut rx) = oneshot::channel();
@@ -446,8 +454,8 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     app.state(me.id, op, "waiting", &format!("asks @{to}: {summary}"));
     match &sup {
         Some(x) => {
-            let input: String = b["input"].to_string().chars().take(1500).collect();
-            let text = format!("Permission request {id} from @{}: {summary}\nTool: {}\nInput: {input}\n\
+            let input: String = b["input"].to_string().chars().take(6000).collect();
+            let text = format!("Permission request {id} from @{}: {summary}\n{why}Tool: {}\nInput: {input}\n\
                 You answer it in the Admiral's place: call answer_permission with id {id} and allow true or false \
                 (always true to grant this tool to her for the rest of the operation, reason to explain a refusal). \
                 Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
@@ -497,17 +505,30 @@ async fn answer_permission(app: Arc<App>, me: crate::db::Ship, b: Value) -> R {
     Ok(Json(json!({"ok": true})))
 }
 
+/// The repository around a directory: its top, and the folder that holds the fleet's worktrees of it.
+async fn repository(base: &str) -> Option<(String, String)> {
+    let top = Command::new("git").args(["-C", base, "rev-parse", "--show-toplevel"]).output().await.ok()?;
+    if !top.status.success() { return None; }
+    let top = String::from_utf8_lossy(&top.stdout).trim().to_string();
+    let repo = top.rsplit('/').next().unwrap_or("repo").to_string();
+    let root = format!("{}/.local/share/admiralty/worktrees/{repo}", std::env::var("HOME").unwrap_or_default());
+    Some((top, root))
+}
+
+/// The folder of the fleet's worktrees for an operation's repository: every ship may edit there, since ships
+/// fix, review and integrate each other's branches.
+pub async fn worktrees_dir(base: &str) -> Option<String> {
+    let (_, root) = repository(base).await?;
+    std::fs::create_dir_all(&root).ok()?;
+    Some(root)
+}
+
 /// Ships that write code work in their own git worktree when the operation's directory is a repository.
 pub async fn workdir_for(app: &App, ship: &crate::db::Ship, op: i64, base: &str) -> String {
     if !matches!(ship.role.as_str(), "battleship" | "destroyer") { return base.into(); }
-    let top = Command::new("git").args(["-C", base, "rev-parse", "--show-toplevel"]).output().await;
-    let Ok(top) = top else { return base.into() };
-    if !top.status.success() { return base.into(); }
-    let top = String::from_utf8_lossy(&top.stdout).trim().to_string();
-    let repo = top.rsplit('/').next().unwrap_or("repo").to_string();
+    let Some((top, root)) = repository(base).await else { return base.into() };
     let branch = format!("admiralty/op{op}-{}", ship.name.to_lowercase());
-    let dir = format!("{}/.local/share/admiralty/worktrees/{repo}/op{op}-{}", std::env::var("HOME").unwrap_or_default(),
-                      ship.name.to_lowercase());
+    let dir = format!("{root}/op{op}-{}", ship.name.to_lowercase());
     if !std::path::Path::new(&dir).exists() {
         let ok = Command::new("git").args(["-C", &top, "worktree", "add", "-b", &branch, &dir]).output().await
             .map(|o| o.status.success()).unwrap_or(false)

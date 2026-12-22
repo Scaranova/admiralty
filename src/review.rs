@@ -97,12 +97,13 @@ pub async fn checkpoint(app: Arc<App>, me: Ship, op: i64, summary: &str) -> R {
         return Ok(Json(json!({"ok": false, "note": "nothing new committed since the last review"})));
     };
     let reviewer = escorts(&app, me.id).await.map_err(err)?.into_iter().next().ok_or_else(|| err("no escort in the fleet"))?;
-    if !app.allow_chatter(op).await { return Ok(Json(json!({"error": "message or budget limit reached: not reviewed"}))); }
+    if !app.allow_chatter(op).await { return Ok(Json(json!({"error": "budget limit reached: not reviewed"}))); }
     let diff = git(&c.dir, &["diff", "-U3", &c.range]).await.unwrap_or_default();
     let order = format!("STEP REVIEW of @{} ({}, in {})\n{}\n```diff\n{}\n```\n\
 Your four passes, then disprove. Reply with at most 5 findings, one line each, or \"RAS\".",
         me.name, c.range, c.dir, intent(&app, &me, op, summary).await,
         quote(&diff, STEP_DIFF_LINES, &format!("git diff {} in {}", c.range, c.dir)));
+    app.progress(op);
     app.post(op, "system", "text", &format!("🔎 @{} reviews @{}'s step ({}): {summary}", reviewer.name, me.name, c.stat)).await;
     crate::deliver(app.clone(), reviewer, op, &me.name, &order).await.map_err(err)?;
     app.reviewed.lock().await.insert((me.id, op), c.head);
@@ -118,7 +119,7 @@ pub async fn request_review(app: Arc<App>, me: Ship, op: i64, summary: &str, tes
     let (Some(finder), Some(judge)) = (crew.next(), crew.next()) else {
         return Err(err("a full review needs two escorts besides the author"));
     };
-    if !app.allow_chatter(op).await { return Ok(Json(json!({"error": "message or budget limit reached: not reviewed"}))); }
+    if !app.allow_chatter(op).await { return Ok(Json(json!({"error": "budget limit reached: not reviewed"}))); }
     let intent = format!("{}\nTests she ran: {tests}", intent(&app, &me, op, summary).await);
     app.post(op, "system", "text", &format!("🔎 Full review of @{} ({}): @{} runs four passes, @{} tries to disprove the findings.",
         me.name, c.stat, finder.name, judge.name)).await;

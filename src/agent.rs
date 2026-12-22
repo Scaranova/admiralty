@@ -64,6 +64,10 @@ The flagship plans: for a non-trivial order she posts tasks, assigns them to sui
 back; for a simple one she does it herself. Battleships and destroyers work in their own git worktree when the \
 operation is in a repository: work in small steps, commit each one and call checkpoint so an escort reviews \
 the delta while you continue; fix exactly what she reports and nothing more; once finished, with the tests run, call request_review and settle its findings; when done tell the flagship the branch; the Admiral merges. \
+Shell commands: you decide. Reading, building, testing, scripts and commits in your working directories run without asking; \
+do not ask anyone for them. Commands that look destructive or reach outside (deleting, killing, pushing, rewriting history, \
+installing on the system, secrets, other machines) go to your supervisor on their own: never disguise one to avoid it. If a command \
+would do real harm or be hard to undo and nothing stopped it, ask first anyway. \
 Start anything long with run_in_background, not with nohup or &: you are woken when it ends, and the Admiral sees it running. The \
 `description` of every such Bash call MUST end with your estimate of its duration, like (~10 min) or (~40 s): the Admiral sees the time left. \
 Keep anything you may need later (scripts, results, logs) out of /tmp: the fleet can be paused and the machine restarted, which empties it. \
@@ -216,9 +220,12 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
               "--model", &ship.model, "--permission-mode", &ship.permission_mode,
               // Only the fleet hub: the Admiral's other MCP servers would add their tool schemas
               // to every turn of every ship.
-              "--mcp-config", &mcp, "--strict-mcp-config", "--allowedTools", "mcp__admiralty__*",
+              "--mcp-config", &mcp, "--strict-mcp-config",
               "--permission-prompt-tool", "mcp__admiralty__approve",
               "--append-system-prompt", &prompt]);
+    // With acceptEdits: she edits from the start in all the fleet's worktrees of this repository.
+    cmd.args(["--allowedTools", "mcp__admiralty__*"]);
+    if let Some(d) = crate::fleet::worktrees_dir(&operation.workdir).await { cmd.args(["--add-dir", &d]); }
     if let Some(t) = app.thinks.lock().unwrap().get(&(ship.id, op)) { cmd.args(["--effort", t]); }
     if let Some(sid) = &resume { cmd.args(["--resume", sid]); }
     // Inherited by everything she starts: shells that outlive her turn are found by it.

@@ -7,6 +7,7 @@
 #![recursion_limit = "256"]
 
 mod agent;
+mod chatter;
 mod commands;
 mod context;
 mod db;
@@ -19,6 +20,7 @@ mod proof;
 mod hub;
 mod pause;
 mod review;
+mod risk;
 mod shells;
 mod tokens;
 mod window;
@@ -32,7 +34,7 @@ use db::{Db, Ship};
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicI64;
 use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
@@ -49,7 +51,10 @@ pub struct App {
     pub locks: Mutex<HashMap<String, (String, i64)>>,
     /// Permission requests held: (answer and reason, operation, ship, tool, supervisor who answers, None = the Admiral).
     pub pending: Mutex<HashMap<i64, (oneshot::Sender<(bool, String)>, i64, i64, String, Option<i64>)>>,
-    pub chatter: Mutex<HashMap<i64, u32>>,
+    /// Operations already told that their budget is spent, since the last order of the Admiral.
+    pub budget_warned: Mutex<HashSet<i64>>,
+    /// Ship-to-ship messages per operation since its last progress (see chatter.rs).
+    pub idle_talk: std::sync::Mutex<HashMap<i64, u32>>,
     /// Ships whose question the Admiral has not answered yet.
     pub asked: std::sync::Mutex<std::collections::HashSet<Key>>,
     /// Operations whose flagship awaits the Admiral's answer to a plan: no ship can be engaged there.
@@ -174,13 +179,25 @@ impl App {
             + self.one_shot_costs.lock().unwrap().get(&op).copied().unwrap_or(0.0)
     }
 
-    /// Ship-to-ship traffic guard: a message count per Admiral order and an optional budget.
+    /// The operation moved forward: the ships' talk is counted afresh.
+    pub fn progress(&self, op: i64) { self.idle_talk.lock().unwrap().remove(&op); }
+
+    /// Counts a ship-to-ship message; returns the reminder to add to it, if one is due.
+    async fn count_talk(&self, op: i64) -> String {
+        let n = { let mut t = self.idle_talk.lock().unwrap(); let n = t.entry(op).or_default(); *n += 1; *n };
+        if chatter::tell_admiral(n) {
+            self.post(op, "system", "text", &format!("💬 {n} messages between ships without a finished order or a committed step. They were reminded to wrap up and go on; have a look if you think they are looping.")).await;
+            notify("The fleet talks a lot", &format!("{n} messages without visible progress. Nothing is stopped."));
+        }
+        chatter::nudge(n).unwrap_or_default()
+    }
+
+    /// Ship-to-ship traffic guard: the optional budget of an operation. The number of messages is not limited.
     pub async fn allow_chatter(&self, op: i64) -> bool {
         let budget: f64 = std::env::var("ADMIRALTY_OP_BUDGET_USD").ok().and_then(|v| v.parse().ok()).unwrap_or(f64::MAX);
-        let n = { let mut c = self.chatter.lock().await; let n = c.entry(op).or_default(); *n += 1; *n };
-        let ok = n <= fleet::CHATTER_LIMIT && self.op_cost(op) < budget;
-        if !ok && n == fleet::CHATTER_LIMIT + 1 {
-            self.post(op, "system", "text", "⛔ Message or budget limit reached: the fleet awaits the Admiral's orders.").await;
+        let ok = self.op_cost(op) < budget;
+        if !ok && self.budget_warned.lock().await.insert(op) {
+            self.post(op, "system", "text", "⛔ Budget limit reached: the fleet awaits the Admiral's orders.").await;
         }
         ok
     }
@@ -235,7 +252,8 @@ pub fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str)
             app.post(op, "system", "text", &format!("@{caller} calls in @{} ({}) as reinforcement.", to.name, to.class.to_lowercase())).await;
         }
         // A newcomer gets the situation instead of the whole history; the others, what was said since their last message.
-        let text = context::for_delivery(&app, &to, &o, joined, &from, &text).await? + &text;
+        let mut text = context::for_delivery(&app, &to, &o, joined, &from, &text).await? + &text;
+        if from != "Admiral" { text += &app.count_talk(op).await; }
         agent::send(app, to, op, &from, &text).await
     })
 }
@@ -378,7 +396,8 @@ pub async fn order_from(app: Arc<App>, op: i64, text: String, from: &str) -> Res
 pub async fn give_order(app: Arc<App>, op: i64, shown: &str, sent: &str, from: &str, to: Option<i64>)
     -> Result<(), (axum::http::StatusCode, String)> {
     if from == "Admiral" {
-        app.chatter.lock().await.remove(&op);
+        app.budget_warned.lock().await.remove(&op);
+        app.progress(op);
         app.held.lock().unwrap().remove(&op);
     }
     let author = if from == "Admiral" { "admiral".to_string() } else {
@@ -448,7 +467,8 @@ pub async fn clear_operation(app: &App, op: i64) -> anyhow::Result<()> {
     stop_ships(app, op).await?;
     app.forget_files(op).await;
     app.db.lock().await.clear_operation(op)?;
-    app.chatter.lock().await.remove(&op);
+    app.budget_warned.lock().await.remove(&op);
+    app.progress(op);
     app.held.lock().unwrap().remove(&op);
     app.post(op, "system", "text", "🧹 Log cleared: the ships start this operation afresh.").await;
     app.emit(json!({"kind": "reload", "op": op}));
@@ -517,7 +537,7 @@ async fn serve() -> anyhow::Result<()> {
     let app = Arc::new(App {
         paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
-        pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
+        pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
         files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), switching: Default::default(), wanted_think: Default::default(), thinks: Default::default(), home,
     });
