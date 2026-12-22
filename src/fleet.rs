@@ -8,16 +8,6 @@ use std::sync::Arc;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
-/// How a permission request handed to a supervisor begins. She answers it with answer_permission, which
-/// returns to the asking ship as her tool result: her closing words are not sent back as a report as well.
-pub const PERMISSION_HEAD: &str = "Permission request ";
-
-/// What a supervisor adds to a grant, as the asking ship receives it (a refusal carries its reason itself).
-pub fn grant_note(id: i64, allow: bool, reason: &str) -> Option<String> {
-    let r = reason.trim();
-    (allow && !r.is_empty()).then(|| format!("Report: with the grant of your permission request {id}: {r}"))
-}
-
 fn i(v: &Value, k: &str) -> i64 { v[k].as_i64().unwrap_or(0) }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 
@@ -431,6 +421,16 @@ async fn supervisor(app: &App, me: &crate::db::Ship, o: &crate::db::Operation) -
         .or_else(|| ships.iter().find(|x| x.role == "flagship"))
         .filter(|x| x.id != me.id);
     pick.cloned()
+}
+
+/// How a permission request handed to a supervisor begins. She answers it with answer_permission, which
+/// returns to the asking ship as her tool result: her closing words are not sent back as a report as well.
+pub const PERMISSION_HEAD: &str = "Permission request ";
+
+/// What a supervisor adds to a grant, as the asking ship receives it (a refusal carries its reason itself).
+pub fn grant_note(id: i64, allow: bool, reason: &str) -> Option<String> {
+    let r = reason.trim();
+    (allow && !r.is_empty()).then(|| format!("Report: with the grant of your permission request {id}: {r}"))
 }
 
 /// A permission request. Nagato's are granted at once, and so are the shell

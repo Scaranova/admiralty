@@ -18,6 +18,8 @@ split of a session's turns between causes is not, and is marked as an estimate w
 
 ## Measured figures
 
+Snapshot taken on 2026-12-22 at about 22:40 local time, mid-operation; the live counts have moved since.
+
 | | API calls | turns | cache write | cache read | output |
 |---|---|---|---|---|---|
 | Whole fleet | 299 | 135 | 1 040 180 | 15 117 293 | 180 664 |
@@ -77,6 +79,8 @@ description tell the supervisor so. Her closing words still appear in the channe
 
 - Before: 98 requests, each followed by a forwarded report; these were batched into extra turns of the
   asking ships (at least one per ship turn that asked for anything) and echo turns of the supervisors.
+- A grant with a note still costs the asking ship one report (batched with whatever else reached her
+  during her turn), so only bare grants save the extra turn.
 - After: not measured. It needs the daemon restarted on this build and a comparable operation. Expected
   from the mechanism: no report for a bare grant, hence no extra turn for the ship and no echo turn for
   the supervisor. `usage.py` before and after gives the figure (turns and cache read of the supervisors).
