@@ -76,16 +76,18 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
     let shown = without_text(&cmd);
     // The backslashes go below: `core.editor=true\ ./x` is one value.
     if shown.to_lowercase().contains("core.editor=true\\") { return Some("runs git -c".into()); }
-    let plain = shown.replace('\\', "").replace("&&", ";").replace("||", ";").replace(">&", "> ").replace("&>", ">");
+    let plain = bare_quotes(&shown).replace("&&", ";").replace("||", ";").replace(">&", "> ").replace("&>", ">");
     if let Some(v) = GIT_VARIABLES.iter().find(|v| gives_program(&shown, v)) { return Some(format!("sets {v}")); }
-    let mut at = 0;
+    let (mut at, mut open) = (0, vec![]);
     for part in plain.split_inclusive(|c: char| ";&|()`{}[]\"'\n,".contains(c)) {
         let from = at;
         at += part.len();
+        let within = innermost(&open).to_vec();
+        follow(&mut open, part);
         let after_pipe = std::mem::replace(&mut piped, part.ends_with('|'));
         let words: Vec<&str> = part.trim_end_matches(|c: char| ";&|()`{}[]\"'\n,".contains(c)).split_whitespace().collect();
         // A quoted argument ends the part, not the command: git -C "$d" push, curl -H "a: b" -d x.
-        let all = statement(&plain[from..]);
+        let all = statement(&plain[from..], &within);
         let (mut start, mut value) = (true, false);
         for (n, w) in words.iter().enumerate() {
             if std::mem::take(&mut value) { continue; }
@@ -183,13 +185,77 @@ fn schedules(before: &str, args: &[&str]) -> bool {
         || ["now", "noon", "midnight", "teatime", "today", "tomorrow", "next"].contains(a))
 }
 
+/// The command without its backslashes. An escaped quote inside "…" becomes a ', so that it does not close the other.
+fn bare_quotes(cmd: &str) -> String {
+    let (mut out, mut quote, mut chars) = (String::new(), None, cmd.chars());
+    while let Some(c) = chars.next() {
+        if c == '\\' && quote != Some('\'') {
+            match chars.clone().next() {
+                Some(e @ ('"' | '\'')) => { chars.next(); out.push(if quote == Some('"') { '\'' } else if e == '"' { '_' } else { continue }); }
+                _ => {}
+            }
+            continue;
+        }
+        if c == '\\' { continue; }
+        match quote {
+            Some(q) if c == q => quote = None,
+            None if c == '"' || c == '\'' => quote = Some(c),
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Keeps in `open` the quotes, backticks and brackets open after `text`. A quote may open inside the other kind: scripts do.
+fn follow(open: &mut Vec<char>, text: &str) {
+    let mut last = ' ';
+    for c in text.chars() {
+        match c {
+            '"' | '\'' => {
+                let base = open.len() - innermost(open).iter().filter(|x| **x != '`').count();
+                match open[base..].iter().position(|x| *x == c) { Some(k) => open.truncate(base + k), None => open.push(c) }
+            }
+            '`' => match open.iter().rposition(|x| *x == '`') { Some(k) => open.truncate(k), None => open.push(c) },
+            '(' if last == '$' || !matches!(open.last(), Some('"' | '\'')) => open.push(c),
+            ')' if open.last() == Some(&'(') => { open.pop(); }
+            _ => {}
+        }
+        last = c;
+    }
+}
+
+/// The quotes a command now beginning would have to stop at: those opened since the last bracket or backtick, and that backtick.
+fn innermost(open: &[char]) -> &[char] {
+    let k = open.iter().rposition(|c| "(`".contains(*c));
+    &open[k.map_or(0, |k| if open[k] == '`' { k } else { k + 1 })..]
+}
+
 /// The words of the command that begins `text`, quotes taken off, up to the ; & | or line end that closes it.
-/// A quoted argument and a "$(…)" are one word each.
-fn statement(text: &str) -> Vec<&str> {
-    let (mut quote, mut depth, mut from, mut words) = (None, 0, 0, vec![]);
+/// A quoted argument and a "$(…)" are one word each. `within`: the quotes it began in, where it ends too; unless that
+/// quote holds only its name: `"git" push`, ["git", "push"].
+fn statement<'a>(text: &'a str, within: &[char]) -> Vec<&'a str> {
+    let (mut words, mut text, mut list) = (vec![], text, false);
+    if !within.is_empty() {
+        let mut depth = 0;
+        let end = text.char_indices().find(|(i, c)| {
+            if *c == '(' && text[..*i].ends_with('$') { depth += 1; } else if *c == ')' && depth > 0 { depth -= 1; }
+            depth == 0 && within.contains(c)
+        });
+        if let Some((end, q)) = end {
+            let name = &text[..end];
+            if q == '`' || name.is_empty() || name.contains(|c: char| c.is_whitespace() || ";&|()".contains(c)) { text = name; }
+            else {
+                words.push(name);
+                text = &text[end + 1..];
+                list = text.trim_start().starts_with(',');
+            }
+        }
+    }
+    let (mut quote, mut depth, mut from) = (None, 0, 0);
     for (i, c) in text.char_indices().chain([(text.len(), ';')]) {
-        let ends = i == text.len() || quote.is_none() && depth == 0 && (";&|)\n".contains(c));
-        if ends || quote.is_none() && depth == 0 && c.is_whitespace() {
+        let ends = i == text.len() || quote.is_none() && depth == 0 && (";&|)\n".contains(c) || list && c == ']');
+        if ends || quote.is_none() && depth == 0 && (c.is_whitespace() || list && c == ',') {
             let w = text[from..i].trim_matches(['"', '\'']);
             if !w.is_empty() { words.push(w); }
             from = i + c.len_utf8();
@@ -331,6 +397,7 @@ mod tests {
                   "git -c core.editor=true commit", "git -c user.name=a -c user.email=b commit -m x", "git -c color.ui=always -c advice.detachedHead=false log",
                   "git -c core.quotePath=false status", "git commit -c HEAD", "git --git-dir /work/repo/.git log", "GIT_EDITOR=true git commit", "GIT_PAGER=\"cat\" git log",
                   "GIT_CONFIG_GLOBAL=/dev/null git log", "GIT_EDITOR='true' git commit", "GIT_EDITOR= git log", "env \"GIT_EDITOR=true\" git commit", "rm -rf \"/tmp/a b\" '/tmp/c'; ls",
+                  "bash -c \"git status\" && echo push", "bash -c 'rm -rf /tmp/a' && ls", "python3 -c 'subprocess.run([\"git\", \"commit\", \"-m\", \"x\"]); push = 1'", "\"git\" status; echo push", "echo `git log` push",
                   "echo $GIT_EDITOR", "grep -rn 'GIT_EDITOR=vim' src", "echo look at 5 files", "echo \"a\nat 5 places\""] {
             assert_eq!(r(c), None, "{c}");
         }
@@ -367,7 +434,12 @@ mod tests {
                   "python3 -c 'import os; os.environ[\"GIT_EDITOR\"] = \"./x\"'", "git -c core.editor=true\"./x\" commit", "git -c core.editor=true\\ ./x commit", "git -c core.editor=true`echo ./x` commit", "git -c core.editor=true$X commit",
                   "GIT_EDITOR=true`echo ./x` git commit", "GIT_EDITOR=true$(echo ./x) git commit", "GIT_PAGER=`echo ./x` git log", "GIT_EDITOR=\"\"`echo ./x` git commit", "git -c core.editor=\"true ./x\" commit", "git -c \"\"core.pager=./x log", "echo ./x | at now", "at -f x now", "ls; at 5pm < x",
                   // rm under /tmp, and something else behind a quote, a brace or a backtick.
-                  "rm -rf /tmp/a \"/home/u/project\"", "rm -rf /tmp/a 'src'", "rm -rf /tmp/a {src,docs}", "rm /tmp/a `ls`", "rm /tmp/a \"$X\"", "rm /tmp/\".\"./home/x", "rm -rf /tmp/{a,b}"] {
+                  "rm -rf /tmp/a \"/home/u/project\"", "rm -rf /tmp/a 'src'", "rm -rf /tmp/a {src,docs}", "rm /tmp/a `ls`", "rm /tmp/a \"$X\"", "rm /tmp/\".\"./home/x", "rm -rf /tmp/{a,b}",
+                  // git behind or between quotes, with something after it.
+                  "bash -c \"git push\" && ls", "bash -c \"git push origin main\"; echo ok", "bash -c \"cd x && git push\" && ls", "bash -c \"git push\"", "sh -c 'git reset --hard; ls'", "sh -c 'ls; git push' && ls",
+                  "python3 -c \"import os; os.system('git push')\"", "python3 -c 'import os; os.system(\"git push\")'", "python3 -c 'subprocess.run([\"git\", \"push\"])'", "python3 - <<'E'\nsubprocess.run(['git', '-C', d, 'push'])\nE",
+                  "\"git\" push", "'git' -C x push", "node -e \"require('child_process').execSync('git push')\"", "bash -c \"git -C \\\"x y\\\" push\" && ls", "echo `git push` ok", "echo \"$(git -C \"$d\" push)\" ok",
+                  "bash -c \"npm publish\" && ls", "bash -c \"rm -rf /tmp/a /home/u\" && ls"] {
             assert!(r(c).is_some(), "{c}");
         }
     }
