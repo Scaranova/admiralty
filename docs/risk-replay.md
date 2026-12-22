@@ -27,3 +27,25 @@ characters: none for what it did.
 **Let through, and should have asked** (none did harm): `fuser -k` on a port (1), `git checkout <file>`, which drops
 uncommitted work (2), a file written after `cd` into a folder outside the work (1). The replay cannot show what no
 ship has tried yet; reading the rule found more, listed with the fix.
+
+## After the fix
+
+**255 (88 %) run without asking, 36 still ask:** `git merge` 10, `rm` 8, writes outside the work 5, `claude` 4,
+`git checkout <file>` 2, and one each of `fuser -k`, `npm -g`, `.env`, `.claude/settings`, `os.unlink`, `rmtree`,
+`urlopen`. The 5 more are those named above plus one more write outside.
+
+Now asked for as well, each with a test in `src/risk.rs`:
+
+- **A ship approving herself or speaking as the Admiral:** running `admiralty mcp` (it inherits the hub key), reading
+  `/proc/*/environ`, opening the live database for writing (the `approvals` table grants a tool for good), posting to
+  the live daemon by any other way than `curl`, starting a second `admiralty serve` on the live database.
+- **Arguments behind a quoted one**, which the rule did not see: `git -C "$dir" push`, `curl -H "…" -d …`,
+  `find "$dir" -delete`. Grouped options too: `curl -sXPOST`.
+- **A wrapper's option with a value:** `xargs -I % rm %`, `timeout -s KILL 5 rm x`.
+- **Unseen code from the network:** `bash <(curl …)`, `bash -c "$(curl …)"`, `curl … | python3`.
+- **Writes after a `cd` outside**, and by `curl -o`, `wget -O`, `tar -C`, `unzip -d`.
+- **git:** `checkout <file>`, `pull`, `-c alias.…`; a merge counts as one between worktrees only when it runs in one.
+- `fuser -k`, `pip install`, `systemd-run`, `loginctl`, `chattr`, `setfacl`.
+
+**Still not seen**, by design of a text rule: what a script or a test does once started, a target held in a variable
+(`cp a "$D/b"`), a program name put together from pieces, a Python `open()` for writing outside the work.
