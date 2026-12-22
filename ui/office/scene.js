@@ -187,7 +187,7 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
       const old = ships.get(ship.id);
       if (old) { old.ship = ship; dress(old); continue; }
       const s = {
-        id: ship.id, ship, holder: new THREE.Group(), char: null, pos: { ...layout.door }, yaw: layout.door.yaw, spot: null, place: null, path: [], sit: 0, chair: null,
+        id: ship.id, ship, holder: new THREE.Group(), char: null, pos: { ...layout.door }, yaw: layout.door.yaw, spot: null, path: [], sit: 0, chair: null,
         activity: 'idle', visible: false, leaving: false, walking: false, marker: null, bubble: null, done: null, gone: false,
         fresh: true,                                          // not placed yet, see justLoaded
       };
@@ -202,15 +202,18 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
         shadowsStale = true; invalidate();
       });
     }
-    rooms.drawBoard(tasks, colorOf); invalidate();
+    const names = JSON.stringify(list.map(s => [s.name, s.color]));
+    if (names !== painted) { painted = names; rooms.drawBoard(tasks, colorOf); }
+    paintDesks();
   }
+  let painted = '';                                           // the names and colours the order board shows
   function dress(s) {
     s.label.el.style.setProperty('--c', safeColor(s.ship.color)); setText(s.label, s.ship.name);
     rooms.setDesk(seating.desk(s.id), { color: safeColor(s.ship.color) });
   }
   function removeShip(s) {
     s.gone = true; finish(s); clearBubble(s); dropLabel(s.label); s.char?.dispose(); s.holder.removeFromParent();
-    paintDesks(); invalidate();
+    shadowsStale = true; invalidate();
   }
   const colorOf = name => safeColor([...ships.values()].find(s => s.ship.name === name)?.ship.color);
   const finish = s => { const f = s.done; s.done = null; f?.(); };
@@ -230,7 +233,7 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
   function arrive(s) {
     s.path = [];
     if (s.walking) { s.walking = false; s.char?.setWalking(false); }
-    if (s.leaving) { s.leaving = false; s.visible = false; clearBubble(s); }
+    if (s.leaving) { s.leaving = false; s.visible = false; shadowsStale = true; clearBubble(s); }
     else if (s.spot) s.pos = { x: s.spot.x, z: s.spot.z };
     paintDesks(); finish(s); invalidate();
   }
@@ -248,12 +251,13 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
     const host = place.ship != null ? ships.get(place.ship) : null;
     // Beside a ship on the move means beside where she is going; if she is away, by her desk.
     const by = place.ship == null ? null : host?.visible && host.spot ? host.spot : layout.seats.desk[seating.desk(place.ship)] || layout.rooms.desk;
-    const before = seating.at(id), spot = seating.claim(id, place, by);
+    const spot = seating.claim(id, place, by);
     if (!spot) return Promise.resolve();
     finish(s);                                                // whoever awaited her former destination
-    s.place = place; s.leaving = false;
-    if (spot === before && s.spot === spot && !s.walking && s.visible) return Promise.resolve();
+    s.leaving = false;
+    const there = s.visible && !s.walking && ['key', 'x', 'z', 'yaw'].every(k => s.spot?.[k] === spot[k]);
     s.spot = spot;
+    if (there) return Promise.resolve();
     return new Promise(resolve => {
       s.done = resolve;
       if (justLoaded(s) && s.visible) { s.fresh = false; s.pos = { x: spot.x, z: spot.z }; arrive(s); takeSeat(s); }
@@ -265,11 +269,18 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
     if (!s) return;
     if (on) {
       if (s.visible && !s.leaving) return;
-      if (!s.visible) { s.visible = true; s.pos = { x: layout.door.x, z: layout.door.z }; s.yaw = layout.door.yaw; s.sit = 0; }
+      if (!s.visible) {
+        s.visible = true; s.pos = { x: layout.door.x, z: layout.door.z }; s.yaw = layout.door.yaw; s.sit = 0;
+        // Already sent somewhere while away: she is there at page load, else she walks there from the door.
+        if (s.spot) {
+          if (justLoaded(s)) { s.fresh = false; s.pos = { x: s.spot.x, z: s.spot.z }; arrive(s); takeSeat(s); }
+          else walk(s, s.spot);
+        }
+      }
       if (s.leaving) { s.leaving = false; arrive(s); }
     } else {
       if (!s.visible || s.leaving) return;
-      finish(s); seating.release(id); s.spot = null; s.place = null; s.leaving = true;
+      finish(s); seating.release(id); s.spot = null; s.leaving = true;
       setMarker(id, null);
       if (justLoaded(s)) arrive(s); else walk(s, layout.door);
     }
@@ -291,7 +302,7 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
   function clearBubble(s) { if (s.bubble) { clearTimeout(s.bubble.timer); s.bubble.el.remove(); s.bubble = null; invalidate(); } }
   function bubble(id, text, ms = 4000) {
     const s = ships.get(id);
-    if (!s) return;
+    if (!s?.visible) return;
     clearBubble(s);
     const words = String(text ?? '').replace(/\s+/g, ' ').trim();
     if (!words) return;
@@ -318,7 +329,7 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
     }
     // She gets up from the chair she is leaving before the next one counts.
     const next = s.spot?.sit;
-    if (next && s.sit < 0.01) s.chair = next;
+    if (next && s.sit === 0) s.chair = next;
     const chair = s.chair, same = !!next && !!chair && next.x === chair.x && next.z === chair.z;
     const sit = wantsSeat(s) && same ? 1 : 0, yaw = s.walking ? s.heading ?? s.yaw : facing(s), k = still ? 1 : 1 - Math.exp(-dt * 10);
     if (abs(sit - s.sit) > 0.002) { s.sit += (sit - s.sit) * k; moved = true; } else s.sit = sit;
@@ -351,10 +362,14 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
   }
   const opColor = id => OP_COLORS[abs(Number(id) || 0) % OP_COLORS.length];
   const table = id => { const t = layout.tables[seating.slot(id)]; return { x: t.x, z: t.z }; };
-  const dressTables = () => rooms.setTables(ops.map(o => ({ slot: seating.slot(o.id), color: opColor(o.id) })));
+  let cloths = '';
+  function dressTables() {
+    const list = ops.map(o => ({ slot: seating.slot(o.id), color: opColor(o.id) })), key = list.map(t => `${t.slot}:${t.color}`).join();
+    if (key !== cloths) { cloths = key; rooms.setTables(list); }
+  }
   /** More operations than tables: the hall grows eastward, everything else stays in place. */
   function rebuild(slots) {
-    rooms.dispose();
+    rooms.dispose(); cloths = '';
     layout = buildLayout(slots); grid = createGrid(layout); rooms = createRooms(layout);
     seating.setLayout(layout, grid);
     scene.add(rooms.group); scene.background = rooms.sky;
@@ -485,6 +500,11 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
   }
 
   // ---------- tags ----------
+  /** Where her bubble is drawn: above her head, kept inside the view sideways. */
+  function bubbleRect(s) {
+    const { w, h } = s.bubble, p = project({ x: s.holder.position.x, y: TALL + 0.3, z: s.holder.position.z });
+    return { x: clamp(p.x - w / 2, 6, max(6, W - w - 6)), y: p.y - h - 6, w, h };
+  }
   let tidied = 0;
   function placeLabels(now) {
     const scale = round(clamp(view.ppm / 42, 0.86, 1.25) * 20) / 20, focused = document.activeElement;
@@ -502,15 +522,15 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
       if (css !== l.shown) { l.shown = css; l.el.style.transform = css; }
     }
     for (const s of ships.values()) if (s.bubble) {
-      const b = s.bubble, p = project({ x: s.holder.position.x, y: TALL + 0.3, z: s.holder.position.z });
-      const css = `translate(${round(clamp(p.x - b.w / 2, 6, max(6, W - b.w - 6)))}px,${round(p.y - b.h - 6)}px)`;
+      const b = s.bubble, r = bubbleRect(s);
+      const css = `translate(${round(r.x)}px,${round(r.y)}px)`;
       if (css !== b.shown) { b.shown = css; b.el.style.transform = css; }
     }
     if (now - tidied < 140 && !still) return;
     tidied = now;
     // Where tags would overlap, the one that matters more stays.
     const rank = l => (l.el.classList.contains('alert') ? 0 : l.hot || l.el === focused ? 1 : l.hit.id === follow && l.hit.type === 'ship' ? 2 : l.hit.type === 'op' ? 3 : l.hit.type === 'board' ? 4 : 5);
-    const kept = [...ships.values()].filter(s => s.bubble).map(s => { const p = project({ x: s.holder.position.x, y: TALL + 0.3, z: s.holder.position.z }); return { x: p.x - s.bubble.w / 2, y: p.y - s.bubble.h - 6, w: s.bubble.w, h: s.bubble.h }; });
+    const kept = [...ships.values()].filter(s => s.bubble).map(bubbleRect);
     for (const l of [...labels].filter(x => x.on).sort((a, b) => rank(a) - rank(b))) {
       const clash = kept.some(o => l.x < o.x + o.w + 1 && l.x + l.w + 1 > o.x && l.y < o.y + o.h && l.y + l.h > o.y);
       const hide = rank(l) > 1 && (clash || (rank(l) === 5 && view.ppm < 15));
@@ -548,7 +568,7 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
     hoverRing.visible = !!target;
     if (target) { hoverRing.position.set(target.x, 0.06, target.z); hoverRing.scale.setScalar(hovered.type === 'op' ? 3.1 : 0.9); }
     placeLabels(now);
-    if (quality.shadows || shadowsStale) {
+    if (shadowsStale || (quality.shadows && shown)) {
       if (!quality.shadows) for (const s of ships.values()) s.holder.visible = false; // the building alone, once
       renderer.shadowMap.needsUpdate = true;
       if (!quality.shadows) { rooms.sun.castShadow = true; shadowPass(); for (const s of ships.values()) s.holder.visible = s.visible; }

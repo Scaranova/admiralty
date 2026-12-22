@@ -260,7 +260,7 @@ function upperWall(outer, b, glow) {
 function wrap(ctx, text, width, lines) {
   const out = [];
   let line = '';
-  for (const word of text.replace(/\s+/g, ' ').trim().split(' ')) {
+  for (const word of text.slice(0, 300).replace(/\s+/g, ' ').trim().split(' ')) {
     const next = line ? `${line} ${word}` : word;
     if (!line || ctx.measureText(next).width <= width) line = next;
     else { out.push(line); line = word; }
@@ -439,7 +439,7 @@ export function createRooms(layout) {
   setNight(0);
 
   return {
-    group, sky, sun, setNight, setDesk, setTables, drawBoard: board.draw, boardMeshes: board.group.children,
+    group, sky, sun, setNight, setDesk, setTables, drawBoard: board.draw,
     setTime: t => { water.time.value = t; },
     /** (dx, dz): from the target towards the camera. */
     cutAway: (dx, dz) => { for (const s of sides) s.side.visible = s.nx * dx + s.nz * dz < 0.05; },

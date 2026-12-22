@@ -163,7 +163,7 @@ export function createSeating(layout, grid) {
   }
 
   const crowded = (id, p) => [...held].some(([other, h]) => other !== id && Math.hypot(h.x - p.x, h.z - p.z) < GAP);
-  const spot = (key, s, group) => ({ key, group, x: s.x, z: s.z, yaw: s.yaw, sit: s.sit || null, rest: !!s.rest });
+  const spot = (key, s, group) => ({ key, group, x: s.x, z: s.z, yaw: s.yaw, sit: s.sit || null });
   function take(id, group, list) {
     const now = held.get(id);
     if (now?.group === group) return now;                  // already there: she keeps her seat
@@ -179,11 +179,11 @@ export function createSeating(layout, grid) {
         // In front first (towards the default camera), then alternately either side.
         const a = Math.PI / 4 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 2 * Math.PI / n;
         const q = { x: p.x + Math.sin(a) * r, z: p.z + Math.cos(a) * r };
-        if (grid.isFree(q) && !crowded(id, q)) return { key: `${group}@${id}`, group, x: q.x, z: q.z, yaw: yawTo(q, p), sit: null, rest: false };
+        if (grid.isFree(q) && !crowded(id, q)) return { key: `${group}@${id}`, group, x: q.x, z: q.z, yaw: yawTo(q, p), sit: null };
       }
     }
     const q = grid.nearest(p);
-    return { key: `${group}@${id}`, group, x: q.x, z: q.z, yaw: 0, sit: null, rest: false };
+    return { key: `${group}@${id}`, group, x: q.x, z: q.z, yaw: 0, sit: null };
   }
 
   /** `place` as in scene.moveTo; for {ship}, `near` is where that ship is, or is going. Null for a place that does not exist. */

@@ -20,7 +20,7 @@ const FOOT = {
 };
 
 /** Seats: where she stands, and for a seat with a chair (`sit`), where she sits. */
-const seat = (x, z, yaw, sit = null, rest = false) => ({ x, z, yaw, sit, rest });
+const seat = (x, z, yaw, sit = null) => ({ x, z, yaw, sit });
 
 export function buildLayout(slots = 0) {
   const columns = columnsFor(slots);
@@ -82,7 +82,7 @@ export function buildLayout(slots = 0) {
     for (let i = 0; i < places; i++) {
       const k = (i - (places - 1) / 2) * 1.0;
       const px = x + along[0] * k, pz = z + along[1] * k;
-      seats.lounge.push(seat(px + out[0] * 0.78, pz + out[1] * 0.78, yaw, { x: px + out[0] * 0.08, z: pz + out[1] * 0.08, yaw }, true));
+      seats.lounge.push(seat(px + out[0] * 0.78, pz + out[1] * 0.78, yaw, { x: px + out[0] * 0.08, z: pz + out[1] * 0.08, yaw }));
     }
   };
   couch(8, 6.1, 0, 2); couch(6, 8.4, 1, 2); couch(10, 8.4, 3, 2);
