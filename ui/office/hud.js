@@ -37,7 +37,9 @@ export function createHud({ store, scene, director, openShip, openOp, layout }) 
   let view = null, drawn = '', pending = false, waiting = 0;
 
   const ships = () => store.state.ships || [];
-  const activeOps = () => (store.state.operations || []).filter(o => o.kind === 'op' && o.status !== 'done');
+  // Every operation, finished ones last, so none is out of reach of the list.
+  const activeOps = () => (store.state.operations || []).filter(o => o.kind === 'op')
+    .sort((a, b) => (a.status === 'done') - (b.status === 'done'));
   const opName = id => (store.state.operations || []).find(o => o.id === id)?.name || (id == null ? '' : `Operation ${id}`);
   const shipName = id => ships().find(s => s.id === id)?.name || `Ship ${id}`;
 
@@ -75,7 +77,8 @@ export function createHud({ store, scene, director, openShip, openOp, layout }) 
   function fleetData() {
     const q = search.value.trim().toLowerCase();
     const match = (...words) => !q || words.join(' ').toLowerCase().includes(q);
-    const ops = activeOps().map(o => ({ id: o.id, name: String(o.name || `Operation ${o.id}`) })).filter(o => match(o.name));
+    const ops = activeOps().map(o => ({ id: o.id, name: String(o.name || `Operation ${o.id}`), done: o.status === 'done' }))
+      .filter(o => match(o.name, o.done ? 'finished done' : ''));
     const list = ships().map(s => {
       const d = director.describe(s.id);
       return { id: s.id, name: s.name, role: s.role, color: s.color, activity: d.activity, op: d.op, where: d.op == null ? '' : opName(d.op) };
@@ -88,7 +91,7 @@ export function createHud({ store, scene, director, openShip, openOp, layout }) 
 
   function fleet({ ops, list }) {
     const opItem = o => h('li', {}, h('button', { type: 'button', class: 'row', 'data-key': `op${o.id}`, onclick: () => go(() => openOp(o.id)) },
-      h('b', { text: o.name })));
+      h('b', { text: o.name }), o.done && h('small', { text: 'finished' })));
     const shipItem = s => {
       const li = h('li', { class: s.activity },
         h('button', { type: 'button', class: 'row', 'data-key': `ship${s.id}`, onclick: () => go(() => openShip(s.id, s.op ?? undefined)) },
