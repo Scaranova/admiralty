@@ -77,7 +77,11 @@ scene.on('hover', hit => { $('scene').style.cursor = hit && hit.type !== 'floor'
 
 director.start();
 // After the director: the lists show what it has just decided.
-hud = createHud({ store, scene, director, openShip, openOp, layout: frameView });
+// Between a phone and a wide screen the drawer and the conversation do not fit side by side.
+const makeRoom = () => {
+  if (!panelEl.hidden && !phone.matches && innerWidth - panelEl.offsetWidth < 360) panel.close();
+};
+hud = createHud({ store, scene, director, openShip, openOp, layout: frameView, makeRoom });
 frameView();
 new ResizeObserver(frameView).observe($('topbar'));
 try {

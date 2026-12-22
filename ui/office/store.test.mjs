@@ -37,3 +37,18 @@ test('no new ship is in the state before the change that announces it', async ()
   assert.equal(store.attention().length, 1);
   assert.deepEqual(store.state.tasks.get(1), ANSWERS['/api/operations/1/tasks']);
 });
+
+test('a lost connection is told even when there is nothing to forget', async () => {
+  const fetch = async path => ({ ok: true, json: async () => (path === '/api/snapshot' ? {} : []) });
+  let socket;
+  class Lost extends Socket { constructor() { super(); socket = this; } }
+  const store = createStore({ fetch, WebSocket: Lost, url: () => 'ws://test' });
+  const told = [];
+  store.on('connection', () => told.push(store.state.connected));
+  await store.start();
+  socket.onclose();
+  socket.onclose();
+  store.stop();
+
+  assert.deepEqual(told, [false]);
+});
