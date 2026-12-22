@@ -119,12 +119,12 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
         if from == "Admiral" && n == 1 {
             app.post_by(op, ship.id, &format!("📥 @{} is mid-task: she gets this when her turn ends (start with ! to break in).", ship.name)).await;
         }
-        if from == "Admiral" { app.asked.lock().unwrap().remove(&(ship.id, op)); }
+        if from == "Admiral" { app.answered((ship.id, op)); }
         app.orders.lock().unwrap().entry((ship.id, op)).or_default().push(line);
         return Ok(());
     }
     say(app.clone(), ship.clone(), op, reply_to, &line).await?;
-    if from == "Admiral" { app.asked.lock().unwrap().remove(&(ship.id, op)); }
+    if from == "Admiral" { app.answered((ship.id, op)); }
     app.orders.lock().unwrap().entry((ship.id, op)).or_default().push(line);
     Ok(())
 }
@@ -272,7 +272,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 let _ = app.db.lock().await.set_session(ship.id, op, sid);
             }
             // A turn begins, also one she starts herself when a shell ends.
-            let idle = app.states.lock().unwrap().get(&(ship.id, op)).is_some_and(|s| s.0 == "standby");
+            let idle = app.states.lock().unwrap().get(&(ship.id, op)).is_some_and(|s| s.0 == "standby" || s.0 == "error");
             if idle { app.state(ship.id, op, "thinking", ""); }
             app.busy.lock().unwrap().insert((ship.id, op));
         }
@@ -318,6 +318,8 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));
             // Her turn is over, but she still awaits an answer.
             if app.asked.lock().unwrap().contains(&(ship.id, op)) { app.state(ship.id, op, "waiting", "question to the Admiral"); }
+            // Her turn broke off (a limit, a lost connection): damaged until her next one.
+            else if v["is_error"] == true { app.state(ship.id, op, "error", &v["result"].as_str().unwrap_or("error").chars().take(160).collect::<String>()); }
             else { app.state(ship.id, op, "standby", ""); }
             auto_compact(app, ship, op).await;
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }

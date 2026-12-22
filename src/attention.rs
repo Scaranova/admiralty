@@ -1,0 +1,75 @@
+//! What awaits the Admiral himself: the questions he has not answered and the permission requests he must
+//! decide. The page asks for the list at load, and again on each `attention` event.
+
+use crate::{err, App, Key, R, S};
+use axum::extract::State;
+use axum::Json;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+
+/// How far back a ship's open requests are looked for: she makes a few at once at most.
+const RECENT: i64 = 20;
+
+/// The open entries, oldest first. `asked`: the ships with an unanswered question. `live`: the numbers of the
+/// permission requests a ship still waits on, with who made them.
+fn list(db: &crate::db::Db, asked: &HashSet<Key>, live: &[(i64, Key)]) -> anyhow::Result<Vec<Value>> {
+    let mut out = vec![];
+    for &(ship, op) in asked {
+        let Some(m) = db.last_of_kind(op, ship, "question", 1)?.into_iter().next() else { continue };
+        let b: Value = serde_json::from_str(&m.body).unwrap_or_default();
+        out.push(json!({"id": m.id, "op": op, "ship": ship, "kind": "question", "text": b["question"], "at": m.at}));
+    }
+    let makers: HashSet<Key> = live.iter().map(|x| x.1).collect();
+    for (ship, op) in makers {
+        for m in db.last_of_kind(op, ship, "permission", RECENT)? {
+            let b: Value = serde_json::from_str(&m.body).unwrap_or_default();
+            if b["status"] != "pending" || b["to"] != "Admiral" || !live.iter().any(|x| b["id"] == x.0) { continue; }
+            out.push(json!({"id": m.id, "op": op, "ship": ship, "kind": "permission", "text": b["summary"], "at": m.at, "request": b["id"]}));
+        }
+    }
+    out.sort_by_key(|x| x["id"].as_i64());
+    Ok(out)
+}
+
+impl App {
+    /// Tells the page that what awaits the Admiral changed.
+    pub fn attention_changed(&self) { self.emit(json!({"kind": "attention"})); }
+
+    /// The Admiral spoke to her: her question is answered.
+    pub fn answered(&self, key: Key) {
+        if self.asked.lock().unwrap().remove(&key) { self.attention_changed(); }
+    }
+}
+
+pub async fn attention(State(app): S) -> R {
+    // A request whose ship was stopped is nobody's any more.
+    let gone = |k: &Key| app.states.lock().unwrap().get(k).is_none_or(|s| s.0 == "docked");
+    let live: Vec<(i64, Key)> = app.pending.lock().await.iter()
+        .filter(|(_, p)| !p.0.is_closed()).map(|(id, p)| (*id, (p.2, p.1))).filter(|(_, k)| !gone(k)).collect();
+    let asked = app.open_questions();
+    Ok(Json(json!(list(&*app.db.lock().await, &asked, &live).map_err(err)?)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_the_admiral_must_answer_is_listed() {
+        let db = crate::db::Db::open(":memory:").unwrap();
+        let add = |op, ship: &str, kind, body: Value| db.add_message(op, ship, kind, &body.to_string(), 7, 0).unwrap().id;
+        let perm = |id: i64, to: &str, status: &str| json!({"id": id, "summary": format!("▶ run {id}"), "status": status, "to": to});
+        add(1, "2", "question", json!({"question": "old one"}));
+        let q = add(1, "2", "question", json!({"question": "Which port?"}));
+        add(1, "4", "question", json!({"question": "answered since"}));
+        let p = add(2, "3", "permission", perm(10, "Admiral", "pending"));
+        add(2, "3", "permission", perm(11, "Atago", "pending"));   // her supervisor decides
+        add(2, "3", "permission", perm(12, "Admiral", "allowed")); // decided
+        add(2, "3", "permission", perm(13, "Admiral", "pending")); // no ship waits on it any more
+        let l = list(&db, &HashSet::from([(2, 1), (9, 1)]), &[(10, (3, 2)), (11, (3, 2)), (12, (3, 2))]).unwrap();
+        assert_eq!(l, vec![
+            json!({"id": q, "op": 1, "ship": 2, "kind": "question", "text": "Which port?", "at": 7}),
+            json!({"id": p, "op": 2, "ship": 3, "kind": "permission", "text": "▶ run 10", "at": 7, "request": 10}),
+        ]);
+    }
+}

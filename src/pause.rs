@@ -35,6 +35,19 @@ pub struct Pause {
 impl App {
     pub fn paused_at(&self) -> Option<i64> { self.paused.lock().unwrap().as_ref().map(|p| p.at) }
 
+    /// The ships whose question the Admiral has not answered. A pause keeps them through a restart, and holds
+    /// his answers until /resume.
+    pub fn open_questions(&self) -> std::collections::HashSet<Key> {
+        // Same order of locks as in pause().
+        let p = self.paused.lock().unwrap();
+        let mut asked = self.asked.lock().unwrap().clone();
+        if let Some(p) = p.as_ref() {
+            asked.extend(p.asked.iter().copied());
+            for m in p.mail.iter().filter(|m| m.from == "Admiral") { asked.remove(&(m.ship, m.op)); }
+        }
+        asked
+    }
+
     async fn save_pause(&self) -> anyhow::Result<()> {
         let db = self.db.lock().await;
         let body = self.paused.lock().unwrap().as_ref().map(serde_json::to_string).transpose()?;
@@ -48,6 +61,7 @@ impl App {
             None => return Ok(false),
         }
         self.save_pause().await?;
+        if from == "Admiral" { self.attention_changed(); }
         Ok(true)
     }
 

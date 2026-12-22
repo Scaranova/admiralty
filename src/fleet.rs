@@ -239,6 +239,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             let body = json!({"question": s(&b, "question"), "options": b["options"].as_array().cloned().unwrap_or_default(), "ship": me.name});
             app.post(op, &ship.to_string(), "question", &body.to_string()).await;
             app.asked.lock().unwrap().insert((ship, op));
+            app.attention_changed();
             app.state(ship, op, "waiting", "question to the Admiral");
             notify(&format!("{} — question for the Admiral", me.name), s(&b, "question"));
             json!({"ok": true, "note": "The Admiral's answer will arrive as a message. End your turn now."})
@@ -439,10 +440,11 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     let (tx, mut rx) = oneshot::channel();
     app.pending.lock().await.insert(id, (tx, op, me.id, s(&b, "tool_name").to_string(), sup.as_ref().map(|x| x.id)));
     let summary = agent::activity(s(&b, "tool_name"), &b["input"]);
-    let to = sup.as_ref().map(|x| x.name.clone()).unwrap_or_else(|| "Admiral".into());
+    let mut to = sup.as_ref().map(|x| x.name.clone()).unwrap_or_else(|| "Admiral".into());
     let body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending", "to": to});
     let msg = app.db.lock().await.add_message(op, &me.id.to_string(), "permission", &body.to_string(), crate::now(), 0).map_err(err)?;
     app.emit(json!({"kind": "message", "message": msg}));
+    if sup.is_none() { app.attention_changed(); }
     app.state(me.id, op, "waiting", &format!("asks @{to}: {summary}"));
     match &sup {
         Some(x) => {
@@ -461,6 +463,13 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
         Ok(r) => r.unwrap_or((false, String::new())),
         Err(_) => {
             app.post(op, "system", "text", &format!("⏳ @{to} has not answered @{}'s permission request: the Admiral decides.", me.name)).await;
+            // From now on the request is addressed to him, in the chat and in what awaits him.
+            to = "Admiral".into();
+            let body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending", "to": to}).to_string();
+            let _ = app.db.lock().await.update_message(msg.id, &body);
+            app.emit(json!({"kind": "update", "id": msg.id, "op": op, "body": body}));
+            app.attention_changed();
+            app.state(me.id, op, "waiting", &format!("asks @{to}: {summary}"));
             notify(&format!("{} requests permission", me.name), &summary);
             rx.await.unwrap_or((false, String::new()))
         }
@@ -470,6 +479,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
                       "status": if allow { "allowed" } else { "denied" }, "reason": reason});
     let _ = app.db.lock().await.update_message(msg.id, &done.to_string());
     app.emit(json!({"kind": "update", "id": msg.id, "op": op, "body": done.to_string()}));
+    if to == "Admiral" { app.attention_changed(); }
     app.state(me.id, op, if allow { "working" } else { "thinking" }, "");
     Ok(Json(json!({"allow": allow, "message": if reason.is_empty() { "Denied.".to_string() } else { reason }})))
 }

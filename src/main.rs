@@ -7,6 +7,7 @@
 #![recursion_limit = "256"]
 
 mod agent;
+mod attention;
 mod commands;
 mod context;
 mod db;
@@ -526,6 +527,7 @@ async fn serve() -> anyhow::Result<()> {
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))
         .route("/api/usage/refresh", post(refresh_usage))
+        .route("/api/attention", get(attention::attention))
         .route("/api/commands", get(command_list))
         .route("/api/operations", post(new_operation))
         .route("/api/operations/{id}/messages", get(messages).post(say))
