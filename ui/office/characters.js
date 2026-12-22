@@ -51,18 +51,25 @@ const m4 = new THREE.Matrix4(), quat = new THREE.Quaternion(), eul = new THREE.E
 const v3 = new THREE.Vector3(), scl = new THREE.Vector3(), col = new THREE.Color();
 
 class Builder {
-  constructor() { this.pos = []; this.col = []; this.idx = []; this.at = new THREE.Matrix4(); }
+  constructor() { this.pos = []; this.col = []; this.idx = []; this.shine = []; this.finish = null; this.at = new THREE.Matrix4(); }
   add(bone, geo, color, [x, y, z], [sx, sy, sz], [rx, ry, rz] = [0, 0, 0]) {
     m4.compose(v3.set(x, y, z), quat.setFromEuler(eul.set(rx, ry, rz, 'YXZ')), scl.set(sx, sy, sz)).premultiply(this.at);
     const p = geo.attributes.position, grow = bone === 'head' ? HEAD : 1;
-    col.set(color);
+    const shine = this.finish ?? FINISH[color] ?? 0;
+    // Each part a little darker towards its foot: it sets folds, hems and plating apart without a texture.
+    let low = Infinity, high = -Infinity;
+    for (let i = 0; i < p.count; i++) { const y = v3.fromBufferAttribute(p, i).applyMatrix4(m4).y; low = Math.min(low, y); high = Math.max(high, y); }
     for (let i = 0; i < p.count; i++) {
       v3.fromBufferAttribute(p, i).applyMatrix4(m4);
+      col.set(color).multiplyScalar(0.8 + 0.24 * (v3.y - low) / (high - low || 1));
+      this.shine.push(shine);
       this.pos.push(v3.x * grow, (v3.y - NECK) * grow + NECK, v3.z * grow);
       this.col.push(col.r, col.g, col.b);
       this.idx.push(INDEX[bone]);
     }
   }
+  /** Draws parts with one finish, whatever their colour: 0 cloth, 1 polished metal. */
+  as(finish, draw) { const before = this.finish; this.finish = finish; draw(); this.finish = before; }
   /** Draws a group of parts in its own frame: moved to `p`, turned by `r`. */
   within(p, r, draw) {
     const before = this.at;
@@ -80,6 +87,7 @@ class Builder {
     for (let i = 0; i < n; i++) { skinIndex[i * 4] = this.idx[i]; skinWeight[i * 4] = 1; }
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setAttribute('shine', new THREE.Float32BufferAttribute(this.shine, 1));
     g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndex, 4));
     g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeight, 4));
     g.computeVertexNormals(); // non-indexed: flat facets
@@ -89,7 +97,9 @@ class Builder {
 
 // ---------- naval parts ----------
 // The office is watched from afar: each ship owes her outline to one or two large pieces, not to details.
-const GUN = '#4a525b', STEEL = '#98a2ad', HULL = '#7c8792', DECK = '#c99a5f', DARK = '#22262c', GOLD = '#e2b93f', WHITE = '#f4f6f8', RED = '#cf3a2c', GLASS = '#a5dcf2';
+const GUN = '#4a525b', STEEL = '#98a2ad', HULL = '#7c8792', DECK = '#c99a5f', DARK = '#22262c', GOLD = '#e2b93f', WHITE = '#f4f6f8', RED = '#cf3a2c', GLASS = '#a5dcf2', PLATE = '#b4bdc6';
+// How much each naval colour shines; cloth, wood and skin do not.
+const FINISH = { [GUN]: 0.9, [STEEL]: 0.6, [HULL]: 0.45, [PLATE]: 0.6, [GOLD]: 1, [GLASS]: 1 };
 
 /** A turret of `n` guns, facing +Z, its foot at `p`: sloped gunhouse, rangefinder ears, white canvas at the gun ports. */
 function turret(b, bone, p, n, k = 1, { color = STEEL, yaw = 0, pitch = -0.16 } = {}) {
@@ -97,7 +107,7 @@ function turret(b, bone, p, n, k = 1, { color = STEEL, yaw = 0, pitch = -0.16 } 
   b.within(p, [0, yaw, 0], () => {
     b.cyl(bone, DARK, [0, -0.02 * k, 0], [w * 0.85, 0.05 * k, w * 0.85]);
     b.box(bone, color, [0, 0.045 * k, -0.02 * k], [w, 0.085 * k, 0.17 * k]);
-    b.box(bone, '#b4bdc6', [0, 0.095 * k, -0.035 * k], [w * 0.8, 0.025 * k, 0.12 * k]);
+    b.box(bone, PLATE, [0, 0.095 * k, -0.035 * k], [w * 0.8, 0.025 * k, 0.12 * k]);
     b.cyl(bone, color, [0, 0.085 * k, -0.075 * k], [0.035 * k, w * 1.35, 0.035 * k], [0, 0, Math.PI / 2], 6);
     for (let i = 0; i < n; i++) {
       const x = (i - (n - 1) / 2) * 0.047 * k;
@@ -130,7 +140,7 @@ function island(b, p, k = 1, color = STEEL) {
   const [x, y, z] = p;
   b.box('torso', color, [x, y, z], [0.12 * k, 0.26 * k, 0.17 * k]);
   b.box('torso', GLASS, [x, y + 0.075 * k, z], [0.128 * k, 0.035 * k, 0.178 * k]);
-  b.box('torso', '#b4bdc6', [x, y + 0.17 * k, z], [0.09 * k, 0.1 * k, 0.11 * k]);
+  b.box('torso', PLATE, [x, y + 0.17 * k, z], [0.09 * k, 0.1 * k, 0.11 * k]);
   b.cyl('torso', DARK, [x, y + 0.31 * k, z], [0.02, 0.2 * k, 0.02], [0, 0, 0], 5);
   b.box('torso', DARK, [x, y + 0.33 * k, z], [0.13 * k, 0.015, 0.015]);
 }
@@ -145,9 +155,9 @@ function body(b, d) {
     } else {
       b.add(leg, TAPER(1.3), pants, [s * 0.1, 0.69, 0], [0.135, 0.46, 0.155]);
       b.add(shin, TAPER(1.3), pants, [s * 0.1, 0.33, 0], [0.115, 0.36, 0.125]);
-      b.add(shin, TAPER(1.15), boots, [s * 0.1, 0.18, 0], [0.13, 0.26, 0.145]);
+      b.as(0.5, () => b.add(shin, TAPER(1.15), boots, [s * 0.1, 0.18, 0], [0.13, 0.26, 0.145]));
     }
-    b.box(shin, boots, [s * 0.105, 0.045, 0.04], [0.12, 0.09, 0.25]);
+    b.as(0.5, () => b.box(shin, boots, [s * 0.105, 0.045, 0.04], [0.12, 0.09, 0.25]));
     if (d.coatTo) {                       // coat tails hang on the legs, so that she can walk and sit in them
       b.add(leg, TAPER(0.74, 10), coat, [s * 0.095, 0.71, -0.01], [0.255, 0.46, 0.3]);
       if (d.coatTo < 0.45) b.add(shin, TAPER(0.9, 10), coat, [s * 0.1, (0.52 + d.coatTo) / 2, -0.015], [0.285, 0.52 - d.coatTo, 0.33]);
@@ -182,7 +192,7 @@ function body(b, d) {
     b.box('head', d.hair, [s * 0.05, 1.612, 0.113], [0.052, 0.012, 0.014]);
   }
   b.box('head', '#b5655c', [0, 1.508, 0.1], [0.05, 0.012, 0.012]);
-  hair(b, d);
+  b.as(0.4, () => hair(b, d));
   hat(b, d);
   // hand props and effects
   b.box('pad', DECK, [0.25, 0.81, 0.09], [0.19, 0.25, 0.022], [-0.5, 0, 0]);
@@ -304,7 +314,7 @@ export const DESIGNS = {
         b.box('torso', HULL, [s * 0.3, 1.06, -0.26], [0.3, 0.06, 0.08]);
       }
       const tiers = [0.34, 0.24, 0.36, 0.22, 0.3, 0.18, 0.24]; // the pagoda: platforms wide and narrow
-      tiers.forEach((w, i) => b.box('torso', i % 2 ? HULL : '#b4bdc6', [0, 1.36 + i * 0.105, -0.3], [w, 0.1, 0.17 - i * 0.01]));
+      tiers.forEach((w, i) => b.box('torso', i % 2 ? HULL : PLATE, [0, 1.36 + i * 0.105, -0.3], [w, 0.1, 0.17 - i * 0.01]));
       b.cyl('torso', DARK, [0, 2.13, -0.3], [0.025, 0.2, 0.025], [0, 0, 0], 5);
       b.cyl('torso', STEEL, [0, 1.95, -0.3], [0.03, 0.36, 0.03], [0, 0, Math.PI / 2], 6);
       funnel(b, 'torso', [0, 1.3, -0.44], 0.4, 0.16, [-0.55, 0, 0]);
@@ -351,9 +361,9 @@ export const DESIGNS = {
   atago: { coat: '#3a4a5e', pants: '#f0f3f7', accent: '#f2c14e', hair: '#8c3b26', hairStyle: 'short', hat: 'beret', hatColor: '#1d2025', boots: '#2a2f38', cuffs: WHITE, height: 1.03, stance: 'hip',
     gear(b) {
       b.box('torso', HULL, [0, 1.3, -0.27], [0.52, 0.62, 0.2]);
-      b.box('torso', '#b4bdc6', [0, 1.56, -0.26], [0.7, 0.12, 0.25]);
+      b.box('torso', PLATE, [0, 1.56, -0.26], [0.7, 0.12, 0.25]);
       b.box('torso', GLASS, [0, 1.655, -0.26], [0.6, 0.06, 0.23]);
-      b.box('torso', '#b4bdc6', [0, 1.75, -0.27], [0.64, 0.12, 0.23]);
+      b.box('torso', PLATE, [0, 1.75, -0.27], [0.64, 0.12, 0.23]);
       b.box('torso', HULL, [0, 1.87, -0.28], [0.36, 0.13, 0.17]);
       b.cyl('torso', STEEL, [0, 1.96, -0.28], [0.045, 0.5, 0.045], [0, 0, Math.PI / 2], 6);
       funnel(b, 'torso', [0, 1.35, -0.46], 0.5, 0.17, [-0.5, 0, 0]);
@@ -494,11 +504,22 @@ function designFor(ship) {
 let material = null, users = 0;
 const geometries = new Map(); // design key -> {geo, refs}
 
-/** Lit like the rest, with a little light of her own: she must stay legible in the evening office. */
+/** Lit like the rest, with a little light of her own: she must stay legible in the evening office.
+ *  `shine` adds the sun's glint on metal, hair and boots: broad when low, tight when high. */
 function createMaterial() {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true });
   m.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += diffuseColor.rgb * 0.16;');
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float shine;\nvarying float vShine;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvShine = shine;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vShine;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += diffuseColor.rgb * 0.16;')
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+	#if NUM_DIR_LIGHTS > 0
+		float glint = pow(max(dot(geometryNormal, normalize(directionalLights[0].direction + geometryViewDir)), 0.0), mix(10.0, 36.0, vShine));
+		reflectedLight.directDiffuse += directionalLights[0].color * mix(vec3(0.35), diffuseColor.rgb, 0.65) * glint * vShine * 0.4;
+	#endif`);
   };
   return m;
 }
