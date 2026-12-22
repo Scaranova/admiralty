@@ -137,7 +137,7 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
 pub fn reply_target<'a>(from: &'a str, text: &str) -> &'a str {
     let head = crate::fleet::PERMISSION_HEAD;
     let after_context = text.starts_with("(For information, no order to you:") && text.contains(&format!(")\n{head}"));
-    let request = (text.starts_with(head) || after_context) && text.ends_with(crate::fleet::PERMISSION_TAIL);
+    let request = (text.starts_with(head) || after_context) && text.contains(crate::fleet::PERMISSION_TAIL); // not ends_with: a fleet reminder may follow
     if text.starts_with("Report:") || request { "" } else { from }
 }
 
@@ -440,6 +440,8 @@ mod tests {
         assert_eq!(reply_target("Akagi", &format!("{head}7 from @Akagi: ▶ ls\nTool: Bash\n{tail}")), "");
         // With the channel context in front, as a supervisor who missed messages receives it.
         assert_eq!(reply_target("Akagi", &format!("{context}{head}7 from @Akagi: ▶ ls\n{tail}")), "");
+        // A reminder added after the request does not hide it.
+        assert_eq!(reply_target("Akagi", &format!("{head}7 from @Akagi: ▶ ls\n{tail}\n\n[Fleet reminder, not from the sender: 25 messages.]")), "");
         // An ordinary order after a context block, with such a line further down, even right after a ")".
         assert_eq!(reply_target("Nagato", &format!("{context}Order 9 for you: document this (briefly)\n{head}texts are clipped.")), "Nagato");
         assert_eq!(reply_target("Akagi", "Report: done"), "");
