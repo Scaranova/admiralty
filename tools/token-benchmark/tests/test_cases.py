@@ -1,9 +1,11 @@
 """The checks themselves: they fail on the untouched fixture and pass on the reference solution."""
 
 import re
+import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
@@ -31,6 +33,21 @@ class Cases(unittest.TestCase):
 
     def test_the_fixture_is_the_same_every_time(self):
         self.assertEqual(self.repo("4")[1], self.repo("4")[1])
+
+    def test_whatever_decides_a_score_names_the_version(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "copy"
+            shutil.copytree(fixture.ROOT, root, ignore=shutil.ignore_patterns("__pycache__"))
+            with unittest.mock.patch.object(fixture, "ROOT", root):
+                case = fixture.cases()["1"]
+                before = fixture.digest(case)
+                for name, changes in (("lib/checklib.py", True), ("lib/fixture.py", True), ("cases/1-question/check.py", True), ("cases/1-question/case.json", True),
+                                      ("fixture/README.md", True), ("lib/sides.py", False), ("cases/2-bugfix/check.py", False)):
+                    path = root / name
+                    text = path.read_text()
+                    path.write_text(text + "\n")
+                    self.assertEqual(fixture.digest(case) != before, changes, name)
+                    path.write_text(text)
 
     def test_its_own_tests_pass_before_the_job(self):
         for key in CASES:

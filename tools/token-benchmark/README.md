@@ -81,7 +81,7 @@ first three stop the run at once. Invalid runs are listed with their reason and 
 `claude -p /usage`, which asks the account and no model (checked against the stand-in API, and once with the real login: no turn, no
 cost). When it cannot be read nothing starts, unless `--window-checked` says that a person looked. A run that meets a plan or rate
 limit, even a single request refused with status 429, is invalid, and the suite stops there and prints how to go on. The same command
-again does only the runs without a result: a valid run that finished, passed or not, with the same case and fixture files, commit and
+again does only the runs without a result: a valid run that finished, passed or not, with the same case, fixture and scoring files, commit and
 switches, model, effort, table and version of `claude`. The others are done again and their records stay. A run stopped by its own time or spend
 limit is also done again, and keeps counting as a failure.
 
@@ -173,8 +173,8 @@ cache, the processor.
 
 - Seen on the installed CLI only against the stand-in API: compaction events, permission requests over stdio, subagents, the
   confinement. No real run has been made yet.
-- A prompt cache can still be warm from the run before or from other sessions on the account. The suite starts with another side from case to case and from run to run; it
-  does not remove the effect. Cache writes use the lifetime each side chooses.
+- A prompt cache can still be warm from the run before or from other sessions on the account. The suite starts with another
+  side from case to case and from run to run; it does not remove the effect. Cache writes use the lifetime each side chooses.
 - Other work on the machine or the account changes times. Run it when the fleet is quiet.
 - Few runs: the spread is shown because it is large. A difference inside it is not a result.
 - Cases 1 and 4 are scored by patterns, per sentence and per finding: an unusual wording can be missed. Read `answers.json` before quoting a score; invented bugs are not counted.

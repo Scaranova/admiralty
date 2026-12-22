@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+SCORING = ("checklib.py", "fixture.py")      # decide a score in every case, beside the case's own check.py
 WHO = {"GIT_AUTHOR_NAME": "Dev", "GIT_AUTHOR_EMAIL": "dev@example.invalid", "GIT_COMMITTER_NAME": "Dev",
        "GIT_COMMITTER_EMAIL": "dev@example.invalid", "GIT_AUTHOR_DATE": "2026-03-01T09:00:00Z", "GIT_COMMITTER_DATE": "2026-03-01T09:00:00Z"}
 
@@ -71,11 +72,12 @@ def confined_check(case: dict, repo: Path, start: str, answers: list[str], tempo
 
 
 def digest(case: dict) -> str:
-    """Names the fixture and the case as they are: runs of different versions are never put together."""
+    """Names the fixture, the case and what scores it as they are: runs of different versions are never put together."""
     whole = hashlib.sha256()
-    for folder in (ROOT / "fixture", case["dir"]):
+    for folder in (ROOT / "fixture", case["dir"], ROOT / "lib"):
         for path in sorted(p for p in folder.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
-            whole.update(str(path.relative_to(ROOT)).encode() + b"\0" + path.read_bytes() + b"\0")
+            if folder.name != "lib" or path.name in SCORING:
+                whole.update(str(path.relative_to(ROOT)).encode() + b"\0" + path.read_bytes() + b"\0")
     return whole.hexdigest()[:10]
 
 

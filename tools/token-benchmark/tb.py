@@ -77,6 +77,12 @@ def commit_of(ref: str) -> str:
     return subprocess.run(["git", "-C", str(HERE), "rev-parse", "--verify", f"{ref}^{{commit}}"], capture_output=True, text=True, check=True).stdout.strip()
 
 
+def harness() -> str:
+    """The commit of this harness, marked when its files differ from it."""
+    git = lambda *args: subprocess.run(["git", "-C", str(HERE), *args], capture_output=True, text=True).stdout.strip()
+    return (git("rev-parse", "--short=10", "HEAD") or "no commit") + (" + changes" if git("status", "--porcelain", "--", ".") else "")
+
+
 def is_binary(ref: str) -> bool:
     return "/" in ref and Path(ref).is_file()
 
@@ -183,7 +189,7 @@ class Job:
         self.started, self.broken = time.time(), []
         self.limits, self.limit = measure.Limits(self.results), ""
         self.collector = measure.Collector(self.results)
-        self.commit, self.there = "", listed(CONFIG)
+        self.commit, self.there, self.harness = "", listed(CONFIG), harness()
         self.repo = self.work / f"stockroom-{self.id.lower()}"      # a name of its own: worktrees, session logs and memory are filed under it
 
     def prepare(self) -> None:
@@ -258,7 +264,7 @@ class Job:
         if "other" in figures["kinds"] or "unknown process" in figures["kinds"]:
             invalid.append("a claude process of an unknown kind")
         record = {
-            "id": self.id, "tag": self.tag, "limit": self.limit, "broken": self.broken, "case": self.case["name"], "probe_of": self.case.get("probe"), "side": self.side,
+            "id": self.id, "tag": self.tag, "harness": self.harness, "limit": self.limit, "broken": self.broken, "case": self.case["name"], "probe_of": self.case.get("probe"), "side": self.side,
             "build": self.build, "invalid": invalid, "status": status, "reason": reason,
             "passed": status == "finished" and not invalid and len(answers) == len(self.case["turns"]) and fixture.passed(checks), "checks": checks,
             "seconds": round(sum(t["seconds"] for t in side.turns), 1), "elapsed": round(time.time() - self.started, 1),
@@ -599,6 +605,8 @@ def tables(runs: list[dict]) -> str:
     starts = [r["probe"]["usd"] for r in valid if r["build"]]
     if starts:
         out += [f"Overhead of an instance, not counted above: the plan-usage question at each start, {spread(starts, 5)} USD.", ""]
+    if len(versions := Counter(r["harness"] for r in valid)) > 1:
+        out += ["The runs come from several versions of the harness: " + ", ".join(f"{v} ({n})" for v, n in sorted(versions.items())) + ".", ""]
     if bad := [r for r in runs if r["invalid"]]:
         out += ["## Invalid runs, in no figure above", "", *(f"- `{r['id']}` ({r['total']['usd']:.3f} USD): " + "; ".join(r["invalid"]) for r in bad), ""]
     out += ["## To look at", "", *(f"- `{r['id']}`: " + "; ".join(m) for r in valid if (m := marks_of(r)))]
