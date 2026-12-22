@@ -32,7 +32,7 @@ if opt("--input-format") != "stream-json":
     result(1, "RAS")
     sys.exit()
 ship, op = map(int, json.loads(opt("--mcp-config"))["mcpServers"]["admiralty"]["args"][1:])
-log(args=args, env={k: v for k, v in os.environ.items() if "CACH" in k})
+log(args=args, env={k: v for k, v in os.environ.items() if k.startswith("CLAUDE_CODE_")})
 
 
 def hub(tool, body):

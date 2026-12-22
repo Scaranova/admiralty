@@ -260,8 +260,20 @@ def compaction_waits_for_the_end_of_an_order(f):
     assert f.got("Mutsu").count("/compact") == 3
 
 
+def cache_is_as_shipped(f):
+    assert f.entries("Nagato", "env") == [{}]
+
+
+def cache_lasts_five_minutes(f):
+    assert f.entries("Nagato", "env") == [{"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}]
+
+
+ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "CACHE_5M")}
+
 # Each test, with the switches its daemon runs with.
-TESTS = [(compaction_as_shipped, {}), (compaction_waits_for_the_end_of_an_order, {"ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
+TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE_5M": "1"}),
+         (model_is_kept, ALL), (steps_are_reviewed_once, {**ALL, "FAKE_OFFICER_S": "2"}), (spending_is_recorded, ALL),
+         (compaction_as_shipped, {}), (compaction_waits_for_the_end_of_an_order, {"ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
          (a_text_verdict_grants, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}),
          (a_loose_verdict_does_not, {**ON, "FAKE_VERDICTS": '["I would GRANT {id}", "REFUSE {id}: no need"]'}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
@@ -271,13 +283,13 @@ TESTS = [(compaction_as_shipped, {}), (compaction_waits_for_the_end_of_an_order,
 
 
 def run(test, env):
-    f = None
+    f, name = None, test.__name__ + (" (all switches on)" if ALL.items() <= env.items() else "")
     try:
         f = Fleet(**env)
         test(f)
-        return test.__name__, None
+        return name, None
     except Exception:
-        return test.__name__, traceback.format_exc() + (open(f.log).read()[-3000:] if f else "")
+        return name, traceback.format_exc() + (open(f.log).read()[-3000:] if f else "")
     finally:
         if f:
             f.stop()

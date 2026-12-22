@@ -57,3 +57,11 @@ Today a ship is compacted after any turn that leaves her context 40,000 tokens a
 
 The end of an order is `complete_task`, hers or anyone's, or the Admiral closing it. Known risk: review findings that
 arrive after it find her with a summary only.
+
+## `ADMIRALTY_CACHE_5M`: a five-minute prompt cache
+
+Ships' processes get `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`. It is documented (code.claude.com/docs/en/prompt-caching and
+env-vars: `5m` or `1h`, for the main conversation, from Claude Code 2.1.242); subagents have a variable of their own, left
+alone. A `FORCE_PROMPT_CACHING_5M` in the daemon's environment wins over it. Cheaper to write, but a ship who waits more
+than five minutes writes her whole context again: measure it last, with the other changes in place.
+Not tried on a real session.

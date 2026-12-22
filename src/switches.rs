@@ -15,6 +15,9 @@ pub const ONE_CALL_VERDICT: &str = "ADMIRALTY_ONE_CALL_VERDICT";
 /// A ship at work on an order is compacted when it ends rather than in the middle (agent.rs, auto_compact).
 pub const COMPACT_ON_ORDER_END: &str = "ADMIRALTY_COMPACT_ON_ORDER_END";
 
+/// Ships' conversations are cached for five minutes instead of an hour.
+pub const CACHE_5M: &str = "ADMIRALTY_CACHE_5M";
+
 pub fn on(name: &str) -> bool { is_on(std::env::var(name).ok().as_deref()) }
 
 fn is_on(v: Option<&str>) -> bool { matches!(v.map(str::trim), Some("1" | "true" | "on" | "yes")) }

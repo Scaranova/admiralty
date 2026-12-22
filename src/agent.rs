@@ -279,6 +279,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     cmd.env(crate::shells::MARK, crate::shells::mark(ship.id, op));
     // Passed on to her hub process, which proves with it that the call comes from a ship of this daemon.
     cmd.env(crate::guard::HUB_ENV, &app.hub_key);
+    if crate::switches::on(crate::switches::CACHE_5M) { cmd.env("CLAUDE_CODE_PROMPT_CACHE_TTL", "5m"); }
     cmd.current_dir(&dir)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let mut child = cmd.spawn()?;
