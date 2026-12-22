@@ -7,6 +7,7 @@
 #![recursion_limit = "256"]
 
 mod agent;
+mod attention;
 mod commands;
 mod context;
 mod db;
@@ -435,6 +436,8 @@ pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
         app.asked.lock().unwrap().remove(&(s, op));
         app.costs.lock().unwrap().remove(&(s, op));
     }
+    app.drop_requests(op, None).await;
+    app.attention_changed();
     Ok(())
 }
 
@@ -486,6 +489,10 @@ pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
     app.inbox.lock().unwrap().remove(&(ship, op));  // stopped on purpose: nothing waits for her
+    app.drop_requests(op, Some(ship)).await;
+    // No process whose end would say it: her question outlived a pause.
+    if pid.is_none() && app.states.lock().unwrap().contains_key(&(ship, op)) { app.state(ship, op, "docked", ""); }
+    app.answered((ship, op));  // nor does she wait for the Admiral any more
     let name = app.db.lock().await.ship(ship).map_err(err)?.map(|s| s.name).unwrap_or_default();
     app.post(op, "system", "text", &format!("⚓ {name} recalled to port by {by}.")).await;
     Ok(Json(json!({"ok": pid.is_some()})))
@@ -528,15 +535,9 @@ mod tests {
     }
 }
 
-async fn serve() -> anyhow::Result<()> {
-    let home = std::env::var("ADMIRALTY_WORKDIR").unwrap_or_else(|_| std::env::var("HOME").unwrap());
-    let data = std::env::var("ADMIRALTY_DB").unwrap_or_else(|_| {
-        let d = format!("{}/.local/share/admiralty", std::env::var("HOME").unwrap());
-        let _ = std::fs::create_dir_all(&d);
-        format!("{d}/admiralty.db")
-    });
-    let ui = std::env::var("ADMIRALTY_UI").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/ui").into());
-    let db = Db::open(&data)?;
+/// The daemon's state over the database at `data`.
+fn open_app(data: &str, home: String) -> anyhow::Result<Arc<App>> {
+    let db = Db::open(data)?;
     // Requests left unanswered by an earlier run: their ships are gone, their buttons must not answer new ones.
     db.expire_permissions()?;
     let paused = db.pause()?.and_then(|b| serde_json::from_str(&b).map_err(|e| eprintln!("the saved pause cannot be read: {e}")).ok());
@@ -548,11 +549,24 @@ async fn serve() -> anyhow::Result<()> {
         costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
         files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), switching: Default::default(), wanted_think: Default::default(), thinks: Default::default(), home,
     });
+    Ok(app)
+}
+
+async fn serve() -> anyhow::Result<()> {
+    let home = std::env::var("ADMIRALTY_WORKDIR").unwrap_or_else(|_| std::env::var("HOME").unwrap());
+    let data = std::env::var("ADMIRALTY_DB").unwrap_or_else(|_| {
+        let d = format!("{}/.local/share/admiralty", std::env::var("HOME").unwrap());
+        let _ = std::fs::create_dir_all(&d);
+        format!("{d}/admiralty.db")
+    });
+    let ui = std::env::var("ADMIRALTY_UI").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/ui").into());
+    let app = open_app(&data, home)?;
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))
         .route("/api/usage/refresh", post(refresh_usage))
+        .route("/api/attention", get(attention::attention))
         .route("/api/commands", get(command_list))
         .route("/api/operations", post(new_operation))
         .route("/api/operations/{id}/messages", get(messages).post(say))

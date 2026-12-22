@@ -20,11 +20,16 @@ Units: metres, Y up, floor at y=0. Characters face +Z, about 1.7 m tall, origin 
 `createStore() -> store`; `store.start()` opens `/ws`, then loads `/api/snapshot`; it reloads on `operations`, `brief` and reconnection.
 - `store.state`: `{ships, operations, states, usage, paused, tasks, messages}`. `states` is a Map keyed `"ship:op"` -> `{state, detail}`; `tasks` and `messages` are Maps keyed by op id.
 - `store.on(kind, fn) -> off`: `change` (any reload), and the raw websocket kinds `state`, `message`, `update`, `tasks`, `pins`, `usage`, `paused`, `shells`.
-- `store.attention() -> [{id, op, ship, kind:'permission'|'question', text}]`: what truly awaits the Admiral.
+- `store.attention() -> [{id, op, ship, kind:'permission'|'question', text}]`: what truly awaits the Admiral. Listen to the kind `attention` for its changes.
+- Beyond the above, `store.state` has `shells` (Map keyed `"ship:op"`) and `connected`; `messages` holds only what arrived since the page opened.
+
+`GET /api/attention` -> `[{id, op, ship, kind, text, at, request?}]`, oldest first; the websocket event `{kind:'attention'}` says to read it again.
+`id` is the message's id in the chat, `at` its time in ms; `text` is the question, or the summary of the tool call. `request` (permissions only) is the number for `POST /api/permissions/{request}`.
+A request to a supervisor is listed once it passes to the Admiral (ten minutes unanswered); a question stays listed through a pause.
 
 ## director.js (Musashi)
 `createDirector({store, scene}) -> {start(), stop(), describe(shipId) -> {activity, op, detail}}`.
-Pure core, tested with node: `decide(ship, states, attention, recent) -> {activity, op, target?, detail}`.
+Pure core, tested with node: `decide(ship, states, attention, recent, ships) -> {activity, op, target, detail}`; `target` is a place for `moveTo`, null when away.
 
 | Real state | activity | place |
 |---|---|---|
@@ -33,10 +38,13 @@ Pure core, tested with node: `decide(ship, states, attention, recent) -> {activi
 | `thinking` | `think` | own `desk` |
 | `working` | `work` | own `desk` |
 | `working`, detail starts `review:` | `review` | `review` |
-| `waiting` with an entry in `attention()` | `attention` | `front`, with marker |
+| `standby` or `docked`, shells still running | `work` | own `desk` |
+| present, with an entry in `attention()` for that operation, or `waiting` on the Admiral | `attention` | `front`, with marker |
 | `waiting` on another ship (detail `asks @Name: ...`) | `wait` | beside that ship |
 | `error` | `damaged` | `dock` |
 | ship-to-ship message event | `talk`, a few seconds, then back | beside the recipient |
+
+Beside a ship who is absent: own `desk` instead.
 
 A ship in several operations shows one body: attention > error > working > thinking > waiting > standby > docked.
 Never show an activity that no state or event supports.
