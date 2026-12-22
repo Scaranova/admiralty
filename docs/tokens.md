@@ -49,7 +49,7 @@ cache, once per API call, and cache writes.
    only reason; each cost a refusal turn, a rewrite and a new request. The other refusals were not read.
 4. **A wake-up costs about 30 000 tokens before a word is read.** A session's first call writes 14 000 to
    16 800 tokens to the cache and reads 13 460 (Claude Code's own prompt, shared by all ships). The fleet
-   rules (`RULES`, 7 400 characters, roughly 1 900 tokens) are a small part of it; the rest is Claude
+   rules (`RULES` in `src/agent.rs` on `feat/isometric-office`, 6 152 characters, roughly 1 500 tokens at 4 characters per token; not measured with a tokenizer) are a small part of it; the rest is Claude
    Code's environment, the Admiral's skills and agent listings, and the tool names. The hub's tool
    schemas are deferred by Claude Code (loaded on demand), so they are not paid on every turn: not
    measured separately.
