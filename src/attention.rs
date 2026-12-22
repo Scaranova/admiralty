@@ -40,10 +40,10 @@ impl App {
         if self.asked.lock().unwrap().remove(&key) { self.attention_changed(); }
     }
 
-    /// Addresses an unanswered permission request to the Admiral, in the chat and in what awaits him: her
-    /// supervisor can no longer answer it. False when it is already settled.
+    /// Addresses an unanswered permission request to the Admiral, in the chat and in what awaits him. Her
+    /// supervisor can still answer it: the first answer wins. False when it is already settled.
     pub async fn to_admiral(&self, id: i64, op: i64, msg: i64, body: &mut Value) -> bool {
-        match self.pending.lock().await.get_mut(&id) { Some(p) => p.4 = None, None => return false }
+        if !self.pending.lock().await.contains_key(&id) { return false; }
         body["to"] = json!("Admiral");
         let _ = self.db.lock().await.update_message(msg, &body.to_string());
         self.emit(json!({"kind": "update", "id": msg, "op": op, "body": body.to_string()}));

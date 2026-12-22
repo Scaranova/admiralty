@@ -25,7 +25,7 @@ Units: metres, Y up, floor at y=0. Characters face +Z, about 1.7 m tall, origin 
 
 `GET /api/attention` -> `[{id, op, ship, kind, text, at, request?}]`, oldest first; the websocket event `{kind:'attention'}` says to read it again.
 `id` is the message's id in the chat, `at` its time in ms; `text` is the question, or the summary of the tool call. `request` (permissions only) is the number for `POST /api/permissions/{request}`.
-A request to a supervisor is listed once it passes to the Admiral (ten minutes unanswered); a question stays listed through a pause.
+A request to a supervisor is listed once it has waited ten minutes; the supervisor can still answer it, and the first answer wins; a question stays listed through a pause.
 
 ## director.js (Musashi)
 `createDirector({store, scene}) -> {start(), stop(), describe(shipId) -> {activity, op, detail}}`.
