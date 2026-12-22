@@ -39,6 +39,23 @@ impl App {
     pub fn answered(&self, key: Key) {
         if self.asked.lock().unwrap().remove(&key) { self.attention_changed(); }
     }
+
+    /// Addresses an unanswered permission request to the Admiral, in the chat and in what awaits him: her
+    /// supervisor can no longer answer it. False when it is already settled.
+    pub async fn to_admiral(&self, id: i64, op: i64, msg: i64, body: &mut Value) -> bool {
+        match self.pending.lock().await.get_mut(&id) { Some(p) => p.4 = None, None => return false }
+        body["to"] = json!("Admiral");
+        let _ = self.db.lock().await.update_message(msg, &body.to_string());
+        self.emit(json!({"kind": "update", "id": msg, "op": op, "body": body.to_string()}));
+        self.attention_changed();
+        true
+    }
+
+    /// Forgets the permission requests of a stopped ship, or of all in the operation. Her hub process can
+    /// outlive her, still waiting for the answer.
+    pub async fn drop_requests(&self, op: i64, ship: Option<i64>) {
+        self.pending.lock().await.retain(|_, p| p.1 != op || ship.is_some_and(|s| s != p.2));
+    }
 }
 
 pub async fn attention(State(app): S) -> R {
@@ -82,6 +99,21 @@ mod tests {
         assert!(app.open_questions().is_empty());
         assert!(told(&mut events));
         assert_eq!(app.states.lock().unwrap()[&(2, 1)].0, "docked");
+    }
+
+    #[tokio::test]
+    async fn a_request_goes_with_its_ship() {
+        let (app, _) = asking();
+        app.asked.lock().unwrap().clear();
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        app.pending.lock().await.insert(10, (tx, 1, 2, "Bash".into(), None));
+        app.db.lock().await.add_message(1, "2", "permission", r#"{"id":10,"summary":"x","status":"pending","to":"Admiral"}"#, 0, 0).unwrap();
+        let count = || async { attention(State(app.clone())).await.unwrap().0.as_array().unwrap().len() };
+        assert_eq!(count().await, 1);
+        app.state(2, 1, "docked", "");
+        assert_eq!(count().await, 0);
+        app.states.lock().unwrap().clear();
+        assert_eq!(count().await, 0);
     }
 
     #[test]

@@ -441,7 +441,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     app.pending.lock().await.insert(id, (tx, op, me.id, s(&b, "tool_name").to_string(), sup.as_ref().map(|x| x.id)));
     let summary = agent::activity(s(&b, "tool_name"), &b["input"]);
     let mut to = sup.as_ref().map(|x| x.name.clone()).unwrap_or_else(|| "Admiral".into());
-    let body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending", "to": to});
+    let mut body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending", "to": to});
     let msg = app.db.lock().await.add_message(op, &me.id.to_string(), "permission", &body.to_string(), crate::now(), 0).map_err(err)?;
     app.emit(json!({"kind": "message", "message": msg}));
     if sup.is_none() { app.attention_changed(); }
@@ -460,27 +460,27 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
         None => notify(&format!("{} requests permission", me.name), &summary),
     }
     let answer = match tokio::time::timeout(std::time::Duration::from_secs(600), &mut rx).await {
-        Ok(r) => r.unwrap_or((false, String::new())),
+        Ok(r) => r,
         Err(_) => {
-            app.post(op, "system", "text", &format!("⏳ @{to} has not answered @{}'s permission request: the Admiral decides.", me.name)).await;
-            // From now on the request is addressed to him, in the chat and in what awaits him.
-            to = "Admiral".into();
-            let body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending", "to": to}).to_string();
-            let _ = app.db.lock().await.update_message(msg.id, &body);
-            app.emit(json!({"kind": "update", "id": msg.id, "op": op, "body": body}));
-            app.attention_changed();
-            app.state(me.id, op, "waiting", &format!("asks @{to}: {summary}"));
-            notify(&format!("{} requests permission", me.name), &summary);
-            rx.await.unwrap_or((false, String::new()))
+            // False when it was settled at this very moment.
+            if app.to_admiral(id, op, msg.id, &mut body).await {
+                app.post(op, "system", "text", &format!("⏳ @{to} has not answered @{}'s permission request: the Admiral decides.", me.name)).await;
+                to = "Admiral".into();
+                app.state(me.id, op, "waiting", &format!("asks @{to}: {summary}"));
+                notify(&format!("{} requests permission", me.name), &summary);
+            }
+            rx.await
         }
     };
-    let (allow, reason) = answer;
+    // Dropped unanswered: she was stopped, and her state is no longer this request's to say.
+    let stopped = answer.is_err();
+    let (allow, reason) = answer.unwrap_or((false, "The ship was stopped.".into()));
     let done = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "to": to,
                       "status": if allow { "allowed" } else { "denied" }, "reason": reason});
     let _ = app.db.lock().await.update_message(msg.id, &done.to_string());
     app.emit(json!({"kind": "update", "id": msg.id, "op": op, "body": done.to_string()}));
     if to == "Admiral" { app.attention_changed(); }
-    app.state(me.id, op, if allow { "working" } else { "thinking" }, "");
+    if !stopped { app.state(me.id, op, if allow { "working" } else { "thinking" }, ""); }
     Ok(Json(json!({"allow": allow, "message": if reason.is_empty() { "Denied.".to_string() } else { reason }})))
 }
 
@@ -547,6 +547,44 @@ pub async fn merge(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// Ship 3's request number 10, addressed to ship 2, in operation 1.
+    async fn requested() -> (Arc<App>, oneshot::Receiver<(bool, String)>, i64, Value) {
+        let app = crate::open_app(":memory:", String::new()).unwrap();
+        let (tx, rx) = oneshot::channel();
+        app.pending.lock().await.insert(10, (tx, 1, 3, "Bash".into(), Some(2)));
+        app.state(3, 1, "waiting", "asks @Musashi: x");
+        let body = json!({"id": 10, "summary": "x", "status": "pending", "to": "Musashi"});
+        let msg = app.db.lock().await.add_message(1, "3", "permission", &body.to_string(), 0, 0).unwrap().id;
+        (app, rx, msg, body)
+    }
+
+    #[tokio::test]
+    async fn a_late_supervisor_no_longer_decides() {
+        let (app, mut rx, msg, mut body) = requested().await;
+        let her = app.db.lock().await.ship(2).unwrap().unwrap();
+        assert!(crate::attention::attention(State(app.clone())).await.unwrap().0.as_array().unwrap().is_empty());
+        assert!(app.to_admiral(10, 1, msg, &mut body).await);
+        assert_eq!(crate::attention::attention(State(app.clone())).await.unwrap().0[0]["request"], 10);
+        let late = answer_permission(app.clone(), her, json!({"id": 10, "always": true})).await.unwrap().0;
+        assert!(late["error"].is_string());
+        assert!(rx.try_recv().is_err() && !app.db.lock().await.approved(1, 3, "Bash").unwrap());
+        let _ = decide(State(app.clone()), Path(10), Json(json!({"allow": true}))).await.unwrap();
+        assert!(rx.await.unwrap().0);
+        assert!(!app.to_admiral(10, 1, msg, &mut body).await, "settled: nothing left to hand over");
+    }
+
+    #[tokio::test]
+    async fn a_stopped_ship_takes_her_requests_with_her() {
+        let (app, rx, msg, mut body) = requested().await;
+        let _ = crate::recall_ship(app.clone(), 1, 3, "the Admiral").await.unwrap();
+        assert!(rx.await.is_err() && !app.to_admiral(10, 1, msg, &mut body).await);
+        let (app, rx, ..) = requested().await;
+        crate::stop_ships(&app, 1).await.unwrap();
+        assert!(rx.await.is_err() && app.pending.lock().await.is_empty());
+    }
+
     #[test]
     fn an_order_gets_a_short_headline() {
         assert_eq!(super::headline("Fix login", "long text"), "Fix login");

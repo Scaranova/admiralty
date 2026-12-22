@@ -196,6 +196,56 @@ test('a lost daemon drops the old states, a reconnection reads them again', asyn
   store.stop();
 });
 
+test('what awaits the Admiral is told once, with the new list, and asked again after a failure', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(console, 'error', () => {});
+  const daemon = fakeDaemon();
+  const { store } = await setup(daemon);
+  const answer = daemon.fetch, told = [];
+  let down = true;
+  const flaky = createStore({ WebSocket: daemon.WebSocket, url: () => '',
+    fetch: async p => (down && p === '/api/attention' ? { ok: false, status: 500 } : answer(p)) });
+  flaky.on('attention', list => told.push(list));
+  await flaky.start();
+  await tick();
+  daemon.attention = [{ id: 4, op: 1, ship: 2, kind: 'question', text: 'Which port?' }];
+  await daemon.send({ kind: 'attention' });
+  assert.deepEqual([told, flaky.attention()], [[], []]);
+  down = false;
+  t.mock.timers.tick(2000);
+  await tick();
+  assert.deepEqual([told, flaky.attention()], [[daemon.attention], daemon.attention]);
+  store.stop();
+  flaky.stop();
+});
+
+test('reloads that fail together are tried again once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(console, 'error', () => {});
+  const daemon = fakeDaemon();
+  const answer = daemon.fetch;
+  let down = false, asked = 0;
+  daemon.fetch = async p => {
+    if (p === '/api/snapshot') { asked++; if (down) return { ok: false, status: 500 }; }
+    return answer(p);
+  };
+  const { store } = await setup(daemon);
+  down = true;
+  for (let i = 0; i < 3; i++) daemon.sockets.at(-1).onmessage({ data: '{"kind":"operations"}' });
+  await tick();
+  for (let round = 0; round < 2; round++) {
+    asked = 0;
+    t.mock.timers.tick(2000);
+    await tick();
+    assert.equal(asked, 1);
+  }
+  asked = 0;
+  store.stop();
+  t.mock.timers.tick(2000);
+  await tick();
+  assert.equal(asked, 0);
+});
+
 test('an event received during a reload is not overwritten by it', async () => {
   const daemon = fakeDaemon();
   const { store } = await setup(daemon);

@@ -436,6 +436,7 @@ pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
         app.asked.lock().unwrap().remove(&(s, op));
         app.costs.lock().unwrap().remove(&(s, op));
     }
+    app.drop_requests(op, None).await;
     app.attention_changed();
     Ok(())
 }
@@ -488,6 +489,7 @@ pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
     app.inbox.lock().unwrap().remove(&(ship, op));  // stopped on purpose: nothing waits for her
+    app.drop_requests(op, Some(ship)).await;
     // No process whose end would say it: her question outlived a pause.
     if pid.is_none() && app.states.lock().unwrap().contains_key(&(ship, op)) { app.state(ship, op, "docked", ""); }
     app.answered((ship, op));  // nor does she wait for the Admiral any more

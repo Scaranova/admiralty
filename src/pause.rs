@@ -236,6 +236,15 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_keeps_the_questions_the_admiral_has_not_answered() {
+        let app = crate::open_app(":memory:", String::new()).unwrap();
+        app.asked.lock().unwrap().insert((1, 1));
+        let mail = |from: &str, ship| Mail { ship, op: 1, from: from.into(), text: String::new() };
+        *app.paused.lock().unwrap() = Some(Pause { asked: vec![(2, 1), (3, 1)], mail: vec![mail("Admiral", 2), mail("Nagato", 3)], ..Default::default() });
+        assert_eq!(app.open_questions(), [(1, 1), (3, 1)].into());
+    }
+
+    #[test]
     fn a_pause_survives_storage() {
         let p = Pause { at: 5, asked: vec![(1, 2)], reviewed: vec![((3, 2), "abc".into())], locks: vec![("f".into(), "Atago".into(), 2)], ..Default::default() };
         let q: Pause = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();

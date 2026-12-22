@@ -103,7 +103,8 @@ impl Db {
                     "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))",
                     "CREATE TABLE IF NOT EXISTS retired(id INTEGER PRIMARY KEY)",
                     "CREATE TABLE IF NOT EXISTS pause(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT)",
-                    "CREATE TABLE IF NOT EXISTS seen(ship INTEGER, op INTEGER, message INTEGER, PRIMARY KEY(ship, op))"] {
+                    "CREATE TABLE IF NOT EXISTS seen(ship INTEGER, op INTEGER, message INTEGER, PRIMARY KEY(ship, op))",
+                    "CREATE INDEX IF NOT EXISTS messages_of ON messages(op, author, kind, id)"] {
             let _ = c.execute(sql, []);
         }
         let n: i64 = c.query_row("SELECT COUNT(*) FROM ships", [], |r| r.get(0))?;

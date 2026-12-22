@@ -28,7 +28,7 @@ export function createStore(env = {}) {
   let loading = null;        // the reload under way
   let again = false;
   let early = [];            // events received during a reload: applied again on top of it
-  let ws = null, retry = null, stopped = false, first = null;
+  let ws = null, retry = null, attentionRetry = null, reloadRetry = null, stopped = false, first = null;
 
   function emit(kind, value) {
     for (const fn of [...(listeners.get(kind) || [])]) {
@@ -44,12 +44,17 @@ export function createStore(env = {}) {
 
   async function loadAttention() {
     const n = ++attentionAsked;
+    clearTimeout(attentionRetry);
     try {
       const list = await json('/api/attention');
       if (n !== attentionAsked || stopped) return;
       waiting = list;
       emit('attention', waiting);
-    } catch (e) { console.error('store: what awaits the Admiral is unknown', e); }
+    } catch (e) {
+      console.error('store: what awaits the Admiral is unknown', e);
+      if (n !== attentionAsked || stopped) return;
+      attentionRetry = setTimeout(() => { if (state.connected) loadAttention(); }, RETRY_MS);
+    }
   }
 
   async function loadTasks(op) {
@@ -85,7 +90,9 @@ export function createStore(env = {}) {
 
   const reload = () => load().catch(e => {
     console.error('store: reload failed', e);
-    if (!stopped) setTimeout(() => { if (state.connected) reload(); }, RETRY_MS);
+    // One retry for all who shared this load.
+    clearTimeout(reloadRetry);
+    if (!stopped) reloadRetry = setTimeout(() => { if (state.connected) reload(); }, RETRY_MS);
   });
 
   /** Keeps `state` up to date with one event. */
@@ -111,7 +118,8 @@ export function createStore(env = {}) {
       state.messages.delete(v.op);
     }
     if (v.kind === 'tasks') { loadTasks(v.op).then(() => emit('tasks', v)); return; }
-    emit(v.kind, v);
+    // 'attention' is told once the new list is there.
+    if (v.kind !== 'attention') emit(v.kind, v);
     if (v.kind === 'operations' || v.kind === 'brief' || v.kind === 'reload') reload();
     // /resume brings back the questions of before the pause without an 'attention' event of its own.
     else if (v.kind === 'attention' || v.kind === 'paused') loadAttention();
@@ -160,7 +168,7 @@ export function createStore(env = {}) {
     },
     stop() {
       stopped = true;
-      clearTimeout(retry);
+      for (const t of [retry, attentionRetry, reloadRetry]) clearTimeout(t);
       ws?.close();
     },
     on(kind, fn) {

@@ -317,11 +317,9 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             app.orders.lock().unwrap().remove(&(ship.id, op));
             app.busy.lock().unwrap().remove(&(ship.id, op));
             app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));
-            // Her turn is over, but she still awaits an answer.
-            if app.asked.lock().unwrap().contains(&(ship.id, op)) { app.state(ship.id, op, "waiting", "question to the Admiral"); }
-            // Her turn broke off (a limit, a lost connection): damaged until her next one.
-            else if v["is_error"] == true { app.state(ship.id, op, "error", &v["result"].as_str().unwrap_or("error").chars().take(160).collect::<String>()); }
-            else { app.state(ship.id, op, "standby", ""); }
+            let asked = app.asked.lock().unwrap().contains(&(ship.id, op));
+            let (state, detail) = after_turn(asked, v);
+            app.state(ship.id, op, state, &detail);
             // Not after a broken turn: the compaction's own turn would hide the damage.
             if v["is_error"] != true { auto_compact(app, ship, op).await; }
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
@@ -371,6 +369,23 @@ pub fn activity(tool: &str, i: &Value) -> String {
         "ToolSearch" => "🔎 loads tools".into(),
         other => match other.strip_prefix("mcp__admiralty__") { Some(t) => format!("📡 {t}"), None => format!("⚙ {other}") },
     }
+}
+
+/// A ship's state once her turn is over, with its detail. `asked`: she still awaits the Admiral's answer.
+fn after_turn(asked: bool, result: &Value) -> (&'static str, String) {
+    if asked { return ("waiting", "question to the Admiral".into()); }
+    // Her turn broke off (a limit, a lost connection): damaged until her next one.
+    if result["is_error"] == true { return ("error", result["result"].as_str().unwrap_or("error").chars().take(160).collect()); }
+    ("standby", String::new())
+}
+
+#[test]
+fn a_broken_turn_leaves_a_ship_damaged() {
+    let broken = json!({"is_error": true, "result": "usage limit"});
+    assert_eq!(after_turn(false, &broken), ("error", "usage limit".into()));
+    assert_eq!(after_turn(false, &json!({"is_error": true})), ("error", "error".into()));
+    assert_eq!(after_turn(true, &broken).0, "waiting");
+    assert_eq!(after_turn(false, &json!({"is_error": false, "result": "done"})), ("standby", String::new()));
 }
 
 /// Once a ship's conversation has grown well beyond her starting context, compact it between two
