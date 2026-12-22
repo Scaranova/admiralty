@@ -41,6 +41,22 @@ function placeholder(ship) {
   return { object3d, setActivity() {}, setWalking() {}, update() {}, dispose() { for (const x of [...geo, ...mats]) x.dispose(); object3d.removeFromParent(); } };
 }
 
+/** Height of what a character shows, feet at 0; null if that cannot be told. Props scaled to nothing do not count. */
+function heightOf(object3d) {
+  let top = 0;
+  const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], ab = new THREE.Vector3(), ac = new THREE.Vector3();
+  object3d.updateMatrixWorld(true);
+  object3d.traverseVisible(o => {
+    if (!o.isMesh) return;
+    const index = o.geometry.index, n = index ? index.count : o.geometry.attributes.position.count;
+    for (let i = 0; i + 2 < n; i += 3) {
+      v.forEach((p, k) => o.getVertexPosition(index ? index.getX(i + k) : i + k, p).applyMatrix4(o.matrixWorld));
+      if (ab.subVectors(v[1], v[0]).cross(ac.subVectors(v[2], v[0])).lengthSq() > 1e-14) top = Math.max(top, v[0].y, v[1].y, v[2].y);
+    }
+  });
+  return top > 0.5 && top < 4 ? top : null;
+}
+
 export function createScene(canvas, { characters, reducedMotion = false } = {}) {
   const make = characters?.createCharacter || (typeof characters === 'function' ? characters : async s => placeholder(s));
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -190,12 +206,14 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
         id: ship.id, ship, holder: new THREE.Group(), char: null, pos: { ...layout.door }, yaw: layout.door.yaw, spot: null, path: [], sit: 0, chair: null,
         activity: 'idle', visible: false, leaving: false, walking: false, marker: null, bubble: null, done: null, gone: false,
         fresh: true,                                          // not placed yet, see justLoaded
+        tall: TALL,                                           // measured once her character is there
       };
       s.holder.visible = false;
-      s.label = createLabel('ship', { type: 'ship', id: ship.id }, () => ({ x: s.holder.position.x, y: TALL + 0.18 - s.sit * 0.35 + (s.marker ? 1.2 : 0), z: s.holder.position.z }));
+      s.label = createLabel('ship', { type: 'ship', id: ship.id }, () => ({ x: s.holder.position.x, y: s.tall + 0.08 - s.sit * 0.35 + (s.marker ? 1.2 : 0), z: s.holder.position.z }));
       ships.set(ship.id, s); scene.add(s.holder); dress(s);
       Promise.resolve().then(() => make(ship)).catch(err => { console.warn(`no character for ${ship.name}:`, err); return placeholder(ship); }).then(c => {
         if (s.gone || disposed) return c.dispose();
+        s.tall = heightOf(c.object3d) ?? TALL;                // as she is made: standing, before any activity
         s.char = c; s.holder.add(c.object3d);
         c.object3d.traverse(o => { if (o.isMesh) o.castShadow = true; });
         c.setActivity(s.activity); c.setWalking(s.walking); c.update(0);
@@ -341,7 +359,7 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
     h.rotation.y = s.yaw;
     if (s.marker) {
       const { sign, ring } = s.marker.userData, t = still ? 0 : clock;
-      sign.position.y = TALL + 0.35 + abs(Math.sin(t * 3)) * 0.16; sign.rotation.y = view.az - s.yaw;
+      sign.position.y = s.tall + 0.35 + abs(Math.sin(t * 3)) * 0.16; sign.rotation.y = view.az - s.yaw;
       ring.scale.setScalar(1 + (still ? 0.2 : (t * 0.7 % 1) * 0.7));
     }
     return moved;
@@ -395,7 +413,7 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
     if (tags.length) return tags[0].hit;
     let best = null, bestDepth = -Infinity;
     for (const s of ships.values()) if (s.visible) {
-      const at = s.holder.position, a = project({ x: at.x, y: 0.15, z: at.z }), b = project({ x: at.x, y: TALL - s.sit * 0.4, z: at.z });
+      const at = s.holder.position, a = project({ x: at.x, y: 0.15, z: at.z }), b = project({ x: at.x, y: s.tall - s.sit * 0.4, z: at.z });
       const k = clamp((py - a.y) / (b.y - a.y || 1), 0, 1), d = hypot(px - a.x - (b.x - a.x) * k, py - a.y - (b.y - a.y) * k);
       const n = near(), depth = at.x * n.x + at.z * n.z;
       if (d <= 0.3 * view.ppm + slack && depth > bestDepth) { best = s; bestDepth = depth; }
@@ -505,7 +523,7 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
   // ---------- tags ----------
   /** Where her bubble is drawn: above her head, kept inside the view sideways. */
   function bubbleRect(s) {
-    const { w, h } = s.bubble, p = project({ x: s.holder.position.x, y: TALL + 0.3, z: s.holder.position.z });
+    const { w, h } = s.bubble, p = project({ x: s.holder.position.x, y: s.tall + 0.2, z: s.holder.position.z });
     return { x: clamp(p.x - w / 2, 6, max(6, W - w - 6)), y: p.y - h - 6, w, h };
   }
   let tidied = 0;
