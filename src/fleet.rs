@@ -426,6 +426,18 @@ async fn supervisor(app: &App, me: &crate::db::Ship, o: &crate::db::Operation) -
     pick.cloned()
 }
 
+/// How a permission request handed to a supervisor begins. She answers it with answer_permission, which
+/// returns to the asking ship as her tool result: her closing words are not sent back as a report as well.
+pub const PERMISSION_HEAD: &str = "Permission request ";
+/// And how it ends: both ends are checked, so an order that merely quotes one is not taken for a request.
+pub const PERMISSION_TAIL: &str = "Ask the Admiral (ask_admiral) only if you really cannot judge.";
+
+/// What a supervisor adds to a grant, as the asking ship receives it (a refusal carries its reason itself).
+pub fn grant_note(id: i64, allow: bool, reason: &str) -> Option<String> {
+    let r = reason.trim();
+    (allow && !r.is_empty()).then(|| format!("Report: with the grant of your permission request {id}: {r}"))
+}
+
 /// A permission request. Nagato's are granted at once. On a direct line the Admiral decides; elsewhere
 /// the ship's supervisor answers with answer_permission, and the Admiral is only called in when she has
 /// not answered within ten minutes. The request stays in the chat with buttons, so the Admiral can
@@ -449,11 +461,13 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     match &sup {
         Some(x) => {
             let input: String = b["input"].to_string().chars().take(1500).collect();
-            let text = format!("Permission request {id} from @{}: {summary}\nTool: {}\nInput: {input}\n\
+            let text = format!("{PERMISSION_HEAD}{id} from @{}: {summary}\nTool: {}\nInput: {input}\n\
                 You answer it in the Admiral's place: call answer_permission with id {id} and allow true or false \
-                (always true to grant this tool to her for the rest of the operation, reason to explain a refusal). \
+                (always true to grant this tool to her for the rest of the operation, reason to explain a refusal \
+                or to add a note to a grant: she receives the reason, not what you write afterwards, and reads \
+                a grant's note only after her current turn, so a grant cannot be conditional: refuse instead). \
                 Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
-                scope or outside its working directories. Ask the Admiral (ask_admiral) only if you really cannot judge.",
+                scope or outside its working directories. {PERMISSION_TAIL}",
                 me.name, s(&b, "tool_name"));
             crate::deliver(app.clone(), x.clone(), op, &me.name, &text).await.map_err(err)?;
         }
@@ -504,6 +518,14 @@ async fn answer_permission(app: Arc<App>, me: crate::db::Ship, b: Value) -> R {
     if b["always"] == true { app.db.lock().await.approve_always(op, ship, &tool).map_err(err)?; }
     let reason = if allow { String::new() } else { format!("Denied by @{}: {}", me.name, s(&b, "reason")) };
     let _ = tx.send((allow, reason));
+    // A grant has no text of its own in Claude Code: what she adds to it follows as a report, which the
+    // asking ship reads once her turn ends. Recalled or stopped meanwhile, she is not started again for it.
+    let waits = app.procs.lock().await.get(&(ship, op)).is_some_and(|tx| !tx.is_closed());
+    if let Some(note) = grant_note(id, allow, s(&b, "reason")).filter(|_| waits) {
+        if let Some(asker) = app.db.lock().await.ship(ship).map_err(err)? {
+            let _ = crate::deliver(app.clone(), asker, op, &me.name, &note).await;
+        }
+    }
     Ok(Json(json!({"ok": true})))
 }
 
@@ -591,5 +613,14 @@ mod tests {
         assert_eq!(super::headline("Fix login", "long text"), "Fix login");
         assert_eq!(super::headline("", "Read test.sh. Then report every line of it"), "Read test.sh");
         assert!(super::headline("", &"word ".repeat(50)).chars().count() <= 80);
+    }
+
+    #[test]
+    fn what_a_supervisor_adds_to_a_grant_reaches_the_ship() {
+        assert_eq!(super::grant_note(7, true, " keep the output out of git ").as_deref(),
+                   Some("Report: with the grant of your permission request 7: keep the output out of git"));
+        // A bare grant sends nothing; a refusal's reason travels in the refusal itself.
+        assert_eq!(super::grant_note(7, true, "  "), None);
+        assert_eq!(super::grant_note(7, false, "too wide"), None);
     }
 }

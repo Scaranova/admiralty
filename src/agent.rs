@@ -110,7 +110,7 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
     }
     if app.queued(ship.id, op, from, text).await? { return Ok(()); }
     // A report is an answer, not an order: answering it back would start a ping-pong.
-    let reply_to = if text.starts_with("Report:") { "" } else { from };
+    let reply_to = reply_target(from, text);
     // "!" in front: the Admiral breaks into her turn now (to stop or redirect her); anything else waits for its end.
     let (urgent, text) = match text.strip_prefix('!') { Some(t) if from == "Admiral" => (true, t.trim_start()), _ => (false, text) };
     let line = format!("[{from}] {text}");
@@ -127,6 +127,18 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
     if from == "Admiral" { app.answered((ship.id, op)); }
     app.orders.lock().unwrap().entry((ship.id, op)).or_default().push(line);
     Ok(())
+}
+
+/// Who gets her last words of the turn as a report: the sender, except for a report (answering it back
+/// would start a ping-pong) and for a permission request (its answer already returns through
+/// answer_permission; a report on top cost the asking ship one more turn, whose answer then came back to
+/// the supervisor). The request opens the message, or follows the channel context block and nothing else:
+/// an order that merely has such a line further down is still answered.
+pub fn reply_target<'a>(from: &'a str, text: &str) -> &'a str {
+    let head = crate::fleet::PERMISSION_HEAD;
+    let after_context = text.starts_with("(For information, no order to you:") && text.contains(&format!(")\n{head}"));
+    let request = (text.starts_with(head) || after_context) && text.contains(crate::fleet::PERMISSION_TAIL); // not ends_with: a fleet reminder may follow
+    if text.starts_with("Report:") || request { "" } else { from }
 }
 
 /// After a pause: she takes up her work, for whoever had ordered it.
@@ -434,4 +446,28 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
     let text = v["result"].as_str().unwrap_or("").trim().to_string();
     if v["is_error"] == true || text.is_empty() { anyhow::bail!("{}", if text.is_empty() { "empty answer" } else { &text }); }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reply_target;
+
+    #[test]
+    fn a_permission_request_is_not_reported_back() {
+        let (head, tail) = (crate::fleet::PERMISSION_HEAD, crate::fleet::PERMISSION_TAIL);
+        let context = "(For information, no order to you:\n[Atago] ok (done))\n";
+        assert_eq!(reply_target("Akagi", &format!("{head}7 from @Akagi: ▶ ls\nTool: Bash\n{tail}")), "");
+        // With the channel context in front, as a supervisor who missed messages receives it.
+        assert_eq!(reply_target("Akagi", &format!("{context}{head}7 from @Akagi: ▶ ls\n{tail}")), "");
+        // A reminder added after the request does not hide it.
+        assert_eq!(reply_target("Akagi", &format!("{head}7 from @Akagi: ▶ ls\n{tail}\n\n[Fleet reminder, not from the sender: 25 messages.]")), "");
+        // An ordinary order after a context block, with such a line further down, even right after a ")".
+        assert_eq!(reply_target("Nagato", &format!("{context}Order 9 for you: document this (briefly)\n{head}texts are clipped.")), "Nagato");
+        assert_eq!(reply_target("Akagi", "Report: done"), "");
+        // An order or a question is still answered to its sender.
+        assert_eq!(reply_target("Nagato", "Order 6 for you: study the tokens"), "Nagato");
+        assert_eq!(reply_target("Yamato", "Was the Permission request granted?"), "Yamato");
+        // So is an order that happens to have a later line starting like a request.
+        assert_eq!(reply_target("Nagato", &format!("Order 9 for you: document this.\n{head}texts are clipped at 1500 characters")), "Nagato");
+    }
 }
