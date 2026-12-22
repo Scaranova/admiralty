@@ -10,7 +10,8 @@ the live database (opened read-only) and from the usage numbers of the fleet's o
   usage numbers only, never transcript text.
 - `python3 -I tools/token-study/timeline.py <op>`: who spoke when, and the permission requests by
   (asker, supervisor, outcome).
-- Their output stays in `tools/token-study/out/` (gitignored). Only aggregates are quoted here.
+- Both only print. Redirect their output to `tools/token-study/out/`, which is gitignored: the timeline
+  holds message excerpts. Only aggregates are quoted here.
 
 Nothing below is a price: the four kinds of tokens are billed very differently (a cache read is about a
 tenth of fresh input, a cache write more than fresh input), and the models differ. Counts are exact, the
@@ -66,7 +67,7 @@ cache, once per API call, and cache writes.
    the four passes and the judge each receive up to 1 500 diff lines; the comment says they share the
    prompt cache, but they start at the same moment and the common text is in the same block as the
    question, so sharing is doubtful. Not measured.
-8. **Context for a delivery** (`src/context.rs`) is capped (8 lines of 300 characters, 12 of 800 for a
+8. **Context for a delivery** (`src/context.rs`) is capped (8 lines of 300 characters, 6 of 800 for a
    newcomer) and small beside the above. Not measured separately.
 
 ## Implemented
@@ -74,7 +75,9 @@ cache, once per API call, and cache writes.
 **A permission request is no longer reported back** (`reply_target` in `src/agent.rs`, `PERMISSION_HEAD`
 and `grant_note` in `src/fleet.rs`). The decision already returns to the asking ship as the result of her
 tool call. So that nothing is lost, the `reason` of `answer_permission` now also travels with a grant: it
-reaches the ship as one report, only when the supervisor wrote one. The request text and the tool
+reaches the ship as one report, only when the supervisor wrote one. She reads it after her current turn,
+as she read the forwarded words before, so a grant cannot be conditional; a ship recalled or stopped
+meanwhile is not started again for it. The request text and the tool
 description tell the supervisor so. Her closing words still appear in the channel.
 
 - Before: 98 requests, each followed by a forwarded report; these were batched into extra turns of the

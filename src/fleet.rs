@@ -462,7 +462,8 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
             let text = format!("{PERMISSION_HEAD}{id} from @{}: {summary}\nTool: {}\nInput: {input}\n\
                 You answer it in the Admiral's place: call answer_permission with id {id} and allow true or false \
                 (always true to grant this tool to her for the rest of the operation, reason to explain a refusal \
-                or to attach an instruction to a grant: she receives the reason, not what you write afterwards). \
+                or to add a note to a grant: she receives the reason, not what you write afterwards, and reads \
+                a grant's note only after her current turn, so a grant cannot be conditional: refuse instead). \
                 Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
                 scope or outside its working directories. {PERMISSION_TAIL}",
                 me.name, s(&b, "tool_name"));
@@ -507,8 +508,10 @@ async fn answer_permission(app: Arc<App>, me: crate::db::Ship, b: Value) -> R {
     if b["always"] == true { app.db.lock().await.approve_always(op, ship, &tool).map_err(err)?; }
     let reason = if allow { String::new() } else { format!("Denied by @{}: {}", me.name, s(&b, "reason")) };
     let _ = tx.send((allow, reason));
-    // A grant has no text of its own in Claude Code: what she adds to it follows as a report.
-    if let Some(note) = grant_note(id, allow, s(&b, "reason")) {
+    // A grant has no text of its own in Claude Code: what she adds to it follows as a report, which the
+    // asking ship reads once her turn ends. Recalled or stopped meanwhile, she is not started again for it.
+    let waits = app.procs.lock().await.get(&(ship, op)).is_some_and(|tx| !tx.is_closed());
+    if let Some(note) = grant_note(id, allow, s(&b, "reason")).filter(|_| waits) {
         if let Some(asker) = app.db.lock().await.ship(ship).map_err(err)? {
             let _ = crate::deliver(app.clone(), asker, op, &me.name, &note).await;
         }
