@@ -635,7 +635,9 @@ $('newop').onclick=()=>{if(EMBED)return gone();S.cur=null;S.pendingDm=null;$('ti
 // The answer of a command: shown here, not kept in the conversation.
 function notice(text,refused){const n=document.createElement('div');n.className='notice md'+(refused?' no':'');n.innerHTML=md(text);$('log').append(n);$('log').scrollTop=1e9;return n}
 $('f').onsubmit=async e=>{e.preventDefault();if(!EMBED&&window.Notification?.permission==='default')Notification.requestPermission()  // asked once, on a gesture of his
-  ;const text=$('t').value.trim();if(!text||text===$('t').dataset.auto?.trim())return;$('t').value='';closeMenu()
+  ;let text=$('t').value.trim();const auto=$('t').dataset.auto;if(!text||text===auto?.trim())return;$('t').value='';closeMenu()
+  // A command typed after the filled-in name is still a command (a path such as /home/x is not one).
+  if(auto&&text.startsWith(auto)){const rest=text.slice(auto.length).trim();if(/^\/[a-z][a-z0-9-]*(\s|$)/i.test(rest))text=rest}
   let wait;if(!S.cur&&/^\/recon\s/i.test(text))wait=notice('Scouting…')
   if(/^\/pause\s*$/i.test(text))wait=notice('Stopping the fleet and saving… wait for the confirmation before you restart.')
   try{
@@ -690,7 +692,7 @@ function onlyBar(){const bar=$('onlybar'),s=EMBED&&S.cur===EMBED.op&&op()?.kind=
   const lead=ship(op().flagship)
   bar.firstChild.textContent=(EMBED.only?`Showing ${s.name}'s messages only`:'Showing all messages')+(lead&&lead.id!==s.id?` · without @${s.name}, orders go to ${lead.name}`:'')
   bar.lastChild.textContent=EMBED.only?'Show all':`Only ${s.name}`}
-function showOnly(on){if(!EMBED||EMBED.only===on)return;EMBED.only=on;relog();stage();$('log').scrollTop=1e9}
+function showOnly(on){if(!EMBED||EMBED.only===on)return;EMBED.only=on;relog();address();stage();$('log').scrollTop=1e9}
 $('onlybar').lastElementChild.onclick=()=>showOnly(!EMBED.only)
 // Nothing to talk to: say so, and take the composer away so that nothing creates an operation by mistake.
 function gone(text='This channel is closed.'){S.cur=null;S.pendingDm=null;S.msgs=[];$('title').textContent='Admiralty';$('log').innerHTML='';const n=document.createElement('div');n.className='sys';n.textContent=text;$('log').append(n);$('f').hidden=true;onlyBar();tell();refresh();$('wdbar').hidden=true}

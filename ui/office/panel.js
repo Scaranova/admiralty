@@ -124,7 +124,10 @@ export function createPanel(el) {
     if (e.data?.type === 'admiralty-panel-close') close()
     else if (e.data?.type === 'admiralty-panel-title' && typeof e.data.text === 'string') {
       title.textContent = frame.title = e.data.text
-      url = validId(e.data.at) ? `/?embed=1&op=${e.data.at}` : asked
+      const next = validId(e.data.at) ? `/?embed=1&op=${e.data.at}` : asked
+      // The restored draft leaves with the composer: kept here too, it would come back once sent.
+      if (next !== url && url === asked && restored) drafts.delete(url)
+      url = next
     }
   })
   // Keys typed in the panel are not the office's shortcuts.

@@ -501,6 +501,33 @@ async fn ws(State(app): S, up: WebSocketUpgrade) -> impl IntoResponse {
     })
 }
 
+/// Only our own pages may frame ours: another site must not lay its own over the permission buttons.
+fn no_framing<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> {
+    use axum::http::{header, HeaderValue};
+    use tower_http::set_header::SetResponseHeaderLayer;
+    router
+        // Appended: a picture served with its own sandbox policy keeps it, and the browser applies both.
+        .layer(SetResponseHeaderLayer::appending(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("frame-ancestors 'self'")))
+        .layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn framing_policy_keeps_the_handlers_own_policy() {
+        use axum::http::header::{CONTENT_SECURITY_POLICY as CSP, X_FRAME_OPTIONS};
+        let sandbox = "default-src 'none'; sandbox";
+        let router: Router = no_framing(Router::new().route("/", get(move || async move { ([(CSP, sandbox)], "picture") })));
+        let r = router.oneshot(axum::http::Request::new(axum::body::Body::empty())).await.unwrap();
+        let csp: Vec<_> = r.headers().get_all(CSP).iter().collect();
+        assert_eq!(csp, [sandbox, "frame-ancestors 'self'"]);
+        assert_eq!(r.headers()[X_FRAME_OPTIONS], "SAMEORIGIN");
+    }
+}
+
 async fn serve() -> anyhow::Result<()> {
     let home = std::env::var("ADMIRALTY_WORKDIR").unwrap_or_else(|_| std::env::var("HOME").unwrap());
     let data = std::env::var("ADMIRALTY_DB").unwrap_or_else(|_| {
@@ -548,13 +575,8 @@ async fn serve() -> anyhow::Result<()> {
             .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
                 axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store")))
             .service(ServeDir::new(ui)))
-        .layer(axum::middleware::from_fn_with_state(app.clone(), guard::guard))
-        // Only our own pages may frame these: another site must not lay its own over the permission buttons.
-        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
-            axum::http::header::CONTENT_SECURITY_POLICY, axum::http::HeaderValue::from_static("frame-ancestors 'self'")))
-        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
-            axum::http::header::X_FRAME_OPTIONS, axum::http::HeaderValue::from_static("SAMEORIGIN")))
-        .with_state(app);
+        .layer(axum::middleware::from_fn_with_state(app.clone(), guard::guard));
+    let router = no_framing(router).with_state(app);
     println!("Admiralty listening on {} (local: http://{})", addr(), local_addr());
     axum::serve(tokio::net::TcpListener::bind(addr()).await?, router).await?;
     Ok(())
