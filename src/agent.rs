@@ -184,15 +184,45 @@ fn short_tools(role: &str) -> String {
     if role.starts_with("escort") { format!("{list},Skill") } else { list.into() }
 }
 
+/// The model an author asked for, until the message it goes with is handed over. `board`: an order of the board, which
+/// says itself when it ends.
+pub struct Wanted { pub from: String, pub model: String, pub board: bool }
+
 /// A line that Claude Code answers itself.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Own { Switch, Compaction }
 
-/// The model for her next message: the one its author asked for; else the one she is on, since a change rewrites her
-/// whole context to the cache; her own when there is little to rewrite: a new session, or one just compacted.
-fn next_model(asked: Option<String>, current: Option<String>, fresh: bool, own: &str) -> String {
-    asked.or(current.filter(|_| !fresh)).unwrap_or_else(|| own.into())
+/// Who wrote the message at hand.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Authors { Admiral, Both, Ships }
+
+fn authors(reply_to: &str) -> Authors {
+    match reply_to.split(',').filter(|f| *f == "Admiral").count() {
+        0 => Authors::Ships,
+        _ if reply_to == "Admiral" => Authors::Admiral,
+        _ => Authors::Both,
+    }
 }
+
+/// The model for her next message: the one asked with it; else that of the work she is on (`work`), so that neither a
+/// question nor a compaction in the middle of an order changes it; else her own. The Admiral's own words are never read
+/// on less than her own, and on nothing else when they come alone.
+fn next_model(asked: Option<String>, work: Vec<String>, authors: Authors, own: &str) -> String {
+    let work = if authors == Authors::Admiral { None } else { strongest(work) };
+    let asked_here = asked.is_some();
+    let model = asked.or(work).unwrap_or_else(|| own.into());
+    if authors == Authors::Ships || authors == Authors::Admiral && asked_here { model } else { at_least(model, own) }
+}
+
+/// The models of the orders she has open on the board; without an effort, her own.
+fn open_orders(tasks: &[Value], ship: &Ship) -> Vec<String> {
+    tasks.iter().filter(|t| t["status"] == "open" && t["assignee"].as_str().is_some_and(|a| a.trim_start_matches('@').eq_ignore_ascii_case(&ship.name)))
+        .map(|t| crate::models::for_effort(ship, t["effort"].as_str().unwrap_or(""))).collect()
+}
+
+fn rank(model: &str) -> Option<usize> { ["haiku", "sonnet", "opus", "fable"].iter().position(|k| model.contains(k)) }
+
+fn strongest(models: Vec<String>) -> Option<String> { models.into_iter().max_by_key(|m| rank(m)) }
 
 /// A step review, a permission request or the reminder of one, wherever it stands in the message: she judges another's work.
 fn judges(text: &str) -> bool {
@@ -202,9 +232,8 @@ fn judges(text: &str) -> bool {
     text.lines().any(|l| opens(l, "STEP REVIEW of @") || opens(l, crate::verdict::AGAIN) || opens(l, head) && text.contains(crate::fleet::PERMISSION_TAIL))
 }
 
-/// What a light order left her on must not judge: her own model, unless the one asked is at least as strong.
+/// Her own model, unless this one is at least as strong: what a light order runs on must not judge.
 fn at_least(target: String, own: &str) -> String {
-    let rank = |m: &str| ["haiku", "sonnet", "opus", "fable"].iter().position(|k| m.contains(k));
     match (rank(&target), rank(own)) {
         (Some(t), Some(o)) if t >= o => target,
         _ => own.into(),
@@ -214,22 +243,37 @@ fn at_least(target: String, own: &str) -> String {
 async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> anyhow::Result<()> {
     let key = (ship.id, op);
     app.busy.lock().unwrap().insert(key);
-    let wanted = app.wanted.lock().unwrap().remove(&key);
     let current = app.models.lock().unwrap().get(&key).cloned();
     // `ship` may come from a process started on another model: her own is in the database.
-    let (own, new_session) = {
+    let (own, mut work) = {
         let db = app.db.lock().await;
-        (db.ship(ship.id)?.map_or(ship.model.clone(), |s| s.model), db.session(ship.id, op)?.is_none())
+        let me = db.ship(ship.id)?.unwrap_or_else(|| ship.clone());
+        let work = open_orders(&db.tasks(op)?, &me);
+        (me.model, work)
     };
-    let compacted = app.compacted.lock().unwrap().remove(&key);
+    let from = authors(reply_to);
+    // What the authors of this message asked for; what another asked waits for the message it goes with.
+    let asked: Vec<Wanted> = {
+        let mut all = app.wanted.lock().unwrap();
+        let (here, later): (Vec<Wanted>, Vec<Wanted>) = all.remove(&key).unwrap_or_default().into_iter().partition(|w| reply_to.split(',').any(|f| f == w.from));
+        if !later.is_empty() { all.insert(key, later); }
+        here
+    };
+    {
+        let mut given = app.given.lock().unwrap();
+        // An order not on the board has no end of its own: it lasts until the next one, or until the Admiral speaks.
+        if !asked.is_empty() || from != Authors::Ships { given.remove(&key); }
+        if let Some(m) = strongest(asked.iter().filter(|w| !w.board).map(|w| w.model.clone()).collect()) { given.insert(key, m); }
+        // A light message is over with its turn.
+        work.extend(given.get(&key).filter(|m| at_least(m.to_string(), &own) == **m).cloned());
+    }
+    app.compacted.lock().unwrap().remove(&key);
     // The effort: the order's, else the one she set herself; nothing asked leaves it where it is.
     // A report keeps the effort for the next real order: it must not use it up.
     let think = if text.contains("] Report:") { None } else { app.wanted_think.lock().unwrap().remove(&key) };
     let cur_think = app.thinks.lock().unwrap().get(&key).cloned();
     let existing = app.procs.lock().await.get(&key).cloned();
-    // A first message still being answered has no session on record yet.
-    let running = existing.as_ref().is_some_and(|tx| !tx.is_closed());
-    let target = next_model(wanted, current.clone(), compacted || new_session && !running, &own);
+    let target = next_model(strongest(asked.into_iter().map(|w| w.model).collect()), work, from, &own);
     let target = if judges(text) { at_least(target, &own) } else { target };
     let tx = match existing {
         Some(tx) if !tx.is_closed() => {
@@ -526,16 +570,32 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
 
 #[cfg(test)]
 mod tests {
-    use super::{at_least, judges, next_model, reply_target};
+    use super::{at_least, authors, judges, next_model, open_orders, reply_target, Authors};
 
     #[test]
-    fn a_model_is_kept_until_another_is_asked_or_the_context_is_small() {
+    fn the_model_is_that_of_the_work_she_is_on() {
         let s = |x: &str| Some(x.to_string());
-        assert_eq!(next_model(s("haiku"), s("opus"), false, "opus"), "haiku");
-        assert_eq!(next_model(None, s("haiku"), false, "opus"), "haiku"); // a question, a report, a resume
-        assert_eq!(next_model(None, s("haiku"), true, "opus"), "opus");
-        assert_eq!(next_model(s("sonnet"), s("haiku"), true, "opus"), "sonnet");
-        assert_eq!(next_model(None, None, false, "opus"), "opus");
+        let v = |x: &[&str]| x.iter().map(|m| m.to_string()).collect::<Vec<_>>();
+        let (ships, both, admiral) = (Authors::Ships, Authors::Both, Authors::Admiral);
+        assert_eq!(next_model(s("haiku"), v(&["opus"]), ships, "sonnet"), "haiku");
+        assert_eq!(next_model(None, v(&["opus"]), ships, "sonnet"), "opus"); // a question, a finding, after a compaction too
+        assert_eq!(next_model(None, v(&["haiku"]), ships, "sonnet"), "haiku");
+        assert_eq!(next_model(None, v(&["haiku", "opus", "sonnet"]), ships, "sonnet"), "opus");
+        assert_eq!(next_model(None, vec![], ships, "sonnet"), "sonnet"); // the light order is over
+        assert_eq!(next_model(None, v(&["opus"]), admiral, "sonnet"), "sonnet");
+        assert_eq!(next_model(s("haiku"), vec![], admiral, "sonnet"), "haiku"); // an order he reassigned, with its effort
+        assert_eq!(next_model(s("haiku"), vec![], both, "sonnet"), "sonnet");
+        assert_eq!(next_model(s("opus"), vec![], both, "sonnet"), "opus");
+        assert_eq!([authors(""), authors("Nagato"), authors("Admiral"), authors("Nagato,Admiral")], [ships, ships, admiral, both]);
+    }
+
+    #[test]
+    fn only_her_own_open_orders_count() {
+        let ship = crate::db::Ship { id: 1, name: "Mutsu".into(), class: String::new(), role: "battleship".into(), persona: String::new(),
+            color: String::new(), model: "sonnet".into(), permission_mode: String::new() };
+        let t = |who: &str, status: &str, effort: &str| serde_json::json!({"assignee": who, "status": status, "effort": effort});
+        let tasks = [t("@mutsu", "open", "deep"), t("Mutsu", "done", "light"), t("Mutsu", "waiting", "light"), t("Atago", "open", "light"), t("Mutsu", "open", "")];
+        assert_eq!(open_orders(&tasks, &ship), ["opus", "sonnet"]);
     }
 
     #[test]

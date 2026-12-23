@@ -68,7 +68,8 @@ a web UI, and an optional desktop window.
   assignee, effort and dependencies. Reassign an order from its card; drop it on Done to close it.
 - **A model per order, not per ship**: whoever posts an order gives an effort (`light` → Haiku, `standard` → Sonnet,
   `deep` → Opus, or the ship's own top model). The ship keeps her role and switches model for that order inside her
-  session (`/model`), so her context stays. No effort given: her own model. The card shows the model in use.
+  session (`/model`), so her context stays. What other ships write to her while the order is open is worked on that model
+  too, also after a compaction; your own messages, and orders without an effort, use her own. The card shows the model in use.
 - **Shared knowledge** per repository: ships `recall` what the fleet already learned (where things are, how to build
   and test, traps) before exploring, and `remember` new facts with the files they rest on. A fact is shown as stale
   once one of those files changed. `/knowledge [query]` lists them.

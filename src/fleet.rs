@@ -16,10 +16,13 @@ async fn ship_by_name(app: &App, name: &str) -> Option<crate::db::Ship> {
     app.db.lock().await.ships().ok()?.into_iter().find(|x| x.name.to_lowercase() == n)
 }
 
-/// The model her next order runs on, from the effort its author gave.
 /// The model and the effort of the assignee's next turn, read from an order (or a message) and its `effort` / `think`.
-fn want(app: &App, to: &crate::db::Ship, op: i64, order: &Value) {
-    if let Some(e) = crate::models::effort_of(order) { app.wanted.lock().unwrap().insert((to.id, op), crate::models::for_effort(to, &e)); }
+/// `from`: the author, as her message will name them. An order of the `board` without an effort asks for her own model.
+fn want(app: &App, to: &crate::db::Ship, op: i64, from: &str, order: &Value, board: bool) {
+    if let Some(e) = crate::models::effort_of(order).or(board.then(String::new)) {
+        let w = agent::Wanted { from: from.into(), model: crate::models::for_effort(to, &e), board };
+        app.wanted.lock().unwrap().entry((to.id, op)).or_default().push(w);
+    }
     if let Some(t) = crate::models::think_of(order) { app.wanted_think.lock().unwrap().insert((to.id, op), t); }
 }
 
@@ -39,7 +42,7 @@ async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> R
     if after.is_empty() {
         if let Some(to) = ship_by_name(app, assignee).await {
             if to.id != me.id && app.allow_chatter(op).await {
-                want(app, &to, op, b);
+                want(app, &to, op, &me.name, b, true);
                 crate::deliver(app.clone(), to, op, &me.name, &format!("Order {id} for you: {}", s(b, "title"))).await.map_err(err)?;
             }
         }
@@ -77,7 +80,10 @@ async fn order_ended(app: &App, op: i64, id: i64, closed_by: Option<i64>) {
     let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
     let assignee = tasks.iter().find(|t| t["id"] == id).map(|t| s(t, "assignee").to_string()).unwrap_or_default();
     let ship = ship_by_name(app, &assignee).await.map(|x| x.id).or(closed_by);
-    if let Some(x) = ship { app.order_ended.lock().unwrap().insert((x, op)); }
+    if let Some(x) = ship {
+        app.order_ended.lock().unwrap().insert((x, op));
+        app.given.lock().unwrap().remove(&(x, op));
+    }
 }
 
 /// Orders waiting on others are handed over once every prerequisite is done.
@@ -94,7 +100,7 @@ async fn release_waiting(app: &Arc<App>, op: i64) {
         app.post(op, "system", "text", &format!("▶ Order {id} released: {head}")).await;
         if let Some(to) = ship_by_name(app, t["assignee"].as_str().unwrap_or("")).await {
             let from = t["author"].as_str().unwrap_or("Admiral").to_string();
-            want(app, &to, op, t);
+            want(app, &to, op, &from, t, true);
             let _ = crate::deliver(app.clone(), to, op, &from, &format!("Order {id} assigned to you (its prerequisites are done): {title}")).await;
         }
     }
@@ -139,7 +145,8 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             }
             app.turn.lock().unwrap().entry((ship, op)).or_default().1.insert(to.name.clone());
             app.post(op, &ship.to_string(), "text", &format!("→ @{}: {}", to.name, s(&b, "text"))).await;
-            want(&app, &to, op, &b);
+            // A report orders nothing: it must not leave its effort to the next order.
+            if !s(&b, "text").starts_with("Report:") { want(&app, &to, op, &me.name, &b, false); }
             crate::deliver(app.clone(), to, op, &me.name, s(&b, "text")).await.map_err(err)?;
             json!({"ok": true})
         }
@@ -173,7 +180,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             if n == 0 { return Ok(Json(json!({"error": "no open order with that id"}))); }
             app.post_by(op, me.id, &format!("🔁 Order {} reassigned to @{} by @{}.", i(&b, "id"), to.name, me.name)).await;
             let task = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == i(&b, "id")).unwrap_or_default();
-            want(&app, &to, op, &task);
+            want(&app, &to, op, &me.name, &task, true);
             crate::deliver(app.clone(), to, op, &me.name, &format!("Order {} is now yours (reassigned): {}", i(&b, "id"), s(&task, "title"))).await.map_err(err)?;
             json!({"ok": true})
         }
@@ -422,7 +429,7 @@ pub async fn admiral_task(State(app): S, Path((op, id)): Path<(i64, i64)>, Json(
         let task = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == id).unwrap_or_default();
         app.post(op, "system", "text", &format!("🔁 Order {id} reassigned to @{} by the Admiral.", to.name)).await;
         if task["status"] == "open" {
-            want(&app, &to, op, &task);
+            want(&app, &to, op, "Admiral", &task, true);
             crate::deliver(app.clone(), to, op, "Admiral", &format!("Order {id} is now yours: {}", task["title"].as_str().unwrap_or(""))).await.map_err(err)?;
         }
     } else if b["done"] == true {

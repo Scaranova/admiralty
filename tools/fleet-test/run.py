@@ -98,10 +98,16 @@ class Fleet:
 def model_is_kept(f):
     f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "first"})
     f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "look", "effort": "light"})
-    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "a question"})
-    models = lambda: [t for t in f.got("Mutsu") if t.startswith("/model")]
-    assert models() == ["/model haiku"], models()
-    # A compaction with an order right behind it: back to her own model, and she stays at work until that order is done.
+    models = lambda: [t.split()[1] for t in f.got("Mutsu") if t.startswith("/model")]
+    assert models() == ["haiku"], models()
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "an order without an effort"})
+    assert models() == ["haiku", "sonnet"], models()
+    # A deep order holds through a compaction and a question; the Admiral's own words are read on her own model.
+    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu", "effort": "deep"})
+    f.api(f"operations/{f.op}/compact", {})
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "a finding"})
+    assert models()[2:] == ["opus"], models()
+    # A compaction with an order right behind it: she stays at work until that order is done.
     f.api(f"operations/{f.op}/compact", {})
     f.order("@Mutsu work", ["sleep", 1.5])
     f.until(lambda: f.got("Mutsu")[-1].startswith("[Admiral]") and "work" in f.got("Mutsu")[-1])
@@ -109,11 +115,11 @@ def model_is_kept(f):
     state = [s["state"] for s in f.api("snapshot")["states"] if s["ship"] == f.id["Mutsu"]]
     assert state == ["thinking"], state
     f.idle()
-    assert models() == ["/model haiku", "/model sonnet"], models()
-    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "more", "effort": "light"})
-    f.order("@Mutsu again")
-    f.idle()
-    assert models()[2:] == ["/model haiku"], models()
+    assert models()[3:] == ["sonnet"], models()
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "another finding"})
+    f.tell("Mutsu", "complete_task", {"id": 1})
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "thanks"})
+    assert models()[4:] == ["opus", "sonnet"], models()
 
 
 def a_light_model_does_not_judge(f):

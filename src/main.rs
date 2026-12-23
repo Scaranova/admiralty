@@ -95,14 +95,16 @@ pub struct App {
     pub models: std::sync::Mutex<HashMap<Key, String>>,
     /// The thread each ship's current turn belongs to (see `post`).
     pub threads: std::sync::Mutex<HashMap<Key, i64>>,
-    pub wanted: std::sync::Mutex<HashMap<Key, String>>,
+    pub wanted: std::sync::Mutex<HashMap<Key, Vec<agent::Wanted>>>,
+    /// The model of the last order she got as a message, off the board, when its author gave an effort.
+    pub given: std::sync::Mutex<HashMap<Key, String>>,
     /// Lines Claude Code answers with a result of its own, not a turn of hers, in the order they were sent.
     pub own_answers: std::sync::Mutex<HashMap<Key, std::collections::VecDeque<agent::Own>>>,
     /// Ships whose order was marked done since their last turn ended.
     pub order_ended: std::sync::Mutex<HashSet<Key>>,
     /// Permission requests put to a supervisor in her current turn, for a text verdict.
     pub to_judge: std::sync::Mutex<HashMap<Key, Vec<verdict::Asked>>>,
-    /// Compacted since her last message: the next one may change her model cheaply.
+    /// Compacted since her last message.
     pub compacted: std::sync::Mutex<HashSet<Key>>,
     /// The effort (--effort) wanted for a ship's next turn, and the one her session runs at.
     pub wanted_think: std::sync::Mutex<HashMap<Key, String>>,
@@ -489,6 +491,8 @@ pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
         if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
         app.procs.lock().await.remove(&(s, op));
         app.inbox.lock().unwrap().remove(&(s, op));  // stopped on purpose: nothing waits for her
+        app.wanted.lock().unwrap().remove(&(s, op));
+        app.given.lock().unwrap().remove(&(s, op));
         app.states.lock().unwrap().remove(&(s, op));
         app.asked.lock().unwrap().remove(&(s, op));
         app.costs.lock().unwrap().remove(&(s, op));
@@ -545,6 +549,7 @@ pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
     app.inbox.lock().unwrap().remove(&(ship, op));  // stopped on purpose: nothing waits for her
+    app.wanted.lock().unwrap().remove(&(ship, op));
     let name = app.db.lock().await.ship(ship).map_err(err)?.map(|s| s.name).unwrap_or_default();
     app.post(op, "system", "text", &format!("⚓ {name} recalled to port by {by}.")).await;
     Ok(Json(json!({"ok": pid.is_some()})))
@@ -580,7 +585,7 @@ async fn serve() -> anyhow::Result<()> {
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), wanted_think: Default::default(), thinks: Default::default(), home,
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), wanted_think: Default::default(), thinks: Default::default(), home,
     });
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));

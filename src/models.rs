@@ -1,6 +1,6 @@
 //! A model per order, not per ship: whoever assigns an order says how much reasoning it needs, and the ship
-//! keeps her role but works that order on the matching model. No effort given: the model
-//! she is on, until a compaction or a new session takes her back to her own.
+//! keeps her role but works that order, and what other ships write to her while it is open, on the matching model.
+//! The Admiral's own messages, and all the rest, use her own (agent.rs, next_model).
 
 use crate::db::Ship;
 
