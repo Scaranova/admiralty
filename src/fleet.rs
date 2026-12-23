@@ -200,6 +200,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             app.emit(json!({"kind": "brief", "op": op}));
             json!({"ok": true})
         }
+        "finish_plan" => crate::finish::tool(&app, &me, op, &b).await.map_err(err)?,
         "list_tasks" => {
             let tasks = app.db.lock().await.tasks(op).map_err(err)?;
             match b["id"].as_i64() {

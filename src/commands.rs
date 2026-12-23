@@ -266,6 +266,8 @@ async fn order(app: Arc<App>, t: Template, args: &str, channel: Option<Operation
                 Some(if o.kind == "dm" { o.flagship } else { s.id })
             }
         };
+        // Before she can read the order, whose first act is to write the plan.
+        if t.name == "finish" { crate::finish::begin(&app, to.unwrap_or(o.flagship)).await?; }
         crate::give_order(app.clone(), id, &typed, &sent, "Admiral", to).await.map_err(|e| anyhow::anyhow!(e.1))?;
         if t.hold { app.held.lock().unwrap().insert(id); }
     }

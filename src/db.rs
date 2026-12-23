@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS session_totals(session TEXT, model TEXT, input INTEGE
   output INTEGER, usd REAL, PRIMARY KEY(session, model));
 CREATE TABLE IF NOT EXISTS compactions(id INTEGER PRIMARY KEY, at INTEGER, ship INTEGER, op INTEGER, model TEXT, why TEXT,
   before INTEGER, after INTEGER, ms INTEGER, debt REAL, price REAL);
+CREATE TABLE IF NOT EXISTS finish_plan(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT);
 ";
 
 // The fleet: real WWII Imperial Japanese Navy ships, in the roles they held.
@@ -382,6 +383,19 @@ impl Db {
         match body {
             Some(b) => self.0.execute("INSERT OR REPLACE INTO pause(id,body) VALUES(1,?)", [b])?,
             None => self.0.execute("DELETE FROM pause", [])?,
+        };
+        Ok(())
+    }
+
+    /// The plan of the Admiral's last /finish (see finish.rs), until he dismisses it.
+    pub fn finish_plan(&self) -> Result<Option<String>> {
+        Ok(self.0.query_row("SELECT body FROM finish_plan", [], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_finish_plan(&self, body: Option<&str>) -> Result<()> {
+        match body {
+            Some(b) => self.0.execute("INSERT OR REPLACE INTO finish_plan(id,body) VALUES(1,?)", [b])?,
+            None => self.0.execute("DELETE FROM finish_plan", [])?,
         };
         Ok(())
     }
