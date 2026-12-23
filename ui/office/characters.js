@@ -101,7 +101,7 @@ const GUN = '#4a525b', STEEL = '#98a2ad', HULL = '#7c8792', DECK = '#c99a5f', DA
 // How much each naval colour shines; cloth, wood and skin do not.
 const FINISH = { [GUN]: 0.9, [STEEL]: 0.6, [HULL]: 0.45, [PLATE]: 0.6, [GOLD]: 1, [GLASS]: 1 };
 
-/** A turret of `n` guns, facing +Z, its foot at `p`: sloped gunhouse, rangefinder ears, white canvas at the gun ports. */
+/** A turret of `n` guns, facing +Z, its foot at `p`: boxed gunhouse, rangefinder ears, white canvas at the gun ports. */
 function turret(b, bone, p, n, k = 1, { color = STEEL, yaw = 0, pitch = -0.16 } = {}) {
   const w = (0.07 + 0.042 * n) * k;
   b.within(p, [0, yaw, 0], () => {
@@ -369,7 +369,7 @@ export const DESIGNS = {
       b.ball('torso', GOLD, [0, 1.32, 0.135], [0.13, 0.13, 0.045]);
       b.ball('head', GOLD, [0.125, 1.68, 0.06], [0.07, 0.07, 0.05]);
     } },
-  // Her sister, a dock hand: bare arms, braces, white crop of hair; one enormous triple turret on the left shoulder.
+  // Her sister, a dock hand: bare arms, braces, dark grey spikes of hair; one enormous triple turret on the left shoulder.
   musashi: { stripe: '#3f2560', skin: '#c98f62', eyes: '#a8641e', fringe: 'back', brow: 0.28, lips: '#8f4a3c', coat: '#ece2cc', pants: '#5b3a7e', accent: '#6c3483', hair: '#4a4f5a', hairStyle: 'spiky', sleeves: 'none', arm: 1.22, tie: null, collar: '#ece2cc', trousers: 'wide', boots: '#6b4526', gloves: '#6b4526', height: 1.09, bulk: 1.08, stance: 'akimbo',
     gear(b) {
       b.box('torso', HULL, [0.32, 1.36, -0.27], [0.36, 0.32, 0.2]);
@@ -395,7 +395,7 @@ export const DESIGNS = {
       }
       funnel(b, 'torso', [0, 1.22, -0.22], 0.44, 0.17, [-0.1, 0, 0], HULL, '#efe3c6');
     } },
-  // Takao class: the bridge like a castle fills her back, with its joined funnel. Beret, golden waves, lookout's glasses.
+  // Takao class: the bridge like a castle fills her back, with its joined funnel. Beret, auburn hair, lookout's glasses.
   atago: { lapels: '#26313f', boards: '#26313f', stripe: '#3a4a5e', skin: '#eec09a', eyes: '#2f6f8f', fringe: 'swept', brow: 0.08, lips: '#b8433e', coat: '#3a4a5e', pants: '#f0f3f7', accent: '#f2c14e', hair: '#8c3b26', hairStyle: 'short', hat: 'beret', hatColor: '#1d2025', boots: '#2a2f38', cuffs: WHITE, height: 1.03, stance: 'hip',
     gear(b) {
       b.box('torso', HULL, [0, 1.3, -0.27], [0.52, 0.62, 0.2]);
@@ -410,7 +410,7 @@ export const DESIGNS = {
         b.cyl('torso', DARK, [s * 0.045, 1.17, 0.165], [0.075, 0.12, 0.075], [1.4, 0, 0]);
       }
     } },
-  // Agano class: slim, black coverall and teal vest, hair up; her floatplane rides its catapult above her shoulders.
+  // Agano class: slim, mustard shirt over black trousers, hair up; her floatplane rides its catapult off her left shoulder.
   yahagi: { pockets: '#9a6f24', line: '#7d581b', skin: '#e6b48a', eyes: '#3f5a6b', fringe: 'parted', brow: 0.18, coat: '#b8862e', pants: '#2e2a24', accent: '#ffd257', hair: '#1c2733', hairStyle: 'bun', hat: 'headset', sleeves: 'rolled', boots: '#1f1b16', tie: '#2e2a24', collar: '#2e2a24', height: 1.0, bulk: 0.94,
     gear(b) {
       b.box('torso', HULL, [0, 1.35, -0.2], [0.16, 0.5, 0.1]);
@@ -454,7 +454,7 @@ export const DESIGNS = {
       });
       turret(b, 'hips', [-0.3, 0.92, 0.0], 2, 1.0);
     } },
-  // Forty knots and fifteen torpedo tubes: mint windbreaker, streaming hair and scarf, three quintuple mounts fanned on her back.
+  // Forty knots and fifteen torpedo tubes: mint windbreaker, streaming hair and scarf, three quintuple mounts upright on her back.
   shimakaze: { stripe: '#43e0bd', pockets: '#2fbf9f', line: WHITE, skin: '#e9bb92', eyes: '#1f8f7a', fringe: 'swept', brow: 0.2, coat: '#43e0bd', pants: '#22303a', accent: WHITE, collar: WHITE, hair: '#e3c98f', hairStyle: 'streamed', hat: 'goggles', front: '#22303a', cuffs: '#22303a', tie: null, height: 0.98, bulk: 0.95, boots: WHITE, stance: 'ready',
     gear(b) {
       for (const [x, y] of [[-0.34, 1.16], [0.34, 1.16], [0, 0.86]]) { // three quintuple mounts, muzzles to the sky
@@ -470,7 +470,7 @@ export const DESIGNS = {
       b.box('torso', WHITE, [0.07, 1.3, -0.36], [0.09, 0.26, 0.03], [0.3, 0, 0.25]);
       b.box('torso', WHITE, [0.12, 1.1, -0.42], [0.08, 0.22, 0.03], [0.4, 0, 0.25]);
     } },
-  // First fleet carrier of her line: the three stepped decks she was built with, island to PORT, one great funnel turned down.
+  // First fleet carrier of her line: one long flight deck, island to PORT, one great funnel turned down.
   akagi: { pockets: '#b84515', line: '#43302a', stripe: '#d9541e', skin: '#efc6a2', eyes: '#5a2f22', fringe: 'blunt', brow: 0.06, lips: '#b23a34', coat: '#d9541e', pants: '#43302a', accent: '#43302a', hair: '#1b1719', hairStyle: 'long', hat: 'band', trousers: 'wide', cuffs: WHITE, tie: WHITE, height: 1.04,
     gear(b) {
       deck(b, [0, 1.36, -0.34], [-0.28, 0, 0], 0.66, 1.0, { dashes: 9 }); // one long deck, leaning back over her shoulders
@@ -527,7 +527,7 @@ const ACCESSORIES = {
     b.cyl('hips', WHITE, [0.12, 0.945, 0.185], [0.09, 0.06, 0.09]); // label
   },
   // A coil of hemp-palm rope: screens of it hid Musashi on her slipway at Nagasaki.
-  // Source: trafficnews.jp/post/101031 (palm-rope blinds round the slip).
+  // Source: trafficnews.jp/post/573161 (palm-rope blinds round the slip).
   musashi(b) {
     for (const [y, k] of [[1.13, 0.94], [1.085, 0.94]]) b.within([0, y, 0], [0, 0, 0.66], () => b.add('torso', RING(), '#a9793f', [0, 0, 0], [0.84 * k, 0.72 * k, 0.4], [Math.PI / 2, 0, 0]));
   },
@@ -626,7 +626,7 @@ function designFor(ship) {
     hairStyle: ['short', 'bob', 'ponytail', 'bun', 'long', 'wavy'][(h >>> 3) % 6], ...style,
     gear(b) {
       const side = h & 1 ? 1 : -1;
-      if (style.deck) { deck(b, [0, 1.3, -0.24], [0, 0, side * 0.2], 0.5, 1.1); island(b, [side * 0.34, 1.6, -0.24]); return; }
+      if (style.deck) { deck(b, [0, 1.3, -0.24], [0, 0, side * 0.2], 0.5, 1.1); island(b, [side * 0.23, 1.6, -0.24]); return; }
       turret(b, 'torso', [side * 0.42, 1.44, -0.12], 2, 1.5);
       b.box('torso', HULL, [side * 0.3, 1.38, -0.14], [0.26, 0.07, 0.14]);
       if (style.turrets > 1) turret(b, 'hips', [-side * 0.34, 0.95, -0.05], 2, 1.2);
