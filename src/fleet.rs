@@ -131,8 +131,6 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
     if ENGAGE.contains(&tool.as_str()) && app.held.lock().unwrap().contains(&op) {
         return Ok(Json(json!({"error": "locked: the Admiral asked for a plan only. Submit it with ask_admiral and end your turn."})));
     }
-    // The plan is being carried out: its questions wait for him no longer than others.
-    if matches!(tool.as_str(), "post_task" | "post_tasks") { app.db.lock().await.go_given(op).map_err(err)?; }
     let r = match tool.as_str() {
         "send_message" | "post_task" if is_direct_line(&app, op).await
             && (tool == "send_message" || !s(&b, "assignee").is_empty() && !s(&b, "assignee").eq_ignore_ascii_case(&me.name)) => {
@@ -400,6 +398,10 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "answer_permission" => return answer_permission(app, me, b).await,
         _ => return Err(err("unknown tool")),
     };
+    // The plan is being carried out, somebody is engaged: its questions wait for him no longer than others.
+    if ENGAGE.contains(&tool.as_str()) && r.get("error").is_none() && r["ids"].as_array().is_none_or(|v| !v.is_empty()) {
+        app.db.lock().await.go_given(op).map_err(err)?;
+    }
     Ok(Json(r))
 }
 

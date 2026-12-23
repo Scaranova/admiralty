@@ -245,7 +245,10 @@ impl Db {
 
     pub fn set_operation_status(&self, id: i64, status: &str) -> Result<()> {
         self.0.execute("UPDATE operations SET status=? WHERE id=?", params![status, id])?;
-        if status == "done" { self.0.execute("DELETE FROM runs WHERE op=?", [id])?; }
+        if status == "done" {
+            self.0.execute("DELETE FROM runs WHERE op=?", [id])?;
+            self.go_given(id)?;
+        }
         Ok(())
     }
 

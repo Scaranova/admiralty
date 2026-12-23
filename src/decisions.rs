@@ -101,10 +101,10 @@ pub async fn ask(app: &Arc<App>, me: &Ship, op: i64, b: &Value) -> anyhow::Resul
     let locked = app.held.lock().unwrap().contains(&op);
     let held = locked || app.db.lock().await.awaits_go(op)?;
     let must = must_answer(b, held);
-    let careless = must.is_some() && text("recommended").is_empty() && text("must_answer").is_empty();
+    let careless = !held && must.is_some() && text("recommended").is_empty() && text("must_answer").is_empty();
     let wait = must.is_none().then(|| test_wait().map_or(minutes(b) * 60_000.0, |s| s * 1000.0) as i64);
     let options: Vec<Value> = b["options"].as_array().into_iter().flatten()
-        .map(|o| o.as_str().map_or_else(|| o.clone(), |o| json!(o.replace("[question ", "(question ")))).collect();
+        .filter_map(|o| o.as_str().map(|o| json!(o.replace("[question ", "(question ")))).collect();
     let body = json!({"question": question, "options": options, "ship": me.name,
         "recommended": text("recommended"), "must_answer": must.unwrap_or_default(), "due": wait.map_or(0, |w| now() + w), "status": "open"});
     let reply_to = app.reply_to.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or_default();
@@ -166,6 +166,9 @@ pub async fn answered(app: &App, ship: &Ship, op: i64, text: &str) -> String {
         let v = card(&db, id);
         if v["status"] == "answered" { continue; }
         let question = clip(v["question"].as_str().unwrap_or(""));
+        // The plan is dropped, from the button of its card: what she asks next needs no go.
+        if tagged.contains(&id) && text.contains(&format!("Drop it [question {id}]"))
+            && v["options"].as_array().is_some_and(|o| o.iter().any(|o| o == "Launch it")) { let _ = db.go_given(op); }
         if tagged.contains(&id) {
             let late = if v["status"] == "decided" { " If you have already decided it yourself, his answer overrides your decision: correct what you did." } else { "" };
             notes += &format!("({FROM}: this answers your question {id}, \"{question}\".{late})\n");
@@ -193,10 +196,14 @@ pub async fn close(app: &App, op: i64, ship: Option<i64>) {
 
 /// Counts the time of the open questions. What is left is kept in the database, so that it goes on after a restart.
 /// `unread`: the wake-ups an earlier run sent that she was not seen to read.
+/// Those lost later with a process of hers come in through `App::lost`.
 pub async fn watch(app: Arc<App>, mut unread: Vec<Question>) {
     let tick = Duration::from_millis(if test_wait().is_some() { 100 } else { 10_000 });
     loop {
         tokio::time::sleep(tick).await;
+        // Those a process of hers took with it when it died.
+        let lost: Vec<i64> = app.lost.lock().unwrap().iter_mut().filter(|l| *l.1).map(|l| { *l.1 = false; *l.0 }).collect();
+        if !lost.is_empty() { unread.extend(app.db.lock().await.questions().unwrap_or_default().into_iter().filter(|q| q.sent && lost.contains(&q.id))); }
         // After a first tick: the daemon answers by then, which the hub of a ship she starts needs.
         if !unread.is_empty() {
             // Not while /resume hands the lines of a pause back: for a moment they are in neither place.
@@ -247,7 +254,7 @@ async fn wake(app: &Arc<App>, q: &Question, o: &Operation) -> anyhow::Result<()>
     hand(app, q, o).await
 }
 
-/// Woken before a restart and not seen to read it: what waited in memory is gone, so she is woken again.
+/// Woken before a restart, or before her process died, and not seen to read it: she is woken again.
 async fn again(app: &Arc<App>, q: &Question) -> anyhow::Result<()> {
     let key = (q.ship, q.op);
     let ours = |l: &str| woken(l) == Some(q.id);

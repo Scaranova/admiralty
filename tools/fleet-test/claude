@@ -57,6 +57,11 @@ def shell_ends():
 for line in sys.stdin:
     text = json.loads(line)["message"]["content"][0]["text"]
     log(got=text)
+    # Her process dies, once, on the first line that holds FAKE_DIE_ON.
+    died = os.environ["FAKE_LOG"] + ".died"
+    if os.environ.get("FAKE_DIE_ON", "\0") in text and not os.path.exists(died):
+        open(died, "w").close()
+        os._exit(1)
     out(type="system", subtype="init", session_id=sid)
     if text.startswith("/"):
         if text == "/compact":
