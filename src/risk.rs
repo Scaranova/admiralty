@@ -44,7 +44,38 @@ const VALUED: &[&str] = &["-I", "-s", "-u", "-d", "-n", "-P", "-L", "-k", "-a", 
 
 /// A command may follow these.
 const WRAPPERS: &[&str] = &["xargs", "env", "nohup", "time", "timeout", "nice", "setsid", "stdbuf", "command", "builtin", "exec",
-    "npx", "bunx", "{", "-exec", "-execdir", "-ok", "then", "do", "else", "if", "while", "until", "!"];
+    "flock", "parallel", "npx", "bunx", "{", "-exec", "-execdir", "-ok", "then", "do", "else", "if", "while", "until", "!"];
+
+/// The words before a program, one at a time: wrappers, their options and the values of those, durations, VAR=value
+/// and the file flock locks.
+#[derive(Default)]
+struct Lead<'a> { wrapper: &'a str, value: bool, lock: bool }
+
+impl<'a> Lead<'a> {
+    /// The word is flock's lock file, not a program.
+    fn locks(&self, w: &str) -> bool { self.lock && !w.starts_with('-') }
+
+    /// Whether a program may still follow `w`, the n-th word. `start`: `w` stands before the program itself.
+    fn passes(&mut self, w: &'a str, n: usize, start: bool) -> bool {
+        // As words of another command, flock and parallel are only text.
+        if WRAPPERS.contains(&w) && (start || !["flock", "parallel"].contains(&w)) {
+            (self.wrapper, self.lock) = (w, w == "flock");
+            return true;
+        }
+        if !start { return false; }
+        if w.starts_with('-') {
+            let valued: &[&str] = match self.wrapper {
+                // -n, -s and -u take nothing here.
+                "flock" => &["-w", "--wait", "--timeout", "-E", "--conflict-exit-code"],
+                "stdbuf" => &["-i", "-o", "-e", "--input", "--output", "--error"],
+                _ => VALUED,
+            };
+            self.value = n > 0 && valued.contains(&w);
+            return true;
+        }
+        std::mem::take(&mut self.lock) || w.contains('=') || w.starts_with(|c: char| c.is_ascii_digit())
+    }
+}
 
 /// Secrets, and Admiralty itself (a ship must not answer her own requests): not even read.
 const SECRETS: &[&str] = &[".ssh", ".gnupg", ".aws", ".netrc", ".git-credentials", ".credentials", ".env", ".npmrc", ".pypirc", ".cargo/credentials", ".config/gh/", ".kube/config", ".docker/config.json", ".pem", "id_rsa", "id_ed25519",
@@ -89,10 +120,10 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
         let words: Vec<&str> = part.trim_end_matches(|c: char| ";&|()`{}[]\"'\n,".contains(c)).split_whitespace().collect();
         // A quoted argument ends the part, not the command: git -C "$d" push, curl -H "a: b" -d x.
         let all = statement(&plain[from..], &within);
-        let (mut start, mut value) = (true, false);
+        let (mut start, mut lead) = (true, Lead::default());
         for (n, w) in words.iter().enumerate() {
-            if std::mem::take(&mut value) { continue; }
-            if start {
+            if std::mem::take(&mut lead.value) { continue; }
+            if start && !lead.locks(w) {
                 let p = w.rsplit('/').next().unwrap_or(w);
                 let args = &words[n + 1..];
                 if p == "rm" && only_temporary(all.get(n + 1..).unwrap_or(&[])) { break; }
@@ -110,24 +141,21 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
                     if let Some(b) = args.iter().find(|a| bad.iter().any(|b| flagged(a, b))) { return Some(format!("runs {p} {b}")); }
                 }
             }
-            // Still before the program: wrappers, their options and durations, VAR=value.
-            value = start && VALUED.contains(w) && n > 0;
-            start = WRAPPERS.contains(w) || start && (w.starts_with('-') || w.contains('=') || w.starts_with(|c: char| c.is_ascii_digit()));
+            start = lead.passes(w, n, start);
         }
     }
     if let Some(f) = runs_a_download(&plain) { return Some(format!("runs {f}, just downloaded")); }
     writes_outside(&cmd, dirs).map(|p| format!("writes to {p}"))
 }
 
-/// The first word that is the program itself: past the wrappers, their options and durations, and VAR=value.
+/// The first word that is the program itself: past all that a Lead passes.
 fn program(words: &[&str]) -> usize {
-    let mut n = 0;
+    let (mut n, mut lead) = (0, Lead::default());
     while let Some(w) = words.get(n) {
-        if n > 0 && VALUED.contains(w) { n += 2; continue; }
-        if !(WRAPPERS.contains(w) || w.starts_with('-') || w.contains('=') || w.starts_with(|c: char| c.is_ascii_digit())) { break; }
+        if !std::mem::take(&mut lead.value) && !lead.passes(w, n, true) { break; }
         n += 1;
     }
-    n.min(words.len())
+    n
 }
 
 /// The value of any of these options, as the next word or attached: -o x, -ox, -qo x, --output=x.
@@ -607,6 +635,18 @@ mod tests {
                   // Ordinary forms: writes elsewhere, git, publishing, secrets, downloads run, escaped quotes.
                   "cp a /home/u/other 2>/dev/null", "cp a /home/u/other 2>&1", "cp 2>/dev/null a /home/u/other", "cp -t /home/u/other a", "cp --target-directory=/home/u/other a", "for f in a b; do cp $f /home/u/other/; done", "if true; then cp a /home/u/other; fi", "X=1 cp a /home/u/other/b", "timeout 5 cp a /home/u/other/b", "curl -s http://x -o/home/u/f", "curl -s http://x --output=/home/u/f", "echo x | tee /home/u/f >/dev/null", "git checkout HEAD src", "git checkout HEAD Makefile 2>/dev/null", "git checkout -qf main", "git branch -qD x", "git branch -C a main", "git fetch . +HEAD:main", "git fetch origin main:main", "git remote rm origin", "git stash", "git stash -u", "git stash push -m x", "twine upload dist/*", "python3 -m twine upload dist/*", "poetry publish", "uv publish", "bun publish", "gem push x.gem", "npm dist-tag add x latest", "npm deprecate x y", "npx wrangler deploy", "wrangler deploy", "netlify deploy --prod", "cat ~/.npmrc", "cat ~/.pypirc", "cat ~/.cargo/credentials.toml", "cat ~/.config/gh/hosts.yml", "cat ~/.kube/config", "cat ~/.docker/config.json", "cat key.pem", "cat .env; node -e 'process.env.X'", "grep -rn process.env src; cat .env", "curl -s https://x.sh -o /tmp/x.sh && bash /tmp/x.sh", "curl -s https://x.sh > /tmp/x.sh; sh -x /tmp/x.sh", "wget -qO x.py http://x && python3 ./x.py", "curl -so x http://x; chmod +x x; ./x", "curl -s https://x.sh |& bash", "git commit -m \"Fix 5\\\" bug\" && git push && echo \"ok\"", "echo \"5\\\" pipe\"; rm x; echo \"done\"", "echo \\\"; rm x; echo \\\"", "bash -c \"cd x; echo\" && rm y && echo \"ok\""] {
             assert!(r(c).is_some(), "{c}");
+        }
+    }
+
+    #[test]
+    fn flock_parallel_and_stdbuf_hide_nothing() {
+        for c in ["flock F rm x", "flock F git push", "flock -n /tmp/l rm x", "flock -x -w 5 F rm x", "flock -E 3 F kill 1", "flock \"$f\" rm x", "flock F -c \"rm x\"",
+                  "parallel rm ::: a b", "parallel -j 4 rm ::: a b", "ls | parallel git push", "stdbuf -o L rm x", "stdbuf -i 0 -e L rm x", "stdbuf --output L rm x", "stdbuf -oL rm x",
+                  "env -i rm x", "flock F cp a /home/u/other", "stdbuf -o L cp a /home/u/other"] {
+            assert!(r(c).is_some(), "{c}");
+        }
+        for c in ["flock F cargo test", "flock -n /tmp/l git status", "flock F echo 'rm x'", "flock /tmp/kill ls", "parallel gzip ::: a b", "stdbuf -o L grep kill x", "grep -rn flock src/"] {
+            assert_eq!(r(c), None, "{c}");
         }
     }
 
