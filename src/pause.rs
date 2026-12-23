@@ -46,7 +46,6 @@ impl App {
         let mut asked = self.asked.lock().unwrap().clone();
         if let Some(p) = p.as_ref() {
             asked.extend(p.asked.iter().copied());
-            for m in p.mail.iter().filter(|m| m.from == "Admiral") { asked.remove(&(m.ship, m.op)); }
         }
         asked
     }
@@ -275,12 +274,15 @@ mod tests {
         assert!(t.contains("paused 12 min ago") && t.contains("Tests (~10 min)") && t.contains("run the tests") && !t.contains("middle of your turn"));
     }
 
-    #[test]
-    fn a_pause_keeps_the_questions_the_admiral_has_not_answered() {
+    #[tokio::test]
+    async fn a_pause_keeps_the_questions_the_admiral_has_not_answered() {
         let app = crate::open_app(":memory:", String::new()).unwrap();
         app.asked.lock().unwrap().insert((1, 1));
-        let mail = |from: &str, ship| Mail { ship, op: 1, from: from.into(), text: String::new() };
-        *app.paused.lock().unwrap() = Some(Pause { asked: vec![(2, 1), (3, 1)], mail: vec![mail("Admiral", 2), mail("Nagato", 3)], ..Default::default() });
+        // His message settles what decisions::answered says it does, not every question of hers.
+        let mail = |ship| Mail { ship, op: 1, from: "Admiral".into(), text: String::new() };
+        *app.paused.lock().unwrap() = Some(Pause { asked: vec![(2, 1), (3, 1)], mail: vec![mail(2)], ..Default::default() });
+        assert_eq!(app.open_questions(), [(1, 1), (2, 1), (3, 1)].into());
+        app.unasked(2, 1).await;
         assert_eq!(app.open_questions(), [(1, 1), (3, 1)].into());
     }
 
