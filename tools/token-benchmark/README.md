@@ -182,6 +182,7 @@ cache, the processor.
 - Other work on the machine or the account changes times. Run it when the fleet is quiet.
 - Few runs: the spread is shown because it is large. A difference inside it is not a result.
 - Cases 1 and 4 are scored by patterns, per sentence and per finding: an unusual wording can be missed. Read `answers.json` before quoting a score; invented bugs are not counted.
+- **Read by hand.** Every case 1 and case 4 answer is read before its score is quoted. Case 1 still passes these wrong answers: a free period of "24 hours minus one"; a ceiling of "not more than 750.00", "not more than seventy-five cents", "at least seventy-five, not more than that is promised", "no maximum of 75.00", "seventy-five percent" or "the smaller of nothing and 175"; a fee of "not five percent" or "twenty-five percent". The token figures do not depend on these scores.
 - Case 5 ends far below Claude Code's own compaction threshold, so `plain` probably never compacts, while Admiralty compacts by its own rule.
 - `plain` runs without a terminal (`-p`). A person would also spend time reading and answering; no side shows it.
 - A subagent in the background counts for the turn during which it answers.
