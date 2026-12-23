@@ -40,6 +40,18 @@ pub struct Message {
     pub thread: i64,
 }
 
+/// Work that must not be disturbed, as a ship declared it; `ends` is when she expects its end. Gone once it is over.
+#[derive(Clone)]
+pub struct Run {
+    pub id: i64,
+    pub op: i64,
+    pub ship: i64,
+    pub what: String,
+    pub disturbed_by: String,
+    pub at: i64,
+    pub ends: i64,
+}
+
 /// A finished turn as Claude Code reports it. `totals`: per model, input, cache written, cache read, output, and dollars.
 #[derive(Default)]
 pub struct Spending {
@@ -70,6 +82,8 @@ CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, op INTEGER, title TEXT,
   status TEXT, note TEXT, author TEXT);
 CREATE TABLE IF NOT EXISTS pins(msg INTEGER PRIMARY KEY, op INTEGER, by TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS sessions(ship INTEGER, op INTEGER, session_id TEXT, PRIMARY KEY(ship, op));
+CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY AUTOINCREMENT, op INTEGER, ship INTEGER, what TEXT, disturbed_by TEXT,
+  at INTEGER, ends INTEGER);
 CREATE TABLE IF NOT EXISTS reviewed(ship INTEGER, op INTEGER, head TEXT, PRIMARY KEY(ship, op));
 CREATE TABLE IF NOT EXISTS spending(id INTEGER PRIMARY KEY, at INTEGER, ship INTEGER, op INTEGER, session TEXT, kind TEXT,
   model TEXT, input INTEGER, cache_write INTEGER, cache_read INTEGER, output INTEGER, usd REAL, calls INTEGER, ms INTEGER);
@@ -198,7 +212,7 @@ impl Db {
     /// Forget an operation's conversation: messages, tasks and the ships' sessions.
     pub fn clear_operation(&self, op: i64) -> Result<()> {
         // "Always" grants belong to this conversation: a later operation with the same number must not inherit them.
-        for t in ["messages", "tasks", "sessions", "seen", "approvals", "pins"] {
+        for t in ["messages", "tasks", "sessions", "seen", "approvals", "pins", "runs"] {
             self.0.execute(&format!("DELETE FROM {t} WHERE op=?"), [op])?;
         }
         Ok(())
@@ -214,7 +228,37 @@ impl Db {
 
     pub fn set_operation_status(&self, id: i64, status: &str) -> Result<()> {
         self.0.execute("UPDATE operations SET status=? WHERE id=?", params![status, id])?;
+        if status == "done" { self.0.execute("DELETE FROM runs WHERE op=?", [id])?; }
         Ok(())
+    }
+
+    pub fn add_run(&self, op: i64, ship: i64, what: &str, disturbed_by: &str, at: i64, ends: i64) -> Result<i64> {
+        self.0.execute("INSERT INTO runs(op,ship,what,disturbed_by,at,ends) VALUES(?,?,?,?,?,?)", params![op, ship, what, disturbed_by, at, ends])?;
+        Ok(self.0.last_insert_rowid())
+    }
+
+    /// False when that operation has no such run.
+    pub fn change_run(&self, op: i64, id: i64, what: &str, disturbed_by: &str, ends: i64) -> Result<bool> {
+        Ok(self.0.execute("UPDATE runs SET what=?, disturbed_by=?, ends=? WHERE id=? AND op=?", params![what, disturbed_by, ends, id, op])? > 0)
+    }
+
+    pub fn end_run(&self, id: i64) -> Result<()> {
+        self.0.execute("DELETE FROM runs WHERE id=?", [id])?;
+        Ok(())
+    }
+
+    /// The declared runs of all operations, overdue ones included.
+    pub fn runs(&self) -> Result<Vec<Run>> {
+        let mut s = self.0.prepare("SELECT id,op,ship,what,disturbed_by,at,ends FROM runs ORDER BY id")?;
+        let v = s.query_map([], |r| Ok(Run { id: r.get(0)?, op: r.get(1)?, ship: r.get(2)?, what: r.get(3)?, disturbed_by: r.get(4)?,
+            at: r.get(5)?, ends: r.get(6)? }))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    /// An instant (milliseconds) as the time on the Admiral's clock, with the date when it is not today.
+    pub fn clock(&self, at: i64) -> Result<String> {
+        Ok(self.0.query_row("SELECT strftime(CASE WHEN date(?1,'unixepoch','localtime')=date('now','localtime') THEN '%H:%M' ELSE '%Y-%m-%d %H:%M' END,
+                             ?1,'unixepoch','localtime')", [at / 1000], |r| r.get(0))?)
     }
 
     pub fn set_folder(&self, id: i64, folder: &str) -> Result<()> {
@@ -470,6 +514,32 @@ mod tests {
         let b = db.create_operation("b", "op", 1, "/x").unwrap();
         assert!(b > a, "operation {a} was deleted, its number must not come back");
         assert!(!db.approved(a, 3, "Bash").unwrap());
+    }
+
+    #[test]
+    fn a_run_lasts_until_it_is_ended_or_its_operation_is() {
+        let db = Db::open(":memory:").unwrap();
+        let ops: Vec<i64> = ["a", "b", "c"].iter().map(|n| db.create_operation(n, "op", 1, "/x").unwrap()).collect();
+        let ids: Vec<i64> = ops.iter().map(|o| db.add_run(*o, 1, "bench", "builds", 5, 9).unwrap()).collect();
+        let left = || db.runs().unwrap().iter().map(|r| r.id).collect::<Vec<_>>();
+        assert!(!db.change_run(ops[1], ids[0], "x", "y", 10).unwrap());
+        assert!(db.change_run(ops[0], ids[0], "longer", "builds", 20).unwrap());
+        assert!(db.runs().unwrap()[0].what == "longer" && db.runs().unwrap()[0].ends == 20 && db.runs().unwrap()[0].at == 5);
+        db.set_operation_status(ops[0], "active").unwrap();
+        assert_eq!(left(), ids);
+        db.set_operation_status(ops[0], "done").unwrap();
+        db.delete_operation(ops[1]).unwrap();
+        assert_eq!(left(), [ids[2]]);
+        db.end_run(ids[2]).unwrap();
+        assert!(left().is_empty());
+        assert!(db.add_run(ops[2], 1, "again", "", 5, 9).unwrap() > ids[2], "the number of an ended run must not come back");
+    }
+
+    #[test]
+    fn the_clock_gives_the_date_of_another_day_only() {
+        let db = Db::open(":memory:").unwrap();
+        assert_eq!(db.clock(crate::now()).unwrap().len(), "22:31".len());
+        assert_eq!(db.clock(0).unwrap().len(), "1970-01-01 01:00".len());
     }
 
     fn rows(db: &Db) -> Vec<(String, String, i64, i64, f64, i64)> {

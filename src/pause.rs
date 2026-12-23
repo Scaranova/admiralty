@@ -153,7 +153,9 @@ pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
         match n { 0 => "No ship was at work.".to_string(), 1 => "1 ship stopped in mid-work.".into(), n => format!("{n} ships stopped in mid-work.") }))
 }
 
-fn clip(t: &str) -> String {
+/// An order without the context that came with it, which would take the place of the order here.
+fn clip(line: &str) -> String {
+    let t = &crate::context::without_block(line);
     if t.chars().count() > ORDER_CHARS { t.chars().take(ORDER_CHARS).collect::<String>() + "…" } else { t.into() }
 }
 

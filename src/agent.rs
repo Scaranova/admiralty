@@ -71,7 +71,14 @@ would do real harm or be hard to undo and nothing stopped it, ask first anyway. 
 Start anything long with run_in_background, not with nohup or &: you are woken when it ends, and the Admiral sees it running. The \
 `description` of every such Bash call MUST end with your estimate of its duration, like (~10 min) or (~40 s): the Admiral sees the time left. \
 Keep anything you may need later (scripts, results, logs) out of /tmp: the fleet can be paused and the machine restarted, which empties it. \
-Your last message of a turn is forwarded to whoever gave you the order: no need to send_message it.";
+Your last message of a turn is forwarded to whoever gave you the order: no need to send_message it.\n\
+The operations share this machine, its repositories and the Admiral's plan. ELSEWHERE IN ADMIRALTY, in front of a message, says \
+what is new in the others; it stands until you are told otherwise. Before you start or order work, compare it with that: load on \
+the machine (builds, tests, browsers, GPU), the same repository or files, a restart of the daemon, plan usage. If it would disturb \
+something there, this goes before \"act first\": start nothing that disturbs, and tell whoever gave you the order (the Admiral: @Admiral) \
+what is running and where, why the order would disturb it, until when, and what can go on meanwhile; do that part only, and wait for \
+the decision on the rest. If nothing conflicts, just work and do not mention it. Put such limits into the orders you give. \
+Before you start a run that must not be disturbed (a benchmark, timed runs, a long job on the GPU): declare_run; when it is over: end_run.";
 
 pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
     let place = if op.kind == "dm" {
@@ -108,6 +115,8 @@ pub fn command(app: Arc<App>, ship: Ship, op: i64, cmd: &str)
         }
         let line = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": cmd}]}});
         tx.send(line.to_string()).await?;
+        // After it is sent: what she is told from here on stands behind the compaction, and she keeps it.
+        if cmd == "/compact" { app.told.lock().unwrap().remove(&(ship.id, op)); }
         app.state(ship.id, op, "thinking", &cmd);
         Ok(())
     })
@@ -251,7 +260,7 @@ fn next_level(asked: Option<String>, work: Vec<String>, authors: Authors, own: &
 }
 
 /// The orders she has open on the board.
-fn open_orders<'a>(tasks: &'a [Value], ship: &Ship) -> Vec<&'a Value> {
+pub fn open_orders<'a>(tasks: &'a [Value], ship: &Ship) -> Vec<&'a Value> {
     tasks.iter().filter(|t| t["status"] == "open" && t["assignee"].as_str().is_some_and(|a| a.trim_start_matches('@').eq_ignore_ascii_case(&ship.name))).collect()
 }
 
@@ -367,8 +376,12 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
         // Added: the Admiral may break into the turn in which she judges others.
         app.to_judge.lock().unwrap().entry(key).or_default().extend(crate::verdict::requests(text));
     }
+    // A report answers her own order and may come often: it stays bare.
+    let news = if reply_to.is_empty() && !judging { String::new() } else {
+        crate::elsewhere::news(&app, &ship, op, from != Authors::Ships).await.unwrap_or_default()
+    };
     let line = json!({"type": "user", "message": {"role": "user",
-        "content": [{"type": "text", "text": text}]}});
+        "content": [{"type": "text", "text": format!("{news}{text}")}]}});
     tx.send(line.to_string()).await?;
     // A report, a permission request or the note of a grant gets no report back, but it does not relieve her of the one
     // she owes: work still running in a shell ends in a later turn of hers.
@@ -409,6 +422,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     cmd.args(["--allowedTools", "mcp__admiralty__*"]);
     if let Some(t) = app.thinks.lock().unwrap().get(&(ship.id, op)).filter(|t| *t != AUTO) { cmd.args(["--effort", t]); }
     if let Some(sid) = &resume { cmd.args(["--resume", sid]); }
+    else { app.told.lock().unwrap().insert((ship.id, op), crate::elsewhere::Told::nothing()); }
     // Inherited by everything she starts: shells that outlive her turn are found by it.
     cmd.env(crate::shells::MARK, crate::shells::mark(ship.id, op));
     // Passed on to her hub process, which proves with it that the call comes from a ship of this daemon.
@@ -477,7 +491,10 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
         Some("system") if v["subtype"] == "compact_boundary" => {
             let meta = &v["compact_metadata"];
             // Claude Code's own, in the middle of a turn.
-            if meta["trigger"] == "auto" { app.compacted.lock().unwrap().insert((ship.id, op)); }
+            if meta["trigger"] == "auto" {
+                app.compacted.lock().unwrap().insert((ship.id, op));
+                app.told.lock().unwrap().remove(&(ship.id, op));
+            }
             compaction_done(app, ship, op, meta).await;
         }
         // The answer to a /model line is Claude Code's, not hers.
