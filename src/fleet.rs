@@ -465,6 +465,19 @@ pub const PERMISSION_HEAD: &str = "Permission request ";
 /// And how it ends: both ends are checked, so an order that merely quotes one is not taken for a request.
 pub const PERMISSION_TAIL: &str = "Ask the Admiral (ask_admiral) only if you really cannot judge.";
 
+/// What a request shows of its input, in characters; of a longer one, the first and the last half of that.
+const SHOWN: usize = 20_000;
+
+/// The input whole, or both its ends and how much is missing between them: a command must not be granted for its
+/// beginning alone.
+fn both_ends(input: &str) -> String {
+    let n = input.chars().count();
+    if n <= SHOWN { return input.into(); }
+    let at = |k: usize| input.char_indices().nth(k).map_or(input.len(), |(i, _)| i);
+    format!("{}\n[{} CHARACTERS NOT SHOWN HERE. Unless what you see settles it, refuse and have her write it to a file you can read, or send it in parts.]\n{}",
+        &input[..at(SHOWN / 2)], n - SHOWN, &input[at(n - SHOWN / 2)..])
+}
+
 /// What a supervisor adds to a grant, as the asking ship receives it (a refusal carries its reason itself).
 pub fn grant_note(id: i64, allow: bool, reason: &str) -> Option<String> {
     let r = reason.trim();
@@ -515,7 +528,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, mut rx) = oneshot::channel();
     let summary = agent::activity(s(&b, "tool_name"), &b["input"]);
-    let request = format!("{PERMISSION_HEAD}{id} from @{}: {summary}\n{why}Tool: {}\nInput: {}", me.name, s(&b, "tool_name"), b["input"].to_string().chars().take(6000).collect::<String>());
+    let request = format!("{PERMISSION_HEAD}{id} from @{}: {summary}\n{why}Tool: {}\nInput: {}", me.name, s(&b, "tool_name"), both_ends(&b["input"].to_string()));
     let request = if sup.is_none() { request } else if crate::switches::on(crate::switches::ONE_CALL_VERDICT) {
         format!("{request}\nYou answer it in the Admiral's place. {} \
         Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
@@ -665,6 +678,16 @@ pub async fn merge(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_request_shows_both_ends_and_says_what_is_missing() {
+        use super::{both_ends, SHOWN};
+        let whole = "é".repeat(SHOWN);
+        assert_eq!(both_ends(&whole), whole);
+        let cut = both_ends(&format!("first{}rm -rf last", "é".repeat(SHOWN)));
+        assert!(cut.starts_with("first") && cut.ends_with("rm -rf last") && cut.contains("[16 CHARACTERS NOT SHOWN HERE."), "{cut}");
+        assert_eq!(cut.matches('é').count(), SHOWN - 16);
+    }
+
     #[test]
     fn an_order_gets_a_short_headline() {
         assert_eq!(super::headline("Fix login", "long text"), "Fix login");
