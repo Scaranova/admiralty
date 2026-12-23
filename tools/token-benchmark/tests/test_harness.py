@@ -515,11 +515,16 @@ class Counting(unittest.TestCase):
             quoted = {"type": "tool_result", "content": "the README says Permission denied"}
             lines = [{"type": "assistant", "message": {"content": [call]}}, {"type": "user", "message": {"content": [result, quoted]}}, {"type": "result"}]
             (run / "procs/1/stdout.log").write_text("".join(json.dumps({"at": 1, "line": line}) + "\n" for line in lines))
-            self.assertEqual(tb.tidy(shared, before, measure.named_in_tmp(run)), {"tmp_removed": ["d", "e.py"], "tmp_touched": ["old.py"]})
+            self.assertEqual(tb.tidy(shared, before, measure.named_in_tmp(run)), {"tmp_removed": ["d", "e.py"], "tmp_touched": ["old.py"], "tmp_unclaimed": ["stranger.py"]})
             self.assertEqual(sorted(p.name for p in shared.iterdir()), ["old.py", "same.py", "stranger.py", "tb-x"])
             procs = measure.processes(run)
             self.assertEqual((measure.refused_writes(procs), measure.agent_turns(procs)), (1, 1))
             self.assertEqual(measure.agent_turns([procs[0] | {"kind": "name"}]), 0)
+        for refused in ("cp: cannot create regular file '/etc/x': Permission denied", "tee: /etc/x: Permission denied",
+                        "Traceback\nPermissionError: [Errno 13] Permission denied: '/etc/x'", "mkdir: cannot create directory ‘/etc/x’: Permission denied"):
+            self.assertTrue(measure.REFUSED.search("Exit code 1\n" + refused), refused)
+        for other in ("12:cp: x: Permission denied", "except PermissionError: [Errno 13] ", "ls: cannot open directory '/root': Permission denied"):
+            self.assertFalse(measure.REFUSED.search(other), other)
 
     def test_what_counts_as_a_limit(self):
         rate = lambda **info: {"type": "rate_limit_event", "rate_limit_info": info}

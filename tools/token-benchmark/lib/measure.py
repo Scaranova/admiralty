@@ -181,12 +181,19 @@ def _log(path: Path):
             yield entry["at"], entry["line"]
 
 
-# The shell's own words for a file it may not write: `bash: line 3: /tmp/x.py: Permission denied`.
-REFUSED = re.compile(r"bash: line \d+: [^\n:]{1,200}: Permission denied")
+# The words of the shell, the usual commands and Python for a file they may not write, each at the start of a line:
+# `bash: line 3: /etc/x: Permission denied`, `cp: cannot create regular file '/etc/x': Permission denied`,
+# `PermissionError: [Errno 13] Permission denied: '/etc/x'`. A file that may not be read looks the same in some of them.
+REFUSED = re.compile(r"^(?:(?:\S*bash: line \d+|(?:\S*/)?(?:cp|dd|install|ln|mkdir|mktemp|mv|rm|rmdir|sed|tee|touch)): .{1,300}: Permission denied"
+                     r"|PermissionError: \[Errno 13\] )", re.M)
+
+
+def _text(content) -> str:
+    return content if isinstance(content, str) else "\n".join(c.get("text", "") for c in content or [] if isinstance(c, dict))
 
 
 def refused_writes(procs: list[dict]) -> int:
-    """Commands in which the confinement refused the shell a file."""
+    """Commands in which the shell, a usual command or Python was refused a file."""
     return sum(p["refused"] for p in procs)
 
 
@@ -220,7 +227,7 @@ def processes(folder: Path) -> list[dict]:
                     elif part.get("type") == "text" and not event.get("parent_tool_use_id"):
                         proc["texts"].append((at, part["text"].strip()))
             elif event.get("type") == "user" and isinstance(parts := event["message"]["content"], list):
-                proc["refused"] += sum(bool(REFUSED.search(json.dumps(p.get("content")))) for p in parts if p.get("type") == "tool_result")
+                proc["refused"] += sum(bool(REFUSED.search(_text(p.get("content")))) for p in parts if p.get("type") == "tool_result")
             if event.get("type") == "result":
                 proc["results"] += 1
                 if event.get("modelUsage"):
