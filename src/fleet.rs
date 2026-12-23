@@ -270,11 +270,11 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         }
         "ask_admiral" => {
             let body = json!({"question": s(&b, "question"), "options": b["options"].as_array().cloned().unwrap_or_default(), "ship": me.name});
-            app.post(op, &ship.to_string(), "question", &body.to_string()).await;
+            let may_notify = app.post(op, &ship.to_string(), "question", &body.to_string()).await;
             app.asked.lock().unwrap().insert((ship, op));
             app.attention_changed();
             app.state(ship, op, "waiting", "question to the Admiral");
-            notify(&format!("{} — question for the Admiral", me.name), s(&b, "question"));
+            if may_notify { notify(&format!("{} — question for the Admiral", me.name), s(&b, "question")); }
             json!({"ok": true, "note": "The Admiral's answer will arrive as a message. End your turn now."})
         }
         "set_effort" => {
@@ -374,9 +374,9 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
                 find_op(&*app.db.lock().await, s(&b, "name")).filter(|o| o.kind == "op").ok_or_else(|| err("no such operation"))?.id
             };
             app.db.lock().await.set_operation_status(target, "done").map_err(err)?;
-            app.post(target, "system", "text", &format!("🏁 Mission accomplished — @{}: {}", me.name, s(&b, "summary"))).await;
+            let may_notify = app.post(target, "system", "text", &format!("🏁 Mission accomplished — @{}: {}", me.name, s(&b, "summary"))).await;
             app.emit(json!({"kind": "operations"}));
-            notify("Mission accomplished", s(&b, "summary"));
+            if may_notify { notify("Mission accomplished", s(&b, "summary")); }
             json!({"ok": true})
         }
         "delete_operation" => {
@@ -551,7 +551,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     app.state(me.id, op, "waiting", &format!("asks @{to}: {summary}"));
     match &sup {
         Some(x) => crate::deliver(app.clone(), x.clone(), op, &me.name, &request).await.map_err(err)?,
-        None => notify(&format!("{} requests permission", me.name), &summary),
+        None => { if msg.calls != Some(false) { notify(&format!("{} requests permission", me.name), &summary) } }
     }
     let answer = match tokio::time::timeout(std::time::Duration::from_secs(600), &mut rx).await {
         Ok(r) => r,
@@ -561,7 +561,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
                 app.post(op, "system", "text", &format!("⏳ @{to} has not answered @{}'s permission request: the Admiral is called in, and the first answer wins.", me.name)).await;
                 to = "Admiral".into();
                 app.state(me.id, op, "waiting", &format!("asks @{to}: {summary}"));
-                notify(&format!("{} requests permission", me.name), &summary);
+                if msg.calls != Some(false) { notify(&format!("{} requests permission", me.name), &summary); }
             }
             rx.await
         }

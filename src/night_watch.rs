@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 /// Set for the hub process of an operation's flagship ("1"), who alone is offered the tool.
 pub const FLAGSHIP_ENV: &str = "ADMIRALTY_FLAGSHIP";
 
-pub const STATES: [&str; 4] = ["waiting", "in progress", "done", "blocked"];
+pub const STATES: [&str; 5] = ["waiting", "in progress", "done", "blocked", "left out"];
 const MAX_STEPS: usize = 9;
 const MAX_CHARS: usize = 120;
 
@@ -34,6 +34,15 @@ pub struct Plan {
     pub at: i64,
     /// Empty until she has written it.
     pub steps: Vec<Step>,
+    /// The operation /night-watch was given in: her messages there call the Admiral too.
+    #[serde(default)]
+    pub op: i64,
+    /// The operations of the steps that reached done, blocked or left out and are not yet reported to him.
+    #[serde(default)]
+    pub owed: Vec<i64>,
+    /// The final report is in: the night watch is over.
+    #[serde(default)]
+    pub final_sent: bool,
 }
 
 fn read(db: &Db) -> anyhow::Result<Option<Plan>> {
@@ -49,12 +58,49 @@ fn write(app: &App, db: &Db, plan: Option<&Plan>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The Admiral used /night-watch: `ship` may write the plan, in place of the last one.
-pub async fn begin(app: &App, ship: i64) -> anyhow::Result<()> {
+/// The Admiral used /night-watch in `op`: `ship` may write the plan, in place of the last one.
+pub async fn begin(app: &App, ship: i64, op: i64) -> anyhow::Result<()> {
     let db = app.db.lock().await;
     // Never the time of the last one, or a click meant for that one would dismiss this one.
     let at = crate::now().max(read(&db)?.map_or(0, |p| p.at + 1));
-    write(app, &db, Some(&Plan { ship, at, steps: vec![] }))
+    write(app, &db, Some(&Plan { ship, at, steps: vec![], op, owed: vec![], final_sent: false }))
+}
+
+/// Only these states call the Admiral: a step that reaches one of them is owed his report.
+fn calls_for(state: &str) -> bool { matches!(state, "done" | "blocked" | "left out") }
+
+/// The steps that now reach such a state are owed (see `judge`).
+fn owe(plan: &mut Plan, new: &[Step]) {
+    for (i, s) in new.iter().enumerate() {
+        if calls_for(&s.state) && plan.steps.get(i).map_or(true, |old| old.state != s.state) { plan.owed.push(s.op); }
+    }
+}
+
+/// `@Admiral` as the page reads it: the word itself, not a longer name.
+fn names_admiral(body: &str) -> bool {
+    let b = body.to_lowercase();
+    b.match_indices("@admiral").any(|(i, m)| !b[i + m.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+}
+
+/// While a night watch holds, whether a message calls the Admiral. `None` when no watch holds: the usual rule applies.
+/// Only a flagship's text with @Admiral calls: the report of a step that reached done, blocked or left out (in its
+/// operation or in the watch's own), or else the final report once every step is finished. Decided once, when posted.
+pub fn judge(db: &Db, op: i64, from: Option<&Ship>, kind: &str, body: &str) -> anyhow::Result<Option<bool>> {
+    let Some(mut plan) = read(db)? else { return Ok(None) };
+    let finished = !plan.steps.is_empty() && plan.steps.iter().all(|s| s.state == "done" || s.state == "left out");
+    if finished && plan.final_sent { return Ok(None) }
+    let mut calls = false;
+    if kind == "text" && from.is_some_and(|s| s.role == "flagship") && names_admiral(body) {
+        if let Some(i) = plan.owed.iter().position(|o| *o == op || op == plan.op) {
+            plan.owed.remove(i);
+            calls = true;
+        } else if finished {
+            plan.final_sent = true;
+            calls = true;
+        }
+        db.set_night_watch_plan(Some(&serde_json::to_string(&plan)?))?;
+    }
+    Ok(Some(calls))
 }
 
 /// One line, not too long.
@@ -100,11 +146,23 @@ pub async fn tool(app: &App, me: &Ship, op: i64, b: &Value) -> anyhow::Result<Va
                 let (op, name) = operation(&db, me, op, s["operation"].as_str().unwrap_or(""))?;
                 Ok(Step { text, op, name, state, why })
             };
-            match steps.iter().map(one).collect::<Result<Vec<_>, String>>() { Ok(v) => plan.steps = v, Err(e) => return refused(e) }
+            match steps.iter().map(one).collect::<Result<Vec<_>, String>>() {
+                Ok(v) => {
+                    owe(&mut plan, &v);
+                    plan.steps = v;
+                }
+                Err(e) => return refused(e),
+            }
         }
         (None, Some(n)) => {
             let Some(s) = (n as usize).checked_sub(1).and_then(|i| plan.steps.get_mut(i)) else { return refused(format!("there is no step {n}")) };
-            match state(b, None) { Ok((state, why)) => (s.state, s.why) = (state, why), Err(e) => return refused(e) }
+            match state(b, None) {
+                Ok((state, why)) => {
+                    if calls_for(&state) && s.state != state { plan.owed.push(s.op); }
+                    (s.state, s.why) = (state, why);
+                }
+                Err(e) => return refused(e),
+            }
         }
         _ => return refused("give steps (the whole plan), or step and state".into()),
     }
@@ -145,7 +203,7 @@ mod tests {
         let two = json!({"steps": [{"text": "one"}, {"text": "two", "operation": "#B", "state": "in_progress"}]});
         assert!(tool(&app, &me, a, &two).await.unwrap()["error"].is_string());
         assert_eq!(plan(&app).await, None);
-        begin(&app, me.id).await.unwrap();
+        begin(&app, me.id, a).await.unwrap();
         assert!(tool(&app, &other, a, &two).await.unwrap()["error"].is_string(), "hers alone");
         assert!(plan(&app).await.unwrap().steps.is_empty());
         assert_eq!(tool(&app, &me, a, &two).await.unwrap()["done"], "0 of 2");
@@ -157,7 +215,7 @@ mod tests {
     #[tokio::test]
     async fn a_step_changes_alone_and_a_refusal_changes_nothing() {
         let (app, me, _, a) = fleet().await;
-        begin(&app, me.id).await.unwrap();
+        begin(&app, me.id, a).await.unwrap();
         tool(&app, &me, a, &json!({"steps": [{"text": " one\n line "}, {"text": "two"}]})).await.unwrap();
         assert_eq!(plan(&app).await.unwrap().steps[0].text, "one line");
         assert_eq!(tool(&app, &me, a, &json!({"step": 1, "state": "done"})).await.unwrap()["done"], "1 of 2");
@@ -179,10 +237,10 @@ mod tests {
     #[tokio::test]
     async fn a_new_night_watch_replaces_the_plan_and_an_old_click_spares_it() {
         let (app, me, other, a) = fleet().await;
-        begin(&app, me.id).await.unwrap();
+        begin(&app, me.id, a).await.unwrap();
         tool(&app, &me, a, &json!({"steps": [{"text": "one"}]})).await.unwrap();
         let old = plan(&app).await.unwrap().at;
-        begin(&app, other.id).await.unwrap();
+        begin(&app, other.id, a).await.unwrap();
         let new = plan(&app).await.unwrap();
         assert!(new.at > old && new.steps.is_empty() && new.ship == other.id);
         assert!(tool(&app, &me, a, &json!({"step": 1, "state": "done"})).await.unwrap()["error"].is_string());
@@ -195,12 +253,39 @@ mod tests {
     #[tokio::test]
     async fn a_deleted_operation_leaves_the_plan_readable() {
         let (app, me, _, a) = fleet().await;
-        begin(&app, me.id).await.unwrap();
+        begin(&app, me.id, a).await.unwrap();
         tool(&app, &me, a, &json!({"steps": [{"text": "one", "operation": "b"}]})).await.unwrap();
         let b = plan(&app).await.unwrap().steps[0].op;
         app.db.lock().await.delete_operation(b).unwrap();
         assert_eq!(tool(&app, &me, a, &json!({"step": 1, "state": "done"})).await.unwrap()["done"], "1 of 1");
         assert_eq!(plan(&app).await.unwrap().steps[0].name, "b");
+    }
+
+    #[tokio::test]
+    async fn only_a_step_report_or_the_final_one_calls_the_admiral_during_a_night_watch() {
+        let (app, me, other, a) = fleet().await;
+        assert_eq!(me.role, "flagship");
+        async fn said(app: &App, op: i64, ship: i64, text: &str) -> Option<bool> {
+            app.db.lock().await.add_message(op, &ship.to_string(), "text", text, 0, 0).unwrap().calls
+        }
+        assert_eq!(said(&app, a, me.id, "@Admiral before").await, None, "no night watch: as before");
+        begin(&app, me.id, a).await.unwrap();
+        assert_eq!(said(&app, a, me.id, "@Admiral the plan is not written").await, Some(false));
+        tool(&app, &me, a, &json!({"steps": [{"text": "one", "operation": "b"}, {"text": "two"}]})).await.unwrap();
+        assert_eq!(said(&app, a, other.id, "@Admiral from a ship").await, Some(false), "only a flagship calls");
+        assert_eq!(said(&app, a, me.id, "@Admiralty is not him").await, Some(false));
+        assert_eq!(said(&app, a, me.id, "no name in it").await, Some(false));
+        tool(&app, &me, a, &json!({"step": 1, "state": "done"})).await.unwrap();
+        tool(&app, &me, a, &json!({"step": 2, "state": "in progress"})).await.unwrap();
+        assert_eq!(said(&app, a, me.id, "@Admiral one is done").await, Some(true), "the step report");
+        assert_eq!(said(&app, a, me.id, "@Admiral again").await, Some(false), "one call for each step");
+        tool(&app, &me, a, &json!({"step": 2, "state": "blocked", "why": "no slot"})).await.unwrap();
+        assert_eq!(said(&app, a, me.id, "@Admiral two is blocked").await, Some(true));
+        tool(&app, &me, a, &json!({"step": 2, "state": "left out"})).await.unwrap();
+        assert_eq!(said(&app, a, me.id, "@Admiral two is left out").await, Some(true));
+        assert_eq!(said(&app, a, me.id, "@Admiral all is finished").await, Some(true), "the final report");
+        assert_eq!(said(&app, a, me.id, "@Admiral after the end").await, None, "the watch is over");
+        assert!(plan(&app).await.unwrap().final_sent);
     }
 
     #[test]

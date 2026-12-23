@@ -67,7 +67,7 @@ pub struct App {
     /// Operations whose flagship awaits the Admiral's answer to a plan: no ship can be engaged there.
     pub held: std::sync::Mutex<std::collections::HashSet<i64>>,
     pub next_id: AtomicI64,
-    pub last_text: std::sync::Mutex<(i64, String)>,
+    pub last_text: std::sync::Mutex<(i64, String, bool)>,
     /// Who last gave each ship an order in each operation.
     pub reply_to: std::sync::Mutex<HashMap<Key, String>>,
     /// Ships whose current turn answers a message that wants no report; `reply_to` holds again for the next one.
@@ -207,8 +207,8 @@ impl App {
     async fn count_talk(&self, op: i64) -> String {
         let n = { let mut t = self.idle_talk.lock().unwrap(); let n = t.entry(op).or_default(); *n += 1; *n };
         if chatter::tell_admiral(n) {
-            self.post(op, "system", "text", &format!("💬 {n} messages between ships without a finished order or a committed step. They were reminded to wrap up and go on; have a look if you think they are looping.")).await;
-            notify("The fleet talks a lot", &format!("{n} messages without visible progress. Nothing is stopped."));
+            let shown = self.post(op, "system", "text", &format!("💬 {n} messages between ships without a finished order or a committed step. They were reminded to wrap up and go on; have a look if you think they are looping.")).await;
+            if shown { notify("The fleet talks a lot", &format!("{n} messages without visible progress. Nothing is stopped.")); }
         }
         chatter::nudge(n).unwrap_or_default()
     }
@@ -223,17 +223,21 @@ impl App {
         ok
     }
 
-    pub async fn post(&self, op: i64, author: &str, kind: &str, body: &str) {
+    /// Posts a message. True when its desktop notification may go out: a night watch holds back what does not call the Admiral.
+    pub async fn post(&self, op: i64, author: &str, kind: &str, body: &str) -> bool {
         // Order board lines: the page's board follows.
         if author == "system" && ["📋", "✅", "▶ Order", "🔁"].iter().any(|p| body.starts_with(p)) { self.emit(json!({"kind": "tasks", "op": op})); }
         // A ship's message joins the thread of her current order; the first one of a turn the Admiral
         // started opens a thread. Questions and permission requests stay out: they wait for the Admiral.
         let ship = author.parse::<i64>().ok().filter(|_| !["question", "permission"].contains(&kind));
         let thread = ship.and_then(|s| self.threads.lock().unwrap().get(&(s, op)).copied()).unwrap_or(0);
+        let mut may_notify = true;
         if let Ok(m) = self.db.lock().await.add_message(op, author, kind, body, now(), thread) {
             if let (Some(s), 0, "text") = (ship, thread, kind) { self.threads.lock().unwrap().insert((s, op), m.id); }
+            may_notify = m.calls != Some(false);
             self.emit(json!({"kind": "message", "message": m}));
         }
+        may_notify
     }
 
     /// A line of the daemon's about something a ship did: in her thread, if she is in one.

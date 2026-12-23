@@ -316,10 +316,11 @@ function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)retur
   $('ubars').innerHTML=row('five_hour','5-hour window')+row('seven_day','Week')
   $('uat').textContent=new Date(u.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}
 // ---- The operations plan: what the flagship set herself after /night-watch. All its text comes from ships.
-const FIN={waiting:['○','#93a0b8'],'in progress':['▶','#f0b232'],done:['✓','#2ecc71'],blocked:['■','#ff7b6b']}
+const FIN={waiting:['○','#93a0b8'],'in progress':['▶','#f0b232'],done:['✓','#2ecc71'],blocked:['■','#ff7b6b'],'left out':['–','#8a94a6']}
+const FINISHED=s=>s.state==='done'||s.state==='left out'
 function finPlan(){const p=S.fin;$('finplan').hidden=!p;if(!p)return
-  const v=p.steps,n=v.filter(s=>s.state==='done').length,all=v.length>0&&n===v.length
-  const now=v.find(s=>s.state==='blocked')||v.find(s=>s.state==='in progress')||v.find(s=>s.state!=='done')
+  const v=p.steps,n=v.filter(s=>s.state==='done').length,all=v.length>0&&v.every(FINISHED)
+  const now=v.find(s=>s.state==='blocked')||v.find(s=>s.state==='in progress')||v.find(s=>!FINISHED(s))
   $('fnum').textContent=v.length?`${n} of ${v.length}`:''
   $('fnow').innerHTML=(v.length?`<div class="bar" role="progressbar" aria-label="Steps done" aria-valuemin="0" aria-valuemax="${v.length}" aria-valuenow="${n}"><b style="width:${100*n/v.length}%;background:#2ecc71"></b></div>`:'')
     +(all?'<div class="cur end"><b>✓ All steps are done.</b></div>':!v.length?`<div class="cur end">${esc(ship(p.ship)?.name||'The flagship')} has not written the plan yet.</div>`
@@ -502,7 +503,8 @@ document.querySelector('main').addEventListener('click',()=>document.body.classL
 // Phone and background tab: the title counts what waits, and the Admiral is told when he is called.
 function badge(){const n=S.unread.size;document.title=n?`(${n}) Admiralty`:'Admiralty'}
 // What is addressed to him: his questions, the permissions he must decide, an explicit @Admiral.
-const callsMe=m=>m.author!=='admiral'&&(m.kind==='question'||m.kind==='permission'&&/"status":"pending"/.test(m.body)&&/"to":"Admiral"/.test(m.body)||m.kind==='text'&&/@admiral\b/i.test(m.body))
+// Decided by the daemon when the message was posted (a night watch may hold it back); older ones: the usual rule.
+const callsMe=m=>m.calls!=null?m.calls:m.author!=='admiral'&&(m.kind==='question'||m.kind==='permission'&&/"status":"pending"/.test(m.body)&&/"to":"Admiral"/.test(m.body)||m.kind==='text'&&/@admiral\b/i.test(m.body))
 function notify(m){if(EMBED||!document.hidden||!callsMe(m))return
   navigator.vibrate?.(200);if(!('Notification'in window)||Notification.permission!=='granted')return
   const who=ship(m.author)?.name||'Admiralty',text=m.kind==='question'?'has a question for you':m.kind==='permission'?'asks for a permission':m.body.slice(0,140)
@@ -685,7 +687,7 @@ $('ftog').onclick=$('fnow').onclick=togglePlan
 $('ftog').onkeydown=e=>{if(e.target===$('ftog')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();togglePlan()}}
 $('fsteps').onclick=e=>{const b=e.target.closest('[data-to]');if(b&&S.ops.some(o=>o.id===+b.dataset.to))open(+b.dataset.to)}
 $('fx').onclick=e=>{e.stopPropagation();const p=S.fin;if(!p)return
-  if(!(p.steps.length&&p.steps.every(s=>s.state==='done'))&&!confirm('The plan is not finished. Dismiss it? The ships go on; only the panel goes, until your next /night-watch.'))return
+  if(!(p.steps.length&&p.steps.every(FINISHED))&&!confirm('The plan is not finished. Dismiss it? The ships go on; only the panel goes, until your next /night-watch.'))return
   api('/api/night-watch-plan/dismiss',{at:p.at})}
 $('utog').onkeydown=e=>{if(e.target===$('utog')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggle()}}
 $('paused').querySelector('button').onclick=async e=>{const b=e.target;b.disabled=true

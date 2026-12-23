@@ -432,6 +432,27 @@ def night_watch_has_a_plan(f):
         assert ("night_watch_plan" in hub.stdout) == (flag == "1") and "send_message" in hub.stdout
 
 
+def night_watch_calls_only_for_reports(f):
+    """While a night watch holds, only a flagship's @Admiral that reports a step, or the final report, calls him."""
+    def say(by, text):
+        f.order(f"@{by} go", ["say", text])
+        f.idle()
+        return [m["calls"] for m in f.api(f"operations/{f.op}/messages") if m["author"] == str(f.id[by]) and text in m["body"]]
+    assert say("Nagato", "@Admiral before the watch") == [None], "no night watch: as before"
+    f.order("/night-watch")
+    f.idle()
+    f.tell("Nagato", "night_watch_plan", {"steps": [{"text": "Build it", "state": "in progress"}, {"text": "Merge it"}]})
+    assert say("Nagato", "@Admiral the plan is set") == [False], "an ordinary @Admiral does not call"
+    assert say("Mutsu", "@Admiral from a ship") == [False], "only a flagship calls"
+    f.tell("Nagato", "night_watch_plan", {"step": 1, "state": "done"})
+    assert say("Nagato", "@Admiral step one is done") == [True], "the step report calls"
+    assert say("Nagato", "@Admiral thinking aloud") == [False], "one call for each step"
+    f.tell("Nagato", "night_watch_plan", {"step": 2, "state": "done"})
+    assert say("Nagato", "@Admiral step two is done") == [True]
+    assert say("Nagato", "@Admiral the final report") == [True], "the final report calls"
+    assert say("Nagato", "@Admiral after the end") == [None], "the watch is over"
+
+
 def text_is_no_verdict_without_the_switch(f):
     f.order("@Mutsu go", ["approve", RM])
     id = pending(f)
@@ -555,7 +576,7 @@ TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE
          (a_reminder_after_a_compaction_repeats_the_request, {**ON, "FAKE_JUDGE_CONTEXT": "50000", "FAKE_VERDICTS": '["hm", "REFUSE {id}: no need"]'}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 
 

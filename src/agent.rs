@@ -504,10 +504,10 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                     Some("text") => {
                         let t = c["text"].as_str().unwrap_or("").trim();
                         if !t.is_empty() {
-                            app.post(op, &ship.id.to_string(), "text", t).await;
+                            let may_notify = app.post(op, &ship.id.to_string(), "text", t).await;
                             // Not a subagent's words, which carry the call that started it.
                             if v["parent_tool_use_id"].is_null() { crate::fleet::text_verdicts(app, ship, op, t).await; }
-                            *app.last_text.lock().unwrap() = (ship.id, t.chars().take(160).collect());
+                            *app.last_text.lock().unwrap() = (ship.id, t.chars().take(160).collect(), may_notify);
                             app.turn.lock().unwrap().entry((ship.id, op)).or_default().0 = t.to_string();
                         }
                     }
@@ -556,11 +556,11 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             }
             }
             let last = app.last_text.lock().unwrap().clone();
-            if ship.role == "flagship" && last.0 == ship.id { crate::notify(&ship.name, &last.1); }
+            if ship.role == "flagship" && last.0 == ship.id && last.2 { crate::notify(&ship.name, &last.1); }
             if v["is_error"] == true {
                 let e = v["result"].as_str().unwrap_or("error");
-                app.post(op, "system", "text", &format!("{} reports damage: {e}", ship.name)).await;
-                crate::notify(&format!("{} damaged", ship.name), e);
+                let may_notify = app.post(op, "system", "text", &format!("{} reports damage: {e}", ship.name)).await;
+                if may_notify { crate::notify(&format!("{} damaged", ship.name), e); }
             }
             if let Some(again) = crate::fleet::unanswered(app, ship, op, &judged).await {
                 // First in her mail; asked again once only.
