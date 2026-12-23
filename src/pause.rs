@@ -28,8 +28,9 @@ pub struct Pause {
     asked: Vec<Key>,
     held: Vec<i64>,
     locks: Vec<(String, String, i64)>,
-    /// Only in a pause saved by an older version: these have their own table now.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Filled only by an older version: these have their own table now. Always written: that version reads no pause
+    /// without it, should the Admiral go back to it.
+    #[serde(default)]
     reviewed: Vec<(Key, String)>,
     worktrees: Vec<(Key, String)>,
 }
@@ -231,5 +232,11 @@ mod tests {
         let p = Pause { at: 5, asked: vec![(1, 2)], reviewed: vec![((3, 2), "abc".into())], locks: vec![("f".into(), "Atago".into(), 2)], ..Default::default() };
         let q: Pause = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert!(q.asked == p.asked && q.reviewed == p.reviewed && q.locks == p.locks && q.at == 5);
+    }
+
+    #[test]
+    fn an_older_version_can_read_a_new_pause() {
+        let v = serde_json::to_value(Pause::default()).unwrap();
+        for k in ["at", "ships", "mail", "asked", "held", "locks", "reviewed", "worktrees"] { assert!(v.get(k).is_some(), "{k}"); }
     }
 }

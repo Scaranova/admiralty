@@ -91,7 +91,8 @@ a web UI, and an optional desktop window.
   share of the 5-hour window left, and its pace ("holds until the reset" or "empty at 16:40").
 - Ships see the same plan usage, so you can tell the flagship to stay under a given share.
 - Token economy: ships load only the fleet hub MCP server; each keeps one session per operation (prompt cache);
-  long histories are compacted automatically; ship-to-ship traffic is capped per order; cheap models for cheap roles.
+  long histories are compacted automatically; cheap models for cheap roles. Messages between ships are not limited: they
+  and you are told when many go by without visible progress, and `ADMIRALTY_OP_BUDGET_USD` stops an operation at a cost.
 - Shells still running after a turn are tracked, including the ones a ship detached with `nohup` or `&` (Linux).
 
 ## Requirements
