@@ -101,7 +101,7 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
                 if p == "git" { if let Some(g) = git_risk(args, &cmd) { return Some(format!("runs git {g}")); } }
                 let starts = p == "admiralty" && !w.contains('=') && *w != "/admiralty" && (within.is_empty() || w.contains("target/")) && args.first() != Some(&"window")
                     || p == "cargo" && args.iter().find(|a| !a.starts_with(['-', '+'])).is_some_and(|a| ["run", "r"].contains(a))
-                        && (low.contains("admiralty") || dirs.iter().any(|d| d.ends_with("/admiralty")));
+                        && (low.contains("admiralty_db") || names_repository(&low) || dirs.iter().any(|d| d.ends_with("/admiralty")));
                 if starts && !own_database(&low) { return Some(STARTS.into()); }
                 if p == "at" && schedules(&plain[..from], args) { return Some("runs at".into()); }
                 if PROGRAMS.contains(&p) || p.starts_with("mkfs") { return Some(format!("runs {p}")); }
@@ -337,6 +337,18 @@ fn statement<'a>(text: &'a str, within: &[char]) -> Vec<&'a str> {
 }
 
 const STARTS: &str = "starts Admiralty on the live database";
+
+/// This repository's folder or worktree folder, named in the command. Not the data folder (share/admiralty), which
+/// holds every project's worktrees, nor a ship's branch (admiralty/op4-name), which any project has.
+fn names_repository(low: &str) -> bool {
+    low.match_indices("admiralty").any(|(i, n)| {
+        let (before, after) = (&low[..i], &low[i + n.len()..]);
+        let whole = (before.is_empty() || before.ends_with(|c: char| c.is_whitespace() || "/\"'=(".contains(c)))
+            && (after.is_empty() || after.starts_with(|c: char| c.is_whitespace() || "/\"';&|)`".contains(c)));
+        let branch = after.strip_prefix("/op").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+        whole && !before.ends_with("share/") && (before.ends_with("worktrees/") || !branch)
+    })
+}
 
 /// ADMIRALTY_DB given, and not as the live one.
 fn own_database(low: &str) -> bool {
@@ -603,6 +615,20 @@ mod tests {
         let r = |c: &str| risk(c, &["/work/admiralty".into(), "/work/trees/admiralty".into()]);
         for c in ["cargo run", "cargo run --release", "cargo run -- serve", "cargo +nightly -q r"] { assert!(r(c).is_some(), "{c}"); }
         for c in ["ADMIRALTY_DB=/tmp/t.db cargo run", "cargo build", "cargo test run"] { assert_eq!(r(c), None, "{c}"); }
+    }
+
+    #[test]
+    fn cargo_run_in_another_project_is_free() {
+        let data = "/home/u/.local/share/admiralty/worktrees";
+        let r = |c: &str| risk(c, &["/home/u/webshop".into(), format!("{data}/webshop")]);
+        for c in ["cd ~/.local/share/admiralty/worktrees/webshop/op1-mutsu && cargo run", "cargo run --manifest-path /home/u/.local/share/admiralty/worktrees/webshop/op1-mutsu/Cargo.toml",
+                  "git switch admiralty/op1-mutsu && cargo run", "git merge-base HEAD origin/admiralty/op1-mutsu; cargo run"] {
+            assert_eq!(r(c), None, "{c}");
+        }
+        for c in ["cd ~/perso/admiralty && cargo run", "cd admiralty; cargo run", "cargo run --manifest-path=/x/admiralty/Cargo.toml",
+                  "cd ~/.local/share/admiralty/worktrees/admiralty/op4-musashi && cargo run", "D=/x/admiralty; cd \"$D\" && cargo run"] {
+            assert!(r(c).is_some(), "{c}");
+        }
     }
 
     /// Past permission requests through today's rule; see tools/risk-replay/extract.py. Prints counts, and leaves the
