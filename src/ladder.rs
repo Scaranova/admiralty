@@ -9,8 +9,7 @@ use crate::App;
 use serde_json::Value;
 
 /// Added to every ship's standing rules.
-pub const RULE: &str = "\nOn the board, an order's effort is the strongest model it may climb to, not the one it starts on. \
-Stuck on an order (the same test or command still failing after two attempts to fix it, a review finding \
+pub const RULE: &str = "\nStuck on an order (the same test or command still failing after two attempts to fix it, a review finding \
 you could not settle, a choice you cannot make with confidence): call escalate with the reason instead of a third attempt. The \
 rest of the order runs on a stronger model.";
 
@@ -18,14 +17,16 @@ rest of the order runs on a stronger model.";
 const FAILED_REVIEWS: u32 = 2;
 const REASON_CHARS: usize = 200;
 
+fn goes_on(order: i64) -> String {
+    format!("Order {order} goes on, on a stronger model. Check your earlier conclusions before building on them.")
+}
+
 /// An order on its way up.
 #[derive(Debug, PartialEq)]
 pub struct Climb { pub order: i64, pub author: String, pub from: String, pub to: String }
 
 impl Climb {
-    pub fn goes_on(&self) -> String {
-        format!("Order {} goes on, on a stronger model. Check your earlier conclusions before building on them.", self.order)
-    }
+    pub fn goes_on(&self) -> String { goes_on(self.order) }
 
     /// The one line of a climb in the channel: the benchmark counts them and reads the models and the trigger.
     fn line(&self, ship: &str, trigger: &str, reason: &str) -> String {
@@ -86,6 +87,24 @@ pub async fn reviewed(app: &App, me: &Ship, op: i64, outcome: &str) -> String {
         Ok(Some(c)) => c.goes_on() + "\n",
         _ => String::new(),
     }
+}
+
+/// Order `id` is done; `ship` had it. Closed in the turn she escalated: nothing goes on, and the author gets her closing words
+/// after all. Known limit: the whole waiting message goes, with any channel news it carried, which she then never reads.
+pub fn ended(app: &App, ship: Option<i64>, tasks: &[Value], op: i64, id: i64) {
+    app.review_fails.lock().unwrap().remove(&(op, id));
+    if !app.climbed.lock().unwrap().remove(&(op, id)) { return; }
+    let Some(ship) = ship else { return };
+    let author = tasks.iter().find(|t| t["id"] == id).and_then(|t| t["author"].as_str()).unwrap_or_default();
+    let (key, line) = ((ship, op), goes_on(id));
+    let waited = app.inbox.lock().unwrap().get_mut(&key).is_some_and(|v| {
+        let n = v.len();
+        v.retain(|(from, l)| !(from == author && l.contains(&line)));
+        v.len() < n
+    });
+    if !waited { return; }
+    if let Some(v) = app.orders.lock().unwrap().get_mut(&key) { v.retain(|l| !l.contains(&line)); }
+    if let Some(t) = app.turn.lock().unwrap().get_mut(&key) { t.1.remove(author); }
 }
 
 /// The operation's orders are gone, and their numbers may be given again.

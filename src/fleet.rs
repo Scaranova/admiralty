@@ -85,8 +85,7 @@ async fn order_ended(app: &App, op: i64, id: i64, closed_by: Option<i64>) {
         app.order_ended.lock().unwrap().insert((x, op));
         app.given.lock().unwrap().remove(&(x, op));
     }
-    app.climbed.lock().unwrap().remove(&(op, id));
-    app.review_fails.lock().unwrap().remove(&(op, id));
+    crate::ladder::ended(app, ship, &tasks, op, id);
 }
 
 /// Orders waiting on others are handed over once every prerequisite is done.

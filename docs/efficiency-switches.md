@@ -154,11 +154,14 @@ at once: it does not go through the ladder.
 
 The order goes on with her next message, her context kept. The last words of the turn in which she escalated are not sent as a
 report to the order's author, who hears of it when the work ends; another ship who had set off that turn gets her answer.
+If she closes the order in that same turn, nothing goes on: the author gets those words.
 
 The order is worked on at the ceiling until it is done, through a compaction too, and also when it is reassigned. The usual
 rules still pick the model of each message: a lighter one is read on its own model, the Admiral's words on hers, another
 order starts by the table, and the climbed order then goes on at its ceiling. How hard she thinks does not change with a
-climb. An order a ship gave herself does not climb. With several open orders, the oldest with room is the one that climbs.
+climb. An order a ship gave herself does not climb. With several open orders, the oldest with room is the one that climbs,
+even one still waiting unread in her mail: when the order she works on has no room left, her failure (an escalation, a
+failed review) counts for that one.
 
 Each climb leaves one line in the channel, by `system`, with the trigger `escalate` or `reviews`:
 `⬆ @Mutsu climbs from sonnet to opus for order 4 (escalate): the test still fails`

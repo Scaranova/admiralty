@@ -571,6 +571,7 @@ def rules(f):
 
 def no_ladder_as_shipped(f):
     assert "escalate" not in hub_tools(f) and "escalate" not in rules(f)
+    assert "which picks the model it is worked on" in rules(f)
     assert "model the order is worked on" in hub_tools(f)["post_task"]["inputSchema"]["properties"]["effort"]["description"]
 
 
@@ -578,6 +579,7 @@ def the_ladder_is_explained(f):
     tools = hub_tools(f)
     effort = lambda t: tools[t]["inputSchema"]["properties"]["effort"]["description"]
     assert "escalate" in tools and "call escalate with the reason" in rules(f)
+    assert "may climb to" in rules(f) and "which picks the model it is worked on" not in rules(f)
     assert "may climb to" in effort("post_task") and "model the order is worked on" in effort("send_message")
 
 
@@ -620,7 +622,7 @@ def a_climb_stays_in_its_order(f):
     said(f, "a finding")
     assert models(f, "Mutsu")[4:] == ["sonnet"], models(f, "Mutsu")
     again = post(f, "Mutsu")
-    # Closed in the turn in which it climbed: what is left of it to say does not raise her.
+    # Closed in the turn in which it climbed: it does not raise her any more.
     f.order("@Mutsu go", ["escalate", {"reason": "stuck"}], ["complete_task", {"id": first + 1}])
     f.idle()
     assert len(climbs(f)) == 2 and f"order {first + 1} " in climbs(f)[1] and models(f, "Mutsu")[5:] == [], (climbs(f), models(f, "Mutsu"))
@@ -681,6 +683,15 @@ def an_early_report_is_kept_from_the_author_only(f):
     assert stuck("Yahagi", "for Yahagi") == ["for Yahagi"], reports("Yahagi")
     assert reports("Nagato")[before:] == ["ok"] and len(climbs(f)) == 2, reports("Nagato")
     assert [a["ok"] for a in f.entries("Mutsu", "answer") if "note" in a] == [True, False, True], f.entries("Mutsu", "answer")
+
+
+def closed_in_the_same_turn_nothing_goes_on(f):
+    join(f, "Mutsu")
+    n = post(f, "Mutsu")
+    before = len(f.got("Nagato"))
+    said(f, "how far?\nDO: " + json.dumps([["escalate", {"reason": "stuck"}], ["complete_task", {"id": n}], ["say", "closed"]]))
+    assert any("[Mutsu] Report: closed" in t for t in f.got("Nagato")[before:]), f.got("Nagato")[before:]
+    assert len(climbs(f)) == 1 and not any("goes on" in t for t in f.got("Mutsu")), f.got("Mutsu")
 
 
 def twice_in_a_turn_is_one_climb(f):
@@ -762,7 +773,7 @@ FAULTS = {"FAKE_OFFICER_SAYS": "1. high start:1 broken"}
 TESTS += [(test, {**env, **LADDER}) for test, env in TESTS]
 TESTS += [(orders_start_on_their_rating, {}), (orders_start_under_their_rating, LADDER), (no_ladder_as_shipped, {}), (the_ladder_is_explained, LADDER),
           (stuck_she_climbs, LADDER), (stuck_she_climbs, {**ALL, **LADDER}), (a_climb_stays_in_its_order, LADDER), (a_climb_leaves_how_hard_she_thinks, LADDER),
-          (the_admiral_breaks_into_a_climb, LADDER), (an_early_report_is_kept_from_the_author_only, LADDER), (twice_in_a_turn_is_one_climb, LADDER),
+          (the_admiral_breaks_into_a_climb, LADDER), (an_early_report_is_kept_from_the_author_only, LADDER), (twice_in_a_turn_is_one_climb, LADDER), (closed_in_the_same_turn_nothing_goes_on, LADDER),
           (no_room_no_climb, LADDER), (failed_reviews_climb, {**LADDER, **FAULTS}), (clean_reviews_do_not_climb, LADDER),
           (clean_reviews_do_not_climb, {**LADDER, "FAKE_OFFICER_SAYS": "SURVIVE: none\nDISMISSED: 1. a guard upstream"}),
           (failed_reviews_as_shipped, FAULTS)]

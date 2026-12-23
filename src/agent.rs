@@ -73,6 +73,10 @@ Start anything long with run_in_background, not with nohup or &: you are woken w
 Keep anything you may need later (scripts, results, logs) out of /tmp: the fleet can be paused and the machine restarted, which empties it. \
 Your last message of a turn is forwarded to whoever gave you the order: no need to send_message it.";
 
+/// What RULES says of an order's effort, and what stands there instead with the ladder.
+const EFFORT_PICKS: &str = "which picks the model it is worked on (the ship keeps her role)";
+const EFFORT_CAPS: &str = "which on a board order is the strongest model it may climb to, and on a message picks its model at once (the ship keeps her role)";
+
 pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
     let place = if op.kind == "dm" {
         "You are on a DIRECT LINE with the Admiral: a private one-to-one channel. No other ship can join it or \
@@ -80,8 +84,9 @@ be messaged from it. To involve other ships, open an operation with create_opera
 give it) and point the Admiral to it.".to_string()
     } else { format!("Current operation: #{}.", op.name) };
     let review = if ship.role.starts_with("escort") { crate::review::escort_rules() } else { String::new() };
-    let ladder = if crate::switches::on(crate::switches::LADDER) { crate::ladder::RULE } else { "" };
-    format!("{RULES}\nYou are {} ({}), role: {}. Personality: {}\n{place}\n\
+    let (rules, ladder) = if crate::switches::on(crate::switches::LADDER) { (RULES.replacen(EFFORT_PICKS, EFFORT_CAPS, 1), crate::ladder::RULE) }
+        else { (RULES.into(), "") };
+    format!("{rules}\nYou are {} ({}), role: {}. Personality: {}\n{place}\n\
 Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].{review}{ladder}",
             ship.name, ship.class, ship.role, ship.persona)
 }
@@ -757,6 +762,11 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
 #[cfg(test)]
 mod tests {
     use super::{at_least, authors, batch, breaks_in, judges, lasting, next_level, open_orders, reply_target, with_context, Authors};
+
+    #[test]
+    fn the_ladder_has_a_sentence_of_the_rules_to_reword() {
+        assert!(super::RULES.contains(super::EFFORT_PICKS));
+    }
 
     #[test]
     fn the_model_is_that_of_the_work_she_is_on() {
