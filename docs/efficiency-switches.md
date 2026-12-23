@@ -13,6 +13,8 @@ Without it, every `@Name` in a message starts that ship. With it (`src/named.rs`
   report"); the others are named in one system line of the chat, so a ship left out is seen at once.
 - A ship writes an order for an operation (`create_operation`, `post_to_operation`): only the ships it begins with.
 - Nobody is called: the flagship gets the message.
+- Someone named is not called: the flagship gets the message too, with a line saying who else has it and who was only
+  named ("Have @Mutsu build it. @Atago reviews it afterwards." must not leave the build to nobody).
 
 Direct lines, commands with a fixed addressee and `send_message` are not touched. A ship not started reads the message
 later, with whatever else was said, when she next receives one.

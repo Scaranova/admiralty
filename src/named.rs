@@ -2,7 +2,8 @@
 //!
 //! The Admiral calls: the one ship he names, wherever the @ stands; or, when he names several, those a line or a
 //! sentence begins with ("@Yamato builds it, @Yahagi and @Atago stay in port" calls @Yamato only). A ship writing an
-//! order for an operation calls only those it begins with. When nobody is called, the flagship gets the message.
+//! order for an operation calls only those it begins with. When nobody is called, the flagship gets the message;
+//! she also gets it when someone named in it was not called.
 
 /// Words that may stand before the name of the one spoken to.
 const LEAD_INS: &[&str] = &["hey", "hi", "hello", "ok", "okay", "so", "well", "now", "then", "please", "and", "also", "but"];

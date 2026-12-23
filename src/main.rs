@@ -413,6 +413,8 @@ pub async fn give_order(app: Arc<App>, op: i64, shown: &str, sent: &str, from: &
     };
     if !shown.is_empty() { app.post(op, &author, "text", shown).await; }
     let mut not_called = vec![];
+    // What the flagship is told when she gets a message only because someone named in it was not called.
+    let mut copy: Option<(i64, String)> = None;
     let targets: Vec<Ship> = {
         let db = app.db.lock().await;
         let o = db.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
@@ -428,14 +430,30 @@ pub async fn give_order(app: Arc<App>, op: i64, shown: &str, sent: &str, from: &
         let named: Vec<Ship> = if let Some(t) = to { ships.iter().filter(|s| s.id == t).cloned().collect() } else if o.kind == "dm" { vec![] } else if let Some(c) = &only_called {
             ships.iter().filter(|s| c.contains(&s.name.to_lowercase())).cloned().collect() } else {
             ships.iter().filter(|s| lower.contains(&format!("@{}", s.name.to_lowercase()))).cloned().collect() };
-        if named.is_empty() { vec![ships.iter().find(|s| s.id == o.flagship).unwrap().clone()] } else { named }
+        let mut targets = named;
+        let flag = ships.iter().find(|s| s.id == o.flagship).unwrap();
+        if targets.is_empty() { targets = vec![flag.clone()]; }
+        // Someone named got no order: "Have @Mutsu build it. @Atago reviews it" must not leave the build to nobody.
+        not_called.retain(|n| !targets.iter().any(|t| t.name.to_lowercase() == *n));
+        if !not_called.is_empty() && !targets.iter().any(|t| t.id == flag.id) {
+            not_called.retain(|n| flag.name.to_lowercase() != *n);
+            let list = |v: Vec<&str>| v.iter().map(|n| format!("@{n}")).collect::<Vec<_>>().join(", ");
+            let got = list(targets.iter().map(|t| t.name.as_str()).collect());
+            let rest = list(ships.iter().filter(|s| not_called.contains(&s.name.to_lowercase())).map(|s| s.name.as_str()).collect());
+            let rest = if rest.is_empty() { rest } else { format!(" Named but not called: {rest}.") };
+            copy = Some((flag.id, format!("\n\n[Also sent to {got}.{rest} You have it as flagship: see to what nobody else has, repeat nothing of theirs.]")));
+            targets.push(flag.clone());
+        }
+        targets
     };
-    not_called.retain(|n| !targets.iter().any(|t| t.name.to_lowercase() == *n));
     if !not_called.is_empty() && from == "Admiral" {
         let names: Vec<String> = app.db.lock().await.ships().map_err(err)?.into_iter().filter(|s| not_called.contains(&s.name.to_lowercase())).map(|s| s.name).collect();
         app.post(op, "system", "text", &format!("💤 Named, not called: {}. Begin a line with @Name to call a ship.", names.join(", "))).await;
     }
-    for t in targets { deliver(app.clone(), t, op, from, sent).await.map_err(err)?; }
+    for t in targets {
+        let sent = match &copy { Some((id, note)) if *id == t.id => format!("{sent}{note}"), _ => sent.to_string() };
+        deliver(app.clone(), t, op, from, &sent).await.map_err(err)?;
+    }
     Ok(())
 }
 

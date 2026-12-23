@@ -184,6 +184,11 @@ def named_ships_are_not_started(f):
     f.order("so what do you think, @Shinano?")
     f.idle()
     assert f.got("Mutsu") and f.got("Shinano") and not f.got("Atago") and not f.got("Yahagi")
+    copy = [t for t in f.got("Nagato") if "You have it as flagship" in t]
+    assert len(copy) == 1 and "Also sent to @Mutsu. Named but not called: @Atago, @Yahagi." in copy[0], f.got("Nagato")
+    f.order("Have @Akagi build it. @Atago reviews it afterwards.")
+    f.idle()
+    assert f.got("Atago") and not f.got("Akagi") and "Named but not called: @Akagi." in f.got("Nagato")[-1], f.got("Nagato")
     f.tell("Nagato", "create_operation", {"order": "Split this between @Akagi and @Zuikaku", "name": "new", "flagship": "Yamato"})
     assert f.got("Yamato") and not f.got("Akagi") and not f.got("Zuikaku")
 
