@@ -164,8 +164,8 @@ pub async fn answered(app: &App, ship: &Ship, op: i64, text: &str) -> String {
         let v = card(&db, id);
         if v["status"] == "answered" { continue; }
         let question = clip(v["question"].as_str().unwrap_or(""));
-        // The plan is dropped, from the button of its card: what she asks next needs no go.
-        if tagged.contains(&id) && text.contains(&format!("Drop it [question {id}]"))
+        // The plan's card: he has given his go, or dropped the plan. Either way what she asks next needs no go.
+        if tagged.contains(&id) && ["Launch it", "Drop it"].iter().any(|o| text.contains(&format!("{o} [question {id}]")))
             && v["options"].as_array().is_some_and(|o| o.iter().any(|o| o == "Launch it")) { let _ = db.go_given(op); }
         if tagged.contains(&id) {
             let late = if v["status"] == "decided" { " If you have already decided it yourself, his answer overrides your decision: correct what you did." } else { "" };
