@@ -6,7 +6,6 @@ import contextlib
 import io
 import json
 import os
-import queue
 import re
 import shutil
 import signal
@@ -809,31 +808,46 @@ for t in (s.SOCK_DGRAM, s.SOCK_DGRAM | s.SOCK_CLOEXEC, s.SOCK_RAW):
 
 
 class FinalAnswer(unittest.TestCase):
-    """A case with orders is scored on the final answer alone, on every side."""
+    """A case with orders: the flagship's own words from the first order done, or all a plain session said."""
 
-    def test_what_is_said_on_the_way_does_not_count(self):
-        side = sides.Plain(types.SimpleNamespace(quiet=0))
-        side.guard, side._send, side.lines = lambda: None, lambda data: None, queue.Queue()
-        say = lambda text: {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [{"type": "text", "text": text}]}}
-        for event in (say("On the way: a bug."), say("The final answer."), {"type": "result", "subtype": "success", "result": ""}):
-            side.lines.put(event)
-        whole = side.turn("Review it")
-        self.assertIn("On the way", whole)
-        self.assertEqual(tb.scored({"orders_min": 1}, side, [whole]), ["The final answer."])
-        self.assertEqual(tb.scored({}, side, [whole]), [whole])
+    DONE = ("system", "✅ Order 1 done by @Yahagi. Reviewed.")
 
-    def test_the_flagships_last_message_is_her_final_answer(self):
+    def read(self, *messages, assignee: str = "Yahagi") -> str:
         folder = Path(tempfile.mkdtemp(prefix="tb-test-", dir="/var/tmp"))
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         with contextlib.closing(sqlite3.connect(folder / "bench.db")) as db, db:
             db.execute("CREATE TABLE ships (id INTEGER PRIMARY KEY, name TEXT)")
+            db.execute("CREATE TABLE tasks (id INTEGER PRIMARY KEY, assignee TEXT)")
             db.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, author TEXT, kind TEXT, body TEXT)")
             db.executemany("INSERT INTO ships VALUES (?, ?)", [(1, "Nagato"), (7, "Yahagi")])
-            db.executemany("INSERT INTO messages (author, kind, body) VALUES (?, 'text', ?)",
-                           [("1", "Yahagi takes it."), ("7", "Her findings."), ("1", "The final answer."), ("7", "A late word.")])
+            db.execute("INSERT INTO tasks VALUES (1, ?)", (assignee,))
+            db.executemany("INSERT INTO messages (author, kind, body) VALUES (?, 'text', ?)", messages)
         side = sides.Fleet.__new__(sides.Fleet)
         side.database = folder / "bench.db"
-        self.assertEqual(tb.scored({"orders_min": 1}, side, ["all the team said"]), ["The final answer."])
+        first, last = tb.scored({"orders_min": 1}, side, ["before", "all the team said"])
+        self.assertEqual(first, "before")
+        return last
+
+    def test_a_closing_line_after_the_findings_leaves_them_in(self):
+        said = self.read(("1", "Yahagi takes it."), self.DONE, ("1", "Her findings, in full."), ("1", "Done."))
+        self.assertEqual(said, "Her findings, in full.\n\nDone.")
+
+    def test_a_late_report_and_another_turn_leave_the_findings_in(self):
+        said = self.read(self.DONE, ("1", "The findings."), ("7", "→ @Nagato: one more thing."), ("7", "A late word."), ("1", "Noted."))
+        self.assertEqual(said, "The findings.\n\nNoted.")
+
+    def test_another_ships_text_does_not_count(self):
+        said = self.read(("7", "Early findings."), self.DONE, ("7", "Her findings."), ("1", "→ @Yahagi: thanks."), ("1", "Mine."))
+        self.assertEqual(said, "Mine.")
+
+    def test_with_no_order_of_another_ship_done_all_her_words_count(self):
+        own = ("system", "✅ Order 1 done by @Nagato. Mine.")
+        self.assertEqual(self.read(("1", "One."), own, ("1", "Two."), assignee="Nagato"), "One.\n\nTwo.")
+        self.assertEqual(self.read(("1", "One."), ("7", "Hers."), ("1", "Two.")), "One.\n\nTwo.")
+
+    def test_a_plain_session_is_scored_on_all_it_said(self):
+        side = sides.Plain(types.SimpleNamespace(quiet=0))
+        self.assertEqual(tb.scored({"orders_min": 1}, side, ["The findings.\n\nDone."]), ["The findings.\n\nDone."])
 
 
 class Builds(unittest.TestCase):

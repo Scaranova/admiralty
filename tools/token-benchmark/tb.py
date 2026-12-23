@@ -426,16 +426,13 @@ class Job:
 
 
 def scored(case: dict, side, answers: list[str]) -> list[str]:
-    """What the checks read. In a case with orders the last turn is scored on the final answer alone, the flagship's or a
-    plain session's, so that nothing said on the way counts on either side. answers.json keeps all of it."""
-    if not answers or "orders_min" not in case:
+    """What the checks read. In a case with orders the last turn of a fleet is scored on the flagship's own words
+    (flagship_words), never another ship's; a plain session's is all it said. answers.json keeps all of it."""
+    if not answers or "orders_min" not in case or not isinstance(side, sides.Fleet):
         return answers
-    if isinstance(side, sides.Fleet):
-        database = getattr(side, "database", None)
-        final = last_word(database.parent) if database and database.exists() else ""
-    else:
-        final = side.final
-    return [*answers[:-1], final]
+    database = getattr(side, "database", None)
+    words = flagship_words(database.parent) if database and database.exists() else ""
+    return [*answers[:-1], words]
 
 
 def score_of(checks: list[dict]) -> list[int] | None:
@@ -895,14 +892,27 @@ def report(options) -> int:
     return 0
 
 
-def last_word(folder: Path) -> str:
-    """What the flagship told the Admiral at the end."""
+def flagship_words(folder: Path) -> str:
+    """What the flagship told the Admiral from the moment the first order given to another ship was done, all she told him
+    when none was. Not her last turn alone: a late report can wake her for one that only says it was noted."""
     db = sqlite3.connect(f"file:{folder / 'bench.db'}?mode=ro", uri=True)
-    flagship = db.execute("SELECT MIN(id) FROM ships").fetchone()[0]
-    said = [body for body, in db.execute("SELECT body FROM messages WHERE kind='text' AND author=? ORDER BY id", (str(flagship),))
-            if not body.startswith(("→ @", "📣 "))]
+    flagship, name = db.execute("SELECT id, name FROM ships ORDER BY id LIMIT 1").fetchone()
+    tasks = db.execute("SELECT id, assignee FROM tasks").fetchall()
+    messages = db.execute("SELECT id, author, kind, body FROM messages ORDER BY id").fetchall()
     db.close()
-    return said[-1] if said else ""
+
+    def given_and_done(order: int, assignee: str, body: str) -> bool:
+        by = body.startswith(f"✅ Order {order} done by @")
+        if not by and not body.startswith(f"✅ Order {order} closed"):
+            return False
+        if assignee:
+            return assignee.lstrip("@").lower() != name.lower()
+        return by and not body.startswith(f"✅ Order {order} done by @{name}.")
+
+    done = min((number for number, author, _, body in messages if author == "system"
+                and any(given_and_done(order, assignee or "", body) for order, assignee in tasks)), default=0)
+    return "\n\n".join(body for number, author, kind, body in messages
+                       if number > done and kind == "text" and author == str(flagship) and not body.startswith(("→ @", "📣 ")))
 
 
 def veiled(text: str, r: dict) -> str:
@@ -938,7 +948,7 @@ def blind(options) -> int:
         both = []
         for r in pair:
             code, source = next(codes), ROOT / "results" / r["id"]
-            files = {"patch.diff": veiled((source / "result.patch").read_text(errors="replace"), r), "answer.md": veiled(last_word(source), r)}
+            files = {"patch.diff": veiled((source / "result.patch").read_text(errors="replace"), r), "answer.md": veiled(flagship_words(source), r)}
             (folder / code).mkdir(parents=True)
             for name, text in files.items():
                 (folder / code / name).write_text(text, encoding="utf-8")

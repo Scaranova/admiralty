@@ -42,7 +42,6 @@ class Side:
     def __init__(self, job):
         self.job = job
         self.turns: list[dict] = []
-        self.final = ""         # a plain session's final answer to the last turn
         self.permissions = {"allowed": 0, "refused": 0}
         self.replies = 0
         self.fleet: dict | None = None      # name and model of each ship, for a build
@@ -127,7 +126,6 @@ class Plain(Side):
                 busy, idle_since = False, time.time()
                 if event.get("is_error"):
                     raise Stop("error", str(event.get("result") or sub)[:300])
-                self.final = event.get("result") or (said[-1] if said else "")
         self.turns.append({"start": begun, "end": idle_since, "seconds": round(idle_since - begun, 1)})
         return "\n\n".join(said)
 
