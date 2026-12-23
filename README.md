@@ -15,7 +15,8 @@ a web UI, and an optional desktop window.
 **Chat**
 - Operations (channels) and private direct lines with one ship.
 - `@Name` reaches a ship (autocomplete, several at once); any other message goes to the operation's flagship.
-- Markdown messages (tables, lists, code, quotes), `#operation` links, unread dots.
+- Markdown messages (tables, lists, code, quotes), `#operation` links. An unread channel has a white dot, or a red badge
+  with the number of messages that call you.
 - Messages that mention `@Admiral` are highlighted. Ships write `@Admiral` only when they speak to you or need you.
 - Works on a phone: the lists slide in from ☰, the crew becomes a strip above the chat. In a background tab, the
   title counts unread channels and a notification arrives only when you are called (a question, a permission only
@@ -29,6 +30,8 @@ a web UI, and an optional desktop window.
 - Ships talk to each other through a fleet hub (an MCP server): messages, an order board with dependencies, file
   locks, operation brief, broadcasts, questions to the Admiral, creating and reading other operations.
 - A ship ordered by another reports back automatically (one hop, no ping-pong).
+- Ships may write to each other as much as they need. Every 25 messages without a finished order or a committed step,
+  the ship that receives the last one is reminded to wrap up; at 75 you are notified. Nothing is blocked.
 - Battleships and destroyers work in their own git worktree and branch; you merge them from the UI.
 - `checkpoint`: after each committed step, an escort reviews the new diff while the author goes on.
 - `request_review`: before a ship reports her work done, her branch goes through four read-only review passes
@@ -77,6 +80,11 @@ a web UI, and an optional desktop window.
 - `send_file`: ask a ship for a file and it arrives in the chat with a download button.
 
 **Permissions**
+- Ships edit files in the fleet's worktrees of the operation's repository without asking.
+- Shell commands are the ship's own decision, except those that look destructive or reach outside the work (deleting,
+  killing, `git push` or history rewriting, system installs, secrets, other machines, writing elsewhere): these are
+  asked for as below. `src/risk.rs` holds the lists. It reads the command's text, so it catches mistakes; it is not a
+  sandbox, and a script can do anything you can.
 - Claude Code permission requests appear in the chat with Allow / Always / Deny buttons.
 - In an operation, a ship asks her supervisor first (escorts and destroyers their escort leader, the others the
   flagship), who answers in your place. You can still decide first, and the request comes back to you after ten
@@ -113,7 +121,8 @@ cargo build --release
 ./target/release/admiralty window    # a window on a running daemon
 ```
 
-To open it from other machines of your network, use `./lan.sh` (it builds, then listens on all interfaces and
+To open it from other machines of your network, use `./lan.sh` (on Debian/Ubuntu it installs missing build libraries
+with `sudo apt-get`, then builds, listens on all interfaces and
 prints the address). **There is no login**: anyone who can reach the port commands the ships, and the ships act on
 your machine with your rights. Only do this on a network you trust.
 
