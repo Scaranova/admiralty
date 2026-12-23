@@ -846,7 +846,7 @@ mod tests {
             assert!(from(c, main).is_some(), "{c}");
             assert_eq!(from(c, &tree), None, "{c}");
         }
-        for c in [&format!("cd {main} && cargo build --release"), &format!("cargo build --release --manifest-path {main}/Cargo.toml"), &format!("cargo build --release --target-dir {main}/target"), "cd ../../../../../../admiralty && cargo build --release"] {
+        for c in ["cd ../../../../../../admiralty && cargo build --release", &format!("cd {main} && cargo build --release"), &format!("cargo build --release --manifest-path {main}/Cargo.toml"), &format!("cargo build --release --target-dir {main}/target")] {
             assert!(from(c, &tree).is_some(), "{c}");
         }
         for c in ["cargo build", "cargo test --release", "cargo build --release --target-dir /tmp/t", &format!("cd {tree} && cargo build --release"), &format!("(cd {tree} && cargo build --release)")] {
