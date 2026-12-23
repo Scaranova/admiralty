@@ -566,7 +566,7 @@ pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     app.inbox.lock().unwrap().remove(&(ship, op));  // stopped on purpose: nothing waits for her
     app.wanted.lock().unwrap().remove(&(ship, op));
     app.given.lock().unwrap().remove(&(ship, op));
-    app.told.lock().unwrap().remove(&(ship, op));  // it may have been in what waited
+    app.told.lock().unwrap().remove(&(ship, op));  // she may not have read it
     let name = app.db.lock().await.ship(ship).map_err(err)?.map(|s| s.name).unwrap_or_default();
     app.post(op, "system", "text", &format!("⚓ {name} recalled to port by {by}.")).await;
     Ok(Json(json!({"ok": pid.is_some()})))
