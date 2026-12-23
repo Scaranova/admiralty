@@ -529,6 +529,16 @@ class Tables(unittest.TestCase):
         self.assertIn("| sum of the medians | 3 |", text)
         self.assertRegex(text, r"\(in no median\) \| [^\n]*1 \|")
 
+    def test_a_run_without_a_result_is_listed_and_shifts_no_pair(self):
+        # First of its side by name, so it would take the place of the first run in the pairs.
+        lost = [self.ordered("after", usd, number, status=status, passed=False, reason="why") for usd, number, status in ((9.0, 0, "message limit"), (8.0, 4, "error"))]
+        text = tb.tables([*self.campaign(), *lost])
+        self.assertIn("| sum of the medians | 3 | 2.100 | 1.200 | -42.9 % |", text)
+        self.assertIn("| Passed | 3/3 | 3/3 |", text)
+        self.assertIn("| USD per passed run | 2.100 | 1.500 |", text)
+        self.assertIn("`0-after` (9.000 USD): message limit: why", text)
+        self.assertIn("`4-after` (8.000 USD): error: why", text)
+
     def test_runs_of_ships_with_other_models_are_not_compared(self):
         self.assertNotIn("are not compared", tb.tables(self.campaign()))
         text = tb.tables([*self.campaign(), self.ordered("poc", 99.0, 4) | {"fleet": {"Nagato": "opus", "Mutsu": "opus"}}])
@@ -909,24 +919,24 @@ class Results(unittest.TestCase):
     """What stands as a result and what is done again (decision.md, "Runs that do not finish")."""
     SETTING = {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest", "tmp": "open"}
 
-    def run(self, status, invalid=(), **more):
+    def made(self, status, invalid=(), **more):     # not "run": that is TestCase's own, which runs the tests
         return {"id": status, "case": "1", "side": "plain", "build": None, "setting": self.SETTING, "status": status, "reason": "",
                 "invalid": list(invalid), "probe_of": None} | more
 
     def test_a_time_or_spend_limit_stands_and_the_rest_is_done_again(self):
         plan = [{"case": {"name": "1"}, "side": "plain", "setting": self.SETTING, "identity": None}]
-        for run, left in ((self.run("time limit"), 0), (self.run("spend limit"), 0), (self.run("finished"), 0),
-                          (self.run("rate limit", ["cut by a limit of the account: x"]), 1), (self.run("interrupted", ["stopped by hand"]), 1),
-                          (self.run("invalid", ["a model outside the plan: y"]), 1), (self.run("message limit"), 1),
-                          (self.run("error"), 1), (self.run("error", ruling="failed"), 0),
-                          (self.run("error", ["the harness failed: z"], ruling="failed"), 1)):
+        for run, left in ((self.made("time limit"), 0), (self.made("spend limit"), 0), (self.made("finished"), 0),
+                          (self.made("rate limit", ["cut by a limit of the account: x"]), 1), (self.made("interrupted", ["stopped by hand"]), 1),
+                          (self.made("invalid", ["a model outside the plan: y"]), 1), (self.made("message limit"), 1),
+                          (self.made("error"), 1), (self.made("error", ruling="failed"), 0),
+                          (self.made("error", ["the harness failed: z"], ruling="failed"), 1)):
             self.assertEqual(len(tb.remaining(plan, [run])), left, run["status"])
 
     def test_an_error_waits_for_a_ruling_and_the_suite_does_not_go_on(self):
         root = Path(tempfile.mkdtemp(prefix="tb-test-", dir="/var/tmp"))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         (root / "results" / "err-1").mkdir(parents=True)
-        (root / "results" / "err-1" / "run.json").write_text(json.dumps(self.run("error", reason="boom") | {"refused_writes": 0, "agent_turns": 0}))
+        (root / "results" / "err-1" / "run.json").write_text(json.dumps(self.made("error", reason="boom", id="err-1") | {"refused_writes": 0, "agent_turns": 0}))
         done = subprocess.run([sys.executable, str(HERE.parent / "tb.py"), "suite", "--cases", "1", "--sides", "plain", "--yes", "--quiet", "1"],
                               env=os.environ | {"TB_ROOT": str(root)}, capture_output=True, text=True, timeout=60)
         self.assertNotEqual(done.returncode, 0, done.stdout)

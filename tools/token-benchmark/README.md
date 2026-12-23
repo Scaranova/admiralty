@@ -132,7 +132,7 @@ command does the run again.
 **Every run leaves `run.json`**, from its first second on, also when the harness is killed: that one counts as invalid, with what it had
 spent. A check that cannot be made is a failed check. A session or daemon that dies ends its run by an `error`; a fault of the harness says
 nothing about the side, so it is invalid and stops the suite. A run in which Admiralty's own message limit held the ships back has the
-status `message limit`: it counts as not passed and is in no median.
+status `message limit`: it is listed with its cost, is in no figure and is done again.
 
 **First calls.** What the first call of a process reads from the prompt cache was put there by somebody else: an earlier process of the
 run, an earlier run, or a ship of the live fleet, whose prompt starts the same way. The report shows these reads for every side ("First

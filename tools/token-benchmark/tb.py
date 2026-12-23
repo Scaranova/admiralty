@@ -757,23 +757,23 @@ def model_table(runs: list[dict]) -> list[str]:
 
 
 def pairs_of(runs: list[dict]) -> tuple[list, list[tuple[dict, dict]]]:
-    """The two builds, and their valid runs of each case side by side in the order they were made."""
+    """The two builds, and their runs with a result (`kept`) of each case side by side in the order they were made."""
     sides_of = sorted({side_of(r) for r in runs if r["build"]})
     if len(sides_of) != 2:
         return sides_of, []
     out = []
     for key in sorted({(r["case"], r["setting"]["case"]) for r in runs}):
-        a, b = (sorted((r for r in runs if side_of(r) == s and (r["case"], r["setting"]["case"]) == key), key=lambda r: r["id"]) for s in sides_of)
+        a, b = (sorted((r for r in runs if kept(r) and side_of(r) == s and (r["case"], r["setting"]["case"]) == key), key=lambda r: r["id"]) for s in sides_of)
         out += zip(a, b)
     return sides_of, out
 
 
 def versus(runs: list[dict]) -> list[str]:
-    """The figures a decision between two builds asks for. A pair counts when both of its runs finished and handed the work out."""
+    """The figures a decision between two builds asks for. A pair counts when both of its runs handed the work out."""
     sides_of, pairs = pairs_of(runs)
     if not pairs:
         return []
-    pairs = [(a, b) for a, b in pairs if all(kept(r) and met(r) for r in (a, b))]
+    pairs = [(a, b) for a, b in pairs if met(a) and met(b)]
     names, middle = [s[1] for s in sides_of], statistics.median
     change = lambda a, b: f"{(b / a - 1) * 100:+.1f} %" if a else "-"
     rows, sums = [], [[0.0, 0.0], [0.0, 0.0]]
@@ -870,7 +870,7 @@ def group_tables(group: list[dict]) -> list[str]:
 
 
 def tables(runs: list[dict]) -> str:
-    valid = [r for r in runs if not r["invalid"]]
+    valid = [r for r in runs if kept(r)]     # no other run is in any figure
     settings: dict = {}
     for r in valid:
         same = {k: v for k, v in r["setting"].items() if k != "case"}
@@ -895,9 +895,12 @@ def tables(runs: list[dict]) -> str:
         out += [f"Overhead of an instance, not counted above: the plan-usage question at each start, {spread(starts, 5)} USD.", ""]
     if len(versions := Counter(r["harness"] for r in valid)) > 1:
         out += ["The runs come from several versions of the harness: " + ", ".join(f"{v} ({n})" for v, n in sorted(versions.items())) + ".", ""]
+    listed = [r for r in runs if not r["invalid"]]
+    if none := [r for r in listed if not kept(r)]:
+        out += ["## Runs without a result, in no figure above", "", *(f"- `{r['id']}` ({r['total']['usd']:.3f} USD): {r['status']}: {r['reason']}" for r in none), ""]
     if bad := [r for r in runs if r["invalid"]]:
         out += ["## Invalid runs, in no figure above", "", *(f"- `{r['id']}` ({r['total']['usd']:.3f} USD): " + "; ".join(r["invalid"]) for r in bad), ""]
-    out += ["## To look at", "", *(f"- `{r['id']}`: " + "; ".join(m) for r in valid if (m := marks_of(r)))]
+    out += ["## To look at", "", *(f"- `{r['id']}`: " + "; ".join(m) for r in listed if (m := marks_of(r)))]
     return "\n".join(out) + "\n"
 
 
@@ -956,7 +959,6 @@ def blind(options) -> int:
     runs = [r for r in records() if not r["invalid"] and r["side"] in options.sides.split(",") and r.get("orders_min") and r["setting"]["stage"] == options.stage]
     kinds = {json.dumps([r["setting"] | {"case": ""}, r["fleet"]], sort_keys=True) for r in runs}
     sides_of, pairs = pairs_of(runs)
-    pairs = [(a, b) for a, b in pairs if kept(a) and kept(b)]     # the judge reads a run stopped by a limit too
     if len(kinds) != 1 or not pairs:
         raise SystemExit(f"runs of two builds in the same setting are needed; found {len(kinds)} settings, {len(pairs)} pairs, builds: {', '.join(s[1] for s in sides_of) or 'none'}")
     chance = random.SystemRandom()
