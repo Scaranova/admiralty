@@ -130,13 +130,14 @@ pub fn risk(cmd: &str, dirs: &[String], cwd: &str) -> Option<String> {
     let plain = bare_quotes(&shown).replace("&&", ";").replace("||", ";").replace("|&", "|").replace(">&", "> ").replace("&>", ">");
     if let Some(v) = GIT_VARIABLES.iter().find(|v| gives_program(&shown, v)) { return Some(format!("sets {v}")); }
     let (mut at, mut open) = (0, vec![]);
-    // The folder the last `cd` led to, and how many quotes and brackets were open there: past them, it is undone.
-    let mut place: Option<(usize, String)> = None;
+    // The folders the `cd`s led to, the last one valid, each with how many quotes and brackets were open there: past
+    // them, it is undone.
+    let mut places: Vec<(usize, String)> = vec![];
     for part in plain.split_inclusive(|c: char| ";&|()`{}[]\"'\n,".contains(c)) {
         let from = at;
         at += part.len();
         let (within, depth) = (innermost(&open).to_vec(), open.len());
-        if place.as_ref().is_some_and(|(d, _)| depth < *d) { place = None; }
+        while places.last().is_some_and(|(d, _)| depth < *d) { places.pop(); }
         follow(&mut open, part);
         let after_pipe = std::mem::replace(&mut piped, part.ends_with('|'));
         let words: Vec<&str> = part.trim_end_matches(|c: char| ";&|()`{}[]\"'\n,".contains(c)).split_whitespace().collect();
@@ -153,10 +154,12 @@ pub fn risk(cmd: &str, dirs: &[String], cwd: &str) -> Option<String> {
                 let args = all.get(n + 1..).unwrap_or(args);
                 // In a pipe or in the background it moves a shell of its own.
                 if ["cd", "pushd", "popd"].contains(&p) && !after_pipe && !part.ends_with(['|', '&']) {
-                    let to = args.iter().find(|a| !a.starts_with('-')).copied().unwrap_or("");
-                    place = Some((depth, place.as_ref().map_or(to.into(), |(_, from)| joined(from, to))));
+                    let to = leads_to(p, args);
+                    let to = places.last().map_or(to.into(), |(_, from)| joined(from, to));
+                    if places.last().is_some_and(|(d, _)| *d == depth) { places.pop(); }
+                    places.push((depth, to));
                 }
-                let folder = place.as_ref().map(|(_, f)| f.as_str());
+                let folder = places.last().map(|(_, f)| f.as_str());
                 if p == "git" {
                     let folder = folder.filter(|_| !cmd.contains("GIT_DIR=") && !cmd.contains("GIT_WORK_TREE="));
                     if let Some(g) = git_risk(args, folder) { return Some(format!("runs git {g}")); }
@@ -167,9 +170,13 @@ pub fn risk(cmd: &str, dirs: &[String], cwd: &str) -> Option<String> {
                         && (low.contains("admiralty_db") || ours());
                 if starts && !own_database(&low) { return Some(STARTS.into()); }
                 if p == "cargo" && builds_release(args) && ours() {
-                    let base = place.as_ref().map_or(cwd.to_string(), |(_, f)| joined(cwd, f));
-                    let to = option(args, &["--target-dir"]).or(option(args, &["--manifest-path"])).map_or(base.clone(), |t| joined(&base, t));
-                    if !in_a_worktree(&to) && !(to.starts_with("/tmp/") && !to.contains("..")) { return Some("replaces the program of the live Admiralty".into()); }
+                    let base = folder.map_or(cwd.to_string(), |f| joined(cwd, f));
+                    let set = || cmd.split("CARGO_TARGET_DIR=").skip(1).map(|v| v.split(|c: char| c.is_whitespace() || ";&|".contains(c)).next().unwrap_or("").trim_matches(['"', '\'']));
+                    let to: Vec<&str> = option(args, &["--target-dir"]).map_or_else(|| set().collect(), |t| vec![t]);
+                    let to = if to.is_empty() { vec![option(args, &["--manifest-path"]).unwrap_or(".")] } else { to };
+                    if to.iter().map(|t| joined(&base, t)).any(|t| !in_a_worktree(&t) && !(t.starts_with("/tmp/") && !t.contains(".."))) {
+                        return Some("replaces the program of the live Admiralty".into());
+                    }
                 }
                 if p == "at" && schedules(&plain[..from], args) { return Some("runs at".into()); }
                 if PROGRAMS.contains(&p) || p.starts_with("mkfs") { return Some(format!("runs {p}")); }
@@ -198,18 +205,41 @@ fn builds_release(args: &[&str]) -> bool {
         && (args.iter().any(|a| ["--release", "-r"].contains(a)) || option(args, &["--profile"]) == Some("release"))
 }
 
-/// A path without its . and .. parts.
-fn resolve(path: &str) -> String {
-    let mut parts: Vec<&str> = vec![];
-    for p in path.split('/') {
-        match p { "" | "." => {} ".." => { parts.pop(); } p => parts.push(p) }
+/// A folder that only the shell knows; what is judged by its folder is then asked for.
+const UNKNOWN: &str = "$OLDPWD";
+
+/// The argument of a cd, pushd or popd (`p`), past its options and redirections.
+fn leads_to<'a>(p: &str, args: &[&'a str]) -> &'a str {
+    let mut words = args.iter();
+    while let Some(w) = words.next() {
+        if w.contains(['>', '<']) { if w.ends_with(['>', '<']) { words.next(); } }
+        else if *w == "-" || p != "cd" && w.starts_with(['+', '-']) { return UNKNOWN; }
+        else if !w.starts_with('-') { return if p == "popd" { UNKNOWN } else { w }; }
     }
-    format!("/{}", parts.join("/"))
+    if p == "cd" { "~" } else { UNKNOWN }
 }
 
-/// Where `path` leads from the folder `base`; as it is when it does not begin there.
+/// A path without its . and .. parts; a relative one keeps the .. that lead out of where it begins.
+fn resolve(path: &str) -> String {
+    let rooted = path.starts_with('/');
+    let mut parts: Vec<&str> = vec![];
+    for p in path.split('/') {
+        match p {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|l| *l != "..") => { parts.pop(); }
+            ".." if rooted => {}
+            p => parts.push(p),
+        }
+    }
+    if rooted { format!("/{}", parts.join("/")) } else if parts.is_empty() { ".".into() } else { parts.join("/") }
+}
+
+/// Where `path` leads from the folder `base`; as it is when it does not begin there. Behind a ~ or a variable nothing is
+/// resolved: a .. that stays in it is never taken for a worktree.
 fn joined(base: &str, path: &str) -> String {
-    if path.is_empty() || path.starts_with(['/', '~', '$', '`']) { path.into() } else { resolve(&format!("{base}/{path}")) }
+    if path.is_empty() || path.starts_with(['/', '~', '$', '`']) { return path.into(); }
+    let whole = format!("{base}/{path}");
+    if base.starts_with(['~', '$', '`']) { whole } else if base.is_empty() { resolve(path) } else { resolve(&whole) }
 }
 
 fn in_a_worktree(folder: &str) -> bool { folder.contains("/worktrees/") && !folder.contains("..") }
@@ -846,12 +876,15 @@ mod tests {
             assert!(from(c, main).is_some(), "{c}");
             assert_eq!(from(c, &tree), None, "{c}");
         }
-        for c in ["cd ../../../../../../admiralty && cargo build --release", &format!("cd {main} && cargo build --release"), &format!("cargo build --release --manifest-path {main}/Cargo.toml"), &format!("cargo build --release --target-dir {main}/target")] {
+        for c in ["cd ../../../../../../admiralty && cargo build --release", &format!("cd {main} && cargo build --release"), &format!("cargo build --release --manifest-path {main}/Cargo.toml"), &format!("cargo build --release --target-dir {main}/target"),
+                  &format!("CARGO_TARGET_DIR={main}/target cargo build --release"), &format!("export CARGO_TARGET_DIR=\"{main}/target\"; cargo build --release"),
+                  &format!("cd {main} && (cd ui && npm run build) && cargo build --release"), "cd ui && cd ../../../../../../../admiralty && cargo build --release"] {
             assert!(from(c, &tree).is_some(), "{c}");
         }
-        for c in ["cargo build", "cargo test --release", "cargo build --release --target-dir /tmp/t", &format!("cd {tree} && cargo build --release"), &format!("(cd {tree} && cargo build --release)")] {
+        for c in ["cargo build", "cargo test --release", "cargo build --release --target-dir /tmp/t", &format!("cd {tree} && cargo build --release"), &format!("(cd {tree} && cargo build --release)"), "CARGO_TARGET_DIR=/tmp/t cargo build --release"] {
             assert_eq!(from(c, main), None, "{c}");
         }
+        assert_eq!(from("cd ui && npm run build && cd .. && cargo build --release", &tree), None);
         assert_eq!(r("cargo build --release"), None); // another project
     }
 
@@ -897,12 +930,15 @@ mod tests {
         let wt = "/x/worktrees/r";
         for c in ["cd W/a && git merge x && cd /main && git merge y", "git -C W/a status; git merge x", "(cd W/a && ls); git merge x", "bash -c \"cd W/a\" && git merge x",
                   "cd W/a && git -C /main merge x", "cd W/a && cd ../../../main && git merge x", "cd W/a && git --git-dir=/main/.git merge x", "cd W/a && GIT_DIR=/main/.git git merge x",
-                  "cd W/a/../../../main && git merge x", "cd W/a | cat; git merge x", "cd W/a && cd - && git pull", "git merge x", "# cd W/a\ngit merge x"] {
+                  "cd W/a/../../../main && git merge x", "cd W/a | cat; git merge x", "cd W/a && cd - && git pull", "git merge x", "# cd W/a\ngit merge x",
+                  "pushd W/a; popd >/dev/null; git merge x", "cd W/a; cd - >/dev/null; git merge x", "cd W/a; cd - > /dev/null 2>&1; git merge x", "pushd W/a; pushd /main; popd; git merge x",
+                  "cd W/a; cd; git merge x", "cd /main && (cd W/a && ls); git merge x", "cd $D/.. && git merge x"] {
             let c = c.replace('W', wt);
             assert!(r(&c).is_some(), "{c}");
         }
         for c in ["cd W/a && git merge x && cd W/b && git merge y", "cd W/a && git fetch origin && git merge origin/main 2>&1 | tail -3", "cd \"W/a\" && git merge x", "cd W/a\nfor b in x y; do git merge $b; done",
-                  "cd W/a && cd ui && git merge x", "cd W/a && cd ../b && git merge x", "(cd W/a && git merge x)", "bash -c \"cd W/a && git merge x\"", "git -C W/a merge x; git -C W/b merge y"] {
+                  "cd W/a && cd ui && git merge x", "cd W/a && cd ../b && git merge x", "(cd W/a && git merge x)", "bash -c \"cd W/a && git merge x\"", "git -C W/a merge x; git -C W/b merge y",
+                  "cd W/a >/dev/null && git merge x", "cd W/a && (cd /main && ls) && git merge x", "cd 2>/dev/null W/a && git merge x"] {
             let c = c.replace('W', wt);
             assert_eq!(r(&c), None, "{c}");
         }
