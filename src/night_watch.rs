@@ -47,7 +47,7 @@ pub struct Plan {
     /// The final report is in. The watch is over with it, unless a step is still blocked: then it holds until he writes.
     #[serde(default)]
     pub final_sent: bool,
-    /// The Admiral wrote when no step was left to work on, some blocked: the watch is over.
+    /// The Admiral wrote when no step was left to work on: the watch is over.
     #[serde(default)]
     pub back: bool,
 }
@@ -92,7 +92,8 @@ fn names_admiral(body: &str) -> bool {
 /// While a night watch holds, whether a message calls the Admiral. `None` when no watch holds: the usual rule applies.
 /// Only a text with @Admiral from a ship in command calls (a flagship, the watch's ship, or the flagship of the operation
 /// it is posted in): the report of a step that reached done, blocked or left out (in its operation or in the watch's own),
-/// or else the final report, the watch's, once no step is left to work on. Decided once, when posted.
+/// or else the final report, the watch's, once no step is left to work on. When all are finished, one report of the
+/// watch's can be both. Decided once, when posted.
 pub fn judge(db: &Db, op: i64, author: &str, kind: &str, body: &str) -> anyhow::Result<Option<bool>> {
     // The plan first: without a watch, a message costs this one query.
     let Some(mut plan) = read(db)? else { return Ok(None) };
@@ -101,8 +102,8 @@ pub fn judge(db: &Db, op: i64, author: &str, kind: &str, body: &str) -> anyhow::
     let finished = settled && plan.steps.iter().all(|s| s.state != "blocked");
     if plan.back || finished && plan.final_sent { return Ok(None) }
     if author == "admiral" {
-        // He is back: a blocked step must not keep the fleet quiet for ever.
-        if kind == "text" && settled && !finished {
+        // He is back: no blocked step and no missing report must keep the fleet quiet for ever.
+        if kind == "text" && settled {
             plan.back = true;
             db.set_night_watch_plan(Some(&serde_json::to_string(&plan)?))?;
         }
@@ -120,10 +121,13 @@ pub fn judge(db: &Db, op: i64, author: &str, kind: &str, body: &str) -> anyhow::
     if plan.steps.is_empty() { return Ok(Some(calls_him)) }
     let mut calls = false;
     if calls_him {
+        let closing = settled && !plan.final_sent && (op == plan.op || from.is_some_and(|s| s.id == plan.ship));
         if let Some(i) = plan.owed.iter().position(|o| *o == op || op == plan.op) {
             plan.owed.remove(i);
+            // She marks the last steps, then sends one report: it is the final one too.
+            plan.final_sent |= closing && finished;
             calls = true;
-        } else if settled && !plan.final_sent && (op == plan.op || from.is_some_and(|s| s.id == plan.ship)) {
+        } else if closing {
             plan.final_sent = true;
             calls = true;
         }
@@ -317,7 +321,6 @@ mod tests {
         assert_eq!(said(&app, a, me.id, "@Admiral two is blocked").await, Some(true));
         tool(&app, &me, a, &json!({"step": 2, "state": "left out"})).await.unwrap();
         assert_eq!(said(&app, a, me.id, "@Admiral two is left out").await, Some(true));
-        assert_eq!(said(&app, a, me.id, "@Admiral all is finished").await, Some(true), "the final report");
         assert_eq!(said(&app, a, me.id, "@Admiral after the end").await, None, "the watch is over");
         assert!(plan(&app).await.unwrap().final_sent);
     }
@@ -361,6 +364,23 @@ mod tests {
         assert_eq!(said(&app, a, &ship, "@Admiral two is blocked").await, Some(true));
         assert_eq!(said(&app, a, &ship, "@Admiral the final report").await, Some(true));
         assert_eq!(said(&app, a, &ship, "@Admiral more").await, Some(false), "still quiet while he is away");
+        said(&app, a, "admiral", "I am back").await;
+        assert_eq!(said(&app, a, &ship, "@Admiral a question").await, None, "the watch is over");
+    }
+
+    #[tokio::test]
+    async fn mark_the_last_step_one_report() {
+        let (app, me, _, a) = fleet().await;
+        let ship = me.id.to_string();
+        begin(&app, me.id, a).await.unwrap();
+        tool(&app, &me, a, &json!({"steps": [{"text": "one"}]})).await.unwrap();
+        tool(&app, &me, a, &json!({"step": 1, "state": "done"})).await.unwrap();
+        assert_eq!(said(&app, a, &ship, "@Admiral all is finished").await, Some(true));
+        assert_eq!(said(&app, a, &ship, "@Admiral a question").await, None, "the watch is over");
+
+        // Finished but the watch sent no report: his writing ends it.
+        begin(&app, me.id, a).await.unwrap();
+        tool(&app, &me, a, &json!({"steps": [{"text": "one", "state": "done"}]})).await.unwrap();
         said(&app, a, "admiral", "I am back").await;
         assert_eq!(said(&app, a, &ship, "@Admiral a question").await, None, "the watch is over");
     }
