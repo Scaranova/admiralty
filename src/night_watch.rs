@@ -1,5 +1,5 @@
-//! The operations plan: the few main steps the flagship gives herself when the Admiral uses /finish, shown beside his
-//! plan usage. There is one at a time, and none before /finish. Its progress is what she says, never a guess.
+//! The operations plan: the few main steps the flagship gives herself when the Admiral uses /night-watch, shown beside his
+//! plan usage. There is one at a time, and none before /night-watch. Its progress is what she says, never a guess.
 
 use crate::db::{Db, Ship};
 use crate::{err, App, R, S};
@@ -28,28 +28,28 @@ pub struct Step {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Plan {
-    /// The ship /finish was given to: only she writes the plan.
+    /// The ship /night-watch was given to: only she writes the plan.
     pub ship: i64,
-    /// When /finish was used; tells one plan from the next.
+    /// When /night-watch was used; tells one plan from the next.
     pub at: i64,
     /// Empty until she has written it.
     pub steps: Vec<Step>,
 }
 
 fn read(db: &Db) -> anyhow::Result<Option<Plan>> {
-    Ok(db.finish_plan()?.and_then(|b| serde_json::from_str(&b).map_err(|e| eprintln!("the saved plan cannot be read: {e}")).ok()))
+    Ok(db.night_watch_plan()?.and_then(|b| serde_json::from_str(&b).map_err(|e| eprintln!("the saved plan cannot be read: {e}")).ok()))
 }
 
 /// For the page's snapshot; null when there is none.
 pub fn snapshot(db: &Db) -> Value { json!(read(db).ok().flatten()) }
 
 fn write(app: &App, db: &Db, plan: Option<&Plan>) -> anyhow::Result<()> {
-    db.set_finish_plan(plan.map(serde_json::to_string).transpose()?.as_deref())?;
-    app.emit(json!({"kind": "finish_plan", "plan": plan}));
+    db.set_night_watch_plan(plan.map(serde_json::to_string).transpose()?.as_deref())?;
+    app.emit(json!({"kind": "night_watch_plan", "plan": plan}));
     Ok(())
 }
 
-/// The Admiral used /finish: `ship` may write the plan, in place of the last one.
+/// The Admiral used /night-watch: `ship` may write the plan, in place of the last one.
 pub async fn begin(app: &App, ship: i64) -> anyhow::Result<()> {
     let db = app.db.lock().await;
     // Never the time of the last one, or a click meant for that one would dismiss this one.
@@ -87,8 +87,8 @@ fn operation(db: &Db, me: &Ship, here: i64, name: &str) -> Result<(i64, String),
 pub async fn tool(app: &App, me: &Ship, op: i64, b: &Value) -> anyhow::Result<Value> {
     let refused = |why: String| Ok(json!({"error": format!("nothing was changed: {why}")}));
     let db = app.db.lock().await;
-    let Some(mut plan) = read(&db)? else { return refused("there is a plan only after the Admiral's /finish, until he dismisses it".into()) };
-    if plan.ship != me.id { return refused("only the ship the Admiral gave his last /finish to writes the plan".into()); }
+    let Some(mut plan) = read(&db)? else { return refused("there is a plan only after the Admiral's /night-watch, until he dismisses it".into()) };
+    if plan.ship != me.id { return refused("only the ship the Admiral gave his last /night-watch to writes the plan".into()); }
     match (b["steps"].as_array(), b["step"].as_u64()) {
         (Some(_), Some(_)) => return refused("give steps (the whole plan) or step (one of them), not both".into()),
         (Some(steps), None) => {
@@ -140,7 +140,7 @@ mod tests {
     async fn plan(app: &App) -> Option<Plan> { read(&*app.db.lock().await).unwrap() }
 
     #[tokio::test]
-    async fn there_is_no_plan_without_finish() {
+    async fn there_is_no_plan_without_night_watch() {
         let (app, me, other, a) = fleet().await;
         let two = json!({"steps": [{"text": "one"}, {"text": "two", "operation": "#B", "state": "in_progress"}]});
         assert!(tool(&app, &me, a, &two).await.unwrap()["error"].is_string());
@@ -177,7 +177,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_new_finish_replaces_the_plan_and_an_old_click_spares_it() {
+    async fn a_new_night_watch_replaces_the_plan_and_an_old_click_spares_it() {
         let (app, me, other, a) = fleet().await;
         begin(&app, me.id).await.unwrap();
         tool(&app, &me, a, &json!({"steps": [{"text": "one"}]})).await.unwrap();

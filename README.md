@@ -97,9 +97,9 @@ a web UI, and an optional desktop window.
   delivered, questions still waiting). Messages sent meanwhile wait for the resume.
 - Plan usage in the side panel (5-hour window and week). Click it for gauges: tokens per minute, tokens written,
   share of the 5-hour window left, and its pace ("holds until the reset" or "empty at 16:40").
-- Operations plan, beside the plan usage: it appears when you use `/finish`. The flagship writes the main steps and updates
+- Operations plan, beside the plan usage: it appears when you use `/night-watch`. The flagship writes the main steps and updates
   them; each shows its operation (click to open it) and its state, with the progress of the whole. It stays until you
-  dismiss it, and the next `/finish` replaces it.
+  dismiss it, and the next `/night-watch` replaces it.
 - Ships see the same plan usage, so you can tell the flagship to stay under a given share.
 - Token economy: ships load only the fleet hub MCP server; each keeps one session per operation (prompt cache);
   long histories are compacted automatically; cheap models for cheap roles. Messages between ships are not limited: they

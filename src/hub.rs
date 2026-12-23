@@ -118,10 +118,10 @@ fn tools(flagship: bool) -> Value {
          "inputSchema": s(json!({"tool_name": {"type": "string"}, "input": {"type": "object"}}), &["tool_name"])}
     ]);
     if let Some(v) = all.as_array_mut().filter(|_| flagship) {
-        v.push(json!({"name": "finish_plan", "description": "After /finish: write the Admiral's plan (steps), or change one step (step, state).",
+        v.push(json!({"name": "night_watch_plan", "description": "After /night-watch: write the Admiral's plan (steps), or change one step (step, state).",
             "inputSchema": s(json!({"steps": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "operation": {"type": "string"},
                                         "state": {"type": "string"}, "why": {"type": "string"}}, "required": ["text"]}},
-                                    "step": {"type": "integer"}, "state": {"type": "string", "enum": crate::finish::STATES}, "why": {"type": "string"}}), &[])}));
+                                    "step": {"type": "integer"}, "state": {"type": "string", "enum": crate::night_watch::STATES}, "why": {"type": "string"}}), &[])}));
     }
     all
 }
@@ -140,7 +140,7 @@ fn missing(tool: &str, args: &Value) -> Option<String> {
 pub fn run(ship: i64, op: i64) {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
-    let flagship = std::env::var(crate::finish::FLAGSHIP_ENV).is_ok_and(|v| v == "1");
+    let flagship = std::env::var(crate::night_watch::FLAGSHIP_ENV).is_ok_and(|v| v == "1");
     for line in stdin.lock().lines().map_while(Result::ok) {
         let Ok(req) = serde_json::from_str::<Value>(&line) else { continue };
         let Some(id) = req.get("id").cloned() else { continue }; // notifications need no reply

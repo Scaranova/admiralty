@@ -21,7 +21,7 @@ h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2
 /* The panel unfolds and pushes the lists down. */
 #upanel,#fpanel{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}.box2.open #upanel,.box2.open #fpanel{grid-template-rows:1fr}
 #upanel>div,#fpanel>div{overflow:hidden;min-height:0;visibility:hidden;transition:visibility .3s}.box2.open #upanel>div,.box2.open #fpanel>div{visibility:visible}
-/* The operations plan, after /finish. */
+/* The operations plan, after /night-watch. */
 #fnow .cur{color:var(--ink2);overflow-wrap:anywhere}#fnow .cur b{color:var(--ink);font-weight:400}#finplan.open #fnow .cur:not(.end){display:none}
 .fs{display:grid;grid-template-columns:16px minmax(0,1fr);width:100%;margin:0;padding:5px 2px;background:none;border:0;border-top:1px solid var(--line);border-radius:0;color:var(--ink);font:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
 .fs:hover:enabled{background:var(--line)}.fs:disabled{cursor:default;opacity:1}
@@ -306,7 +306,7 @@ async function load(){const d=await api('/api/snapshot')
   S.service=d.service||{};S.thinks={};(d.thinks||[]).forEach(x=>S.thinks[`${x.ship}:${x.op}`]=x.think);S.models={};(d.models||[]).forEach(x=>S.models[`${x.ship}:${x.op}`]=x.model);S.briefs=d.briefs||{};d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
   if(!$('wd').value)$('wd').value=d.home;S.shells={};(d.shells||[]).forEach(x=>S.shells[`${x.ship}:${x.op}`]=x.shells)
   const k=d.tokens||{};S.tok=k.recent||[];S.total=k.totals||{};S.plan=k.plan||[]
-  paused(d.paused);usage(d.usage);S.ready=true;S.fin=d.finish_plan;finPlan();gauges();side();stage()
+  paused(d.paused);usage(d.usage);S.ready=true;S.fin=d.night_watch_plan;finPlan();gauges();side();stage()
   if(EMBED&&S.cur&&!op())gone()}  // deleted elsewhere: no composer whose sends would fail
 function paused(at){$('paused').hidden=!at;if(at)$('paused').firstChild.textContent=`⏸ Fleet paused since ${new Date(at).toLocaleString([],{dateStyle:'short',timeStyle:'short'})}. Your messages wait until you resume.`}
 function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)return
@@ -315,7 +315,7 @@ function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)retur
     return `<div class="row"><span>${l}</span><span>${p} % <i>· resets in ${left(x.resetsAt)}</i></span></div><div class="bar"><b style="width:${Math.min(100,p)}%;background:${c}"></b></div>`}
   $('ubars').innerHTML=row('five_hour','5-hour window')+row('seven_day','Week')
   $('uat').textContent=new Date(u.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}
-// ---- The operations plan: what the flagship set herself after /finish. All its text comes from ships.
+// ---- The operations plan: what the flagship set herself after /night-watch. All its text comes from ships.
 const FIN={waiting:['○','#93a0b8'],'in progress':['▶','#f0b232'],done:['✓','#2ecc71'],blocked:['■','#ff7b6b']}
 function finPlan(){const p=S.fin;$('finplan').hidden=!p;if(!p)return
   const v=p.steps,n=v.filter(s=>s.state==='done').length,all=v.length>0&&n===v.length
@@ -685,8 +685,8 @@ $('ftog').onclick=$('fnow').onclick=togglePlan
 $('ftog').onkeydown=e=>{if(e.target===$('ftog')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();togglePlan()}}
 $('fsteps').onclick=e=>{const b=e.target.closest('[data-to]');if(b&&S.ops.some(o=>o.id===+b.dataset.to))open(+b.dataset.to)}
 $('fx').onclick=e=>{e.stopPropagation();const p=S.fin;if(!p)return
-  if(!(p.steps.length&&p.steps.every(s=>s.state==='done'))&&!confirm('The plan is not finished. Dismiss it? The ships go on; only the panel goes, until your next /finish.'))return
-  api('/api/finish-plan/dismiss',{at:p.at})}
+  if(!(p.steps.length&&p.steps.every(s=>s.state==='done'))&&!confirm('The plan is not finished. Dismiss it? The ships go on; only the panel goes, until your next /night-watch.'))return
+  api('/api/night-watch-plan/dismiss',{at:p.at})}
 $('utog').onkeydown=e=>{if(e.target===$('utog')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggle()}}
 $('paused').querySelector('button').onclick=async e=>{const b=e.target;b.disabled=true
   try{const r=await api('/api/operations',{text:'/resume',workdir:$('wd').value,dm:null});if(r.notice)notice(r.notice,r.ok===false)}finally{b.disabled=false}}
@@ -776,7 +776,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
   ws.onmessage=e=>{const v=JSON.parse(e.data)
     if(v.kind==='operations')return load()
     if(v.kind==='paused')return paused(v.at)
-    if(v.kind==='finish_plan'){S.fin=v.plan;return finPlan()}
+    if(v.kind==='night_watch_plan'){S.fin=v.plan;return finPlan()}
     if(v.kind==='usage'){const w=v.usage.info?.unifiedWindows?.five_hour;if(w)(S.plan??=[]).push([v.usage.at,w.resetsAt,w.utilization]);usage(v.usage);return gauges()}
     if(v.kind==='tokens'){(S.tok??=[]).push(v);const t=(S.total??={})[v.ship]??=[0,0,0,0];v.n.forEach((x,i)=>t[i]+=x);return gauges()}
     if(v.kind==='shells'){(S.shells??={})[`${v.ship}:${v.op}`]=v.shells;if(v.op===S.cur)stage();return}
