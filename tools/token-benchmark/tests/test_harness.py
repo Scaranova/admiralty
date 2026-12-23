@@ -65,6 +65,7 @@ PLANS = {
     "A2": ("2", "plain"), "B2": ("2", "before"), "A5": ("5", "plain"), "B5": ("5", "before"), "B1": ("1", "before"), "A6": ("6", "plain"),
     "B3auto": ("3", "before", "", "--auto"), "P1": ("p1", "before"), "P2": ("p2", "before"), "P3": ("p3", "before"),
     "Bswitch": ("1", "after", "", "--build", "after=3e5c143,ADMIRALTY_TEST_SWITCH=1"),
+    "C2": ("2", "after"), "Cp1": ("p1", "after"),       # the after build of builds.json, with its switches
     "Aask": ("1", "plain", "ask"), "Bask": ("1", "before", "ask"),
     "Ahang": ("1", "plain", "hang", "--minutes", "0.1"), "Bhang": ("1", "before", "hang", "--minutes", "0.1"),
     "Aspend": ("1", "plain", "spend"), "Bspend": ("1", "before", "spend"), "Aerror": ("1", "plain", "error"), "Berror": ("1", "before", "error"),
@@ -229,6 +230,26 @@ class Runs(unittest.TestCase):
         record, folder = self.good("Bswitch")
         self.assertEqual((record["build"]["label"], record["build"]["switches"]), ("after 3e5c143 +TEST_SWITCH", {"ADMIRALTY_TEST_SWITCH": "1"}))
         self.assertEqual(record["build"]["commit"], self.run_of("B1")[0]["build"]["commit"])
+
+    def test_the_switches_reach_the_after_build_and_no_other(self):
+        given = json.loads((HERE.parent / "builds.json").read_text())["after"]["switches"]
+        self.assertEqual(sorted(given), sorted(k for k in shim.SWITCHES if k.startswith("ADMIRALTY_")))
+        for name in ("A2", "B2"):
+            self.assertEqual([p["switch_env"] for p in measure.processes(self.run_of(name)[1]) if p["switch_env"]], [])
+        record, folder = self.good("C2")
+        self.assertEqual(record["build"]["switches"], given)
+        for proc in measure.processes(folder):
+            ttl = {"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"} if proc["kind"] == "ship" else {}
+            self.assertEqual(proc["switch_env"], given | ttl, proc["kind"])
+            if proc["kind"] == "ship":
+                self.assertIn("--tools", proc["asked"])
+
+    def test_a_verdict_in_one_line_counts_as_supervision(self):
+        record, folder = self.good("Cp1")
+        flagship = next(p for p in measure.processes(folder) if p["ship"] == 1)
+        self.assertIn("GRANT ", " ".join(t for _, t in flagship["texts"]))
+        self.assertEqual(record["purposes"]["supervision"]["calls"], 1)
+        self.assertEqual(record["mechanisms"]["permission"], 1)
 
     def test_nothing_reaches_the_live_instance(self):
         self.assertEqual(self.listing(), self.live)

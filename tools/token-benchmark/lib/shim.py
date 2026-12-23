@@ -26,6 +26,9 @@ sys.path.insert(0, str(HERE))
 import confine
 
 SWITCH = re.compile(r"^/(model|effort) \S+$")
+# What the daemon under test was given: noted for each process, to show which build had which switches.
+SWITCHES = ("ADMIRALTY_NAMED_NO_START", "ADMIRALTY_SHORT_TOOLS", "ADMIRALTY_ONE_CALL_VERDICT", "ADMIRALTY_COMPACT_ON_ORDER_END",
+            "ADMIRALTY_CACHE_5M", "CLAUDE_CODE_PROMPT_CACHE_TTL")
 
 
 def kind_of(args: list[str], env) -> str:
@@ -108,7 +111,8 @@ def main() -> int:
     folder.mkdir(parents=True)
     crew = os.environ.get("ADMIRALTY_CREW", "").split("/")
     meta = {"proc": number, "kind": kind, "ship": int(crew[1]) if len(crew) == 3 else None, "args": args, "asked": sys.argv[1:],
-            "cwd": os.getcwd(), "start": time.time(), "end": None, "exit": None, "switches": 0}
+            "cwd": os.getcwd(), "start": time.time(), "end": None, "exit": None, "switches": 0,
+            "switch_env": {k: os.environ[k] for k in SWITCHES if k in os.environ}}
     if "--settings" in sys.argv[1:]:
         meta["note"] = "came with --settings of its own"
 

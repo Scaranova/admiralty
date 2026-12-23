@@ -163,8 +163,11 @@ def session(text):
 def flagship(text):
     if "Permission request" in text:
         number = int(text.split("Permission request ")[1].split()[0])
-        say("Granted.")
-        assert hub("answer_permission", id=number, allow=True).get("ok")
+        if f"GRANT {number}" in text:           # ADMIRALTY_ONE_CALL_VERDICT: the line is the answer
+            say(f"GRANT {number}")
+        else:
+            say("Granted.")
+            assert hub("answer_permission", id=number, allow=True).get("ok")
     elif "Report:" in text:
         if PLAN["probe"] == "switch" and "step 1 is done" in text:
             hub("send_message", to="Yamato", text="Go on with step 2.")
