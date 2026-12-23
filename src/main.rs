@@ -263,7 +263,7 @@ pub fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str)
             app.post(op, "system", "text", &format!("@{caller} calls in @{} ({}) as reinforcement.", to.name, to.class.to_lowercase())).await;
         }
         // A newcomer gets the situation instead of the whole history; the others, what was said since their last message.
-        let mut text = context::for_delivery(&app, &to, &o, joined, &from, &text).await? + &text;
+        let mut text = agent::with_context(&context::for_delivery(&app, &to, &o, joined, &from, &text).await?, &from, &text);
         if from != "Admiral" { text += &app.count_talk(op).await; }
         agent::send(app, to, op, &from, &text).await
     })

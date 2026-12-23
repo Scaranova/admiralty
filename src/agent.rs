@@ -125,8 +125,7 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
     if app.queued(ship.id, op, from, text).await? { return Ok(()); }
     // A report is an answer, not an order: answering it back would start a ping-pong.
     let reply_to = reply_target(from, text);
-    // "!" in front: the Admiral breaks into her turn now (to stop or redirect her); anything else waits for its end.
-    let (urgent, text) = match text.strip_prefix('!') { Some(t) if from == "Admiral" => (true, t.trim_start()), _ => (false, text) };
+    let (urgent, text) = match breaks_in(from, text) { Some(t) => (true, t), None => (false, text) };
     let line = format!("[{from}] {text}");
     if !urgent && app.busy.lock().unwrap().contains(&(ship.id, op)) {
         let n = { let mut i = app.inbox.lock().unwrap(); let v = i.entry((ship.id, op)).or_default(); v.push((reply_to.to_string(), line.clone())); v.len() };
@@ -141,6 +140,14 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
     if from == "Admiral" { app.asked.lock().unwrap().remove(&(ship.id, op)); }
     app.orders.lock().unwrap().entry((ship.id, op)).or_default().push(line);
     Ok(())
+}
+
+/// "!" in front: the Admiral breaks into her turn now (to stop or redirect her); anything else waits for its end.
+fn breaks_in<'a>(from: &str, text: &'a str) -> Option<&'a str> { text.strip_prefix('!').filter(|_| from == "Admiral").map(str::trim_start) }
+
+/// The message behind its context, with the Admiral's "!" still in front of all.
+pub fn with_context(context: &str, from: &str, text: &str) -> String {
+    match breaks_in(from, text) { Some(t) => format!("!{context}{t}"), None => format!("{context}{text}") }
 }
 
 /// Who gets her last words of the turn as a report: the sender, except for a report (answering it back
@@ -577,7 +584,7 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
 
 #[cfg(test)]
 mod tests {
-    use super::{at_least, authors, judges, next_model, open_orders, reply_target, Authors};
+    use super::{at_least, authors, breaks_in, judges, next_model, open_orders, reply_target, with_context, Authors};
 
     #[test]
     fn the_model_is_that_of_the_work_she_is_on() {
@@ -622,6 +629,16 @@ mod tests {
         assert_eq!(at_least("opus".into(), "sonnet"), "opus");
         assert_eq!(at_least("claude-haiku-5-5".into(), "claude-sonnet-5-6"), "claude-sonnet-5-6");
         assert_eq!(at_least("something".into(), "opus"), "opus");
+    }
+
+    #[test]
+    fn the_admiral_breaks_in_whatever_was_said_before() {
+        let context = "(For information, no order to you:\n[Atago] ok)\n";
+        let t = with_context(context, "Admiral", "! stop");
+        assert_eq!(breaks_in("Admiral", &t), Some(format!("{context}stop").as_str()));
+        assert_eq!(breaks_in("Admiral", &with_context(context, "Admiral", "go on!")), None);
+        assert_eq!(with_context(context, "Atago", "!x"), format!("{context}!x"));
+        assert_eq!(breaks_in("Atago", "!x"), None);
     }
 
     #[test]

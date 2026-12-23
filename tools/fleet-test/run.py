@@ -120,6 +120,12 @@ def model_is_kept(f):
     f.tell("Mutsu", "complete_task", {"id": 1})
     f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "thanks"})
     assert models()[4:] == ["opus", "sonnet"], models()
+    # An order that waits for the end of her turn keeps its effort when the Admiral breaks in before it.
+    f.order("@Mutsu work", ["sleep", 1.5])
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "look", "effort": "light"}, idle=False)
+    f.order("!@Mutsu quick")
+    f.idle()
+    assert models()[6:] == ["haiku"] and "quick" in f.got("Mutsu")[-3] and "look" in f.got("Mutsu")[-1], f.got("Mutsu")
 
 
 def a_light_model_does_not_judge(f):
