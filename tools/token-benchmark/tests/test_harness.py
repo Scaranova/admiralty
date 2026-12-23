@@ -1,18 +1,23 @@
 """The harness end to end with the fake claude: side B goes through the real Admiralty daemon. No tokens are spent."""
 
+import argparse
 import concurrent.futures
+import contextlib
+import io
 import json
 import os
 import re
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import urllib.request
 from pathlib import Path
 
@@ -34,9 +39,11 @@ def go(key, side, behaviour="", *more):
     """One run in a root of its own: (exit code, record, results folder, output)."""
     root = Path(tempfile.mkdtemp(prefix="tb-test-"))
     case = fixture.cases()[key]
-    work = any((case["dir"] / "solution" / n).exists() for n in ("files", "edits.json"))
+    solution = fixture.part(case, "solution")
+    work = any((solution / n).exists() for n in ("files", "edits.json"))
     behaviour = behaviour or ""
-    (root / "plan.json").write_text(json.dumps({"case": str(case["dir"]), "answers": fixture.solution_answers(case), "behaviour": behaviour, "work": work, "probe": case.get("probe")}))
+    (root / "plan.json").write_text(json.dumps({"solution": str(solution), "answers": fixture.solution_answers(case), "behaviour": behaviour, "work": work, "probe": case.get("probe"),
+                                                **({"ships": case["ships"], "effort": "deep"} if "ships" in case else {})}))
     if side != "plain":
         (root / "build").symlink_to(REAL_ROOT / "build")
     if behaviour == "stuck":
@@ -66,6 +73,7 @@ PLANS = {
     "B3auto": ("3", "before", "", "--auto"), "P1": ("p1", "before"), "P2": ("p2", "before"), "P3": ("p3", "before"),
     "Bswitch": ("1", "after", "", "--build", "after=3e5c143,ADMIRALTY_TEST_SWITCH=1"),
     "C2": ("2", "after"), "Cp1": ("p1", "after"),       # the after build of builds.json, with its switches
+    "CF3": ("F3", "after"), "AF3": ("F3", "plain"), "CF4": ("F4", "after", "", "--stage", "pilot"),
     "Aask": ("1", "plain", "ask"), "Bask": ("1", "before", "ask"),
     "Ahang": ("1", "plain", "hang", "--minutes", "0.1"), "Bhang": ("1", "before", "hang", "--minutes", "0.1"),
     "Aspend": ("1", "plain", "spend"), "Bspend": ("1", "before", "spend"), "Aerror": ("1", "plain", "error"), "Berror": ("1", "before", "error"),
@@ -232,8 +240,9 @@ class Runs(unittest.TestCase):
         self.assertEqual(record["build"]["commit"], self.run_of("B1")[0]["build"]["commit"])
 
     def test_the_switches_reach_the_after_build_and_no_other(self):
-        given = json.loads((HERE.parent / "builds.json").read_text())["after"]["switches"]
-        self.assertEqual(sorted(given), sorted(k for k in shim.SWITCHES if k.startswith("ADMIRALTY_")))
+        known = json.loads((HERE.parent / "builds.json").read_text())
+        given = known["after"]["switches"]
+        self.assertEqual(known["poc"]["switches"], given | {"ADMIRALTY_LADDER": "1"})      # the only difference between the two
         for name in ("A2", "B2"):
             self.assertEqual([p["switch_env"] for p in measure.processes(self.run_of(name)[1]) if p["switch_env"]], [])
         record, folder = self.good("C2")
@@ -243,6 +252,35 @@ class Runs(unittest.TestCase):
             self.assertEqual(proc["switch_env"], given | ttl, proc["kind"])
             if proc["kind"] == "ship":
                 self.assertIn("--tools", proc["asked"])
+
+    def test_every_variable_of_the_daemon_is_noted_without_its_key(self):
+        seen = shim.variables({"ADMIRALTY_LADDER": "1", "ADMIRALTY_OP_BUDGET_USD": "5", "ADMIRALTY_CREW": "7/4/1", "ADMIRALTY_HUB_KEY": "secret", "HOME": "/x", "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"})
+        self.assertEqual(seen, {"switch_env": {"ADMIRALTY_LADDER": "1", "ADMIRALTY_OP_BUDGET_USD": "5", "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"},
+                                "own_env": {"ADMIRALTY_CREW": "7/4/1", "ADMIRALTY_HUB_KEY": "(set)"}})
+
+    def test_an_order_is_followed_from_its_rating_to_what_it_cost(self):
+        record, folder = self.good("CF3")
+        self.assertEqual((record["setting"]["model"], record["series"], record["orders_min"], record["orders_met"], record["flagship_edits"]), ("free choice", "flex", 1, True, 0))
+        self.assertEqual((record["fleet"]["Nagato"], record["fleet"]["Mutsu"], record["fleet"]["Yukikaze"]), ("opus", "sonnet", "haiku"))
+        self.assertEqual((record["score"][0], record["window_used"]), (record["score"][1], 10))
+        self.assertEqual(set(record["setting"]["user"]), {"model", "effortLevel"})
+        [order] = record["orders"]
+        self.assertEqual([order[k] for k in ("ship", "own", "author", "status", "effort", "think", "climbs", "sent_back", "raised_by_message")],
+                         ["Mutsu", "sonnet", "Nagato", "done", "deep", "low", [], 0, 0])
+        # As 1.1.0 does: a deep order of a Sonnet ship is worked on Opus.
+        self.assertEqual((order["started_on"], list(order["models"])), ("claude-opus-5-6", ["claude-opus-5-6"]))
+        self.assertGreater(order["total"]["calls"], 0)
+        self.assertLess(order["total"]["usd"], record["total"]["usd"])
+
+    def test_a_plain_session_gets_the_work_without_the_orders(self):
+        record, folder = self.good("AF3")
+        [session] = measure.processes(folder)
+        self.assertEqual([t["text"] for t in session["turns"]], fixture.cases()["F3"]["plain_turns"])
+        self.assertEqual((record["orders_min"], record["fleet"]), (None, None))
+
+    def test_a_run_without_orders_has_not_met_what_its_case_is_for(self):
+        record, _ = self.good("CF4")
+        self.assertEqual((record["orders"], record["orders_met"], record["score"], record["setting"]["stage"]), ([], False, [9, 9], "pilot"))
 
     def test_a_verdict_in_one_line_counts_as_supervision(self):
         record, folder = self.good("Cp1")
@@ -279,7 +317,7 @@ class Suite(unittest.TestCase):
 
     def suite(self, *more, sides="plain,before,before-auto", behaviour="", window=10):
         case = fixture.cases()["1"]
-        (self.root / "plan.json").write_text(json.dumps({"case": str(case["dir"]), "answers": fixture.solution_answers(case), "behaviour": behaviour,
+        (self.root / "plan.json").write_text(json.dumps({"answers": fixture.solution_answers(case), "behaviour": behaviour,
                                                          "work": False, "probe": None, "window": window}))
         done = subprocess.run([sys.executable, str(HERE.parent / "tb.py"), "suite", "--cases", "1", "--sides", sides, "--claude", str(HERE / "fake_claude.py"),
                                "--quiet", "1", *more], env=os.environ | {"TB_ROOT": str(self.root), "FAKE_PLAN": str(self.root / "plan.json")},
@@ -335,7 +373,7 @@ class Suite(unittest.TestCase):
         self.assertEqual(len(self.records()), 2)
 
     def test_a_harness_killed_outright_leaves_a_record_and_no_process(self):
-        (self.root / "plan.json").write_text(json.dumps({"case": str(fixture.cases()["1"]["dir"]), "answers": [""], "behaviour": "spend", "work": False, "probe": None}))
+        (self.root / "plan.json").write_text(json.dumps({"answers": [""], "behaviour": "spend", "work": False, "probe": None}))
         run = lambda side: subprocess.Popen([sys.executable, str(HERE.parent / "tb.py"), "run", "1", side, "--claude", str(HERE / "fake_claude.py"), "--usd", "100"],
                                             env=os.environ | {"TB_ROOT": str(self.root), "FAKE_PLAN": str(self.root / "plan.json")}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for side, sign, reason in (("before", signal.SIGKILL, tb.KILLED), ("plain", signal.SIGTERM, "stopped by hand")):
@@ -358,7 +396,7 @@ class Suite(unittest.TestCase):
     def test_a_fault_of_the_harness_leaves_a_record_and_stops_the_suite(self):
         blamed = "import sys; sys.path.insert(0, %r); sys.path.insert(0, %r); import tb, sides, fixture\n" % (str(HERE.parent), str(HERE.parent / "lib"))
         for number, fault in enumerate(("sides.Plain.turn = lambda *_: {}['x']", "fixture.confined_check = lambda *_: 1 / 0", "fixture.make = lambda *_: 1 / 0"), 1):
-            (self.root / "plan.json").write_text(json.dumps({"case": str(fixture.cases()["1"]["dir"]), "answers": ["x"], "behaviour": "", "work": False, "probe": None}))
+            (self.root / "plan.json").write_text(json.dumps({"answers": ["x"], "behaviour": "", "work": False, "probe": None}))
             done = subprocess.run([sys.executable, "-c", blamed + fault + "\nsys.argv[0] = 'tb.py'; sys.exit(tb.main())", "suite", "--cases", "1", "--sides", "plain", "--runs", "3",
                                    "--claude", str(HERE / "fake_claude.py"), "--quiet", "1", "--yes"],
                                   env=os.environ | {"TB_ROOT": str(self.root), "FAKE_PLAN": str(self.root / "plan.json")}, capture_output=True, text=True, timeout=60)
@@ -439,6 +477,82 @@ class Tables(unittest.TestCase):
         self.assertNotIn("price differs", tb.tables([self.record("plain", 1.0)]))
 
 
+    def ordered(self, side, usd, number, **more):
+        """A run of a case with one order: worked on Opus before, on Sonnet with one climb after."""
+        tokens = lambda spent: {**dict.fromkeys(measure.TOKENS, 10), "calls": 3, "usd": spent}
+        models = {"claude-opus-5-6": tokens(usd)} if side == "after" else {"claude-sonnet-5-6": tokens(usd * 0.75), "claude-opus-5-6": tokens(usd * 0.25)}
+        change = {"from": "claude-sonnet-5-6", "to": "claude-opus-5-6", "up": True, "written": 60000, "usd": 0.3}
+        order = {"id": 1, "ship": "Mutsu", "own": "sonnet", "author": "Nagato", "status": "done", "effort": "deep", "think": "high", "seconds": 50.0, "started_on": "", "total": tokens(usd),
+                 "models": models, "efforts": ["claude-opus-5-6 high"], "changes": [] if side == "after" else [change], "escalations": 0, "raised_by_message": 0, "sent_back": 0,
+                 "climbs": [] if side == "after" else [{"from": "sonnet", "to": "opus", "trigger": "escalate"}]}
+        return self.record(side, usd, id=f"{number}-{side}", case="F3-bug", series="flex", orders_min=1, orders_met=True, orders=[order], models=models, score=[8, 8],
+                           fleet={"Nagato": "opus", "Mutsu": "sonnet"}, **more)
+
+    def campaign(self):
+        return [self.ordered(side, usd, number) for number, prices in enumerate(((2.0, 1.0), (2.2, 1.2), (2.1, 2.3)), 1) for side, usd in zip(("after", "poc"), prices)]
+
+    def test_two_builds_are_held_against_each_other_pair_by_pair(self):
+        text = tb.tables(self.campaign())
+        self.assertIn("| sum of the medians | 3 | 2.100 | 1.200 | -42.9 % | 2 (sign test, p = 0.500) | 60 | 60 | +0.0 % |", text)
+        self.assertIn("| Share of USD on Opus and Fable | 100.0 % | 25.0 % |", text)
+        self.assertIn("| Climbs by trigger | 0 | escalate 3 |", text)
+        self.assertIn("| Score, of 8 | 8 (8-8) | 8 (8-8) |", text)
+        self.assertIn("| 1-poc | 1 | Mutsu (sonnet) | deep | high | sonnet-5-6 3 calls 0.750, opus-5-6 3 calls 0.250 | opus-5-6 high | sonnet-5-6 ↑ opus-5-6 | "
+                      "sonnet to opus (escalate) | 60,000 | 0.300 | 0 | 0 | 50 | 1.000 |", text)
+
+    def test_a_run_that_did_not_hand_out_its_orders_is_counted_and_in_no_median(self):
+        text = tb.tables([*self.campaign(), self.ordered("poc", 99.0, 4) | {"orders_met": False}, self.ordered("after", 2.1, 4)])
+        self.assertIn("| Mechanism met (1 orders done by other ships) | 4/4 | 3/4 |", text)
+        self.assertIn("| USD | 2.100 (2.000-2.200) | 1.200 (1.000-2.300) |", text)
+        self.assertIn("| sum of the medians | 3 |", text)
+
+    def test_runs_of_ships_with_other_models_are_not_compared(self):
+        self.assertNotIn("are not compared", tb.tables(self.campaign()))
+        text = tb.tables([*self.campaign(), self.ordered("poc", 99.0, 4) | {"fleet": {"Nagato": "opus", "Mutsu": "opus"}}])
+        self.assertIn("those that differ are not compared", text)
+        self.assertIn("| USD | 2.100 (2.000-2.200) | 1.200 (1.000-2.300) |", text)
+
+    def test_the_judge_gets_codes_and_the_key_stays_outside(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runs = [r | {"setting": r["setting"] | {"stage": ""}} for r in self.campaign()]
+            for r in runs:
+                results = root / "results" / r["id"]
+                results.mkdir(parents=True)
+                (results / "run.json").write_text(json.dumps(r))
+                (results / "result.patch").write_text(f"+ in /work/stockroom-{r['id']}\n")
+                with sqlite3.connect(results / "bench.db") as db:
+                    db.execute("CREATE TABLE ships(id INTEGER, name TEXT)")
+                    db.execute("CREATE TABLE messages(id INTEGER, author TEXT, kind TEXT, body TEXT)")
+                    db.execute("INSERT INTO ships VALUES(1, 'Nagato')")
+                    db.executemany("INSERT INTO messages VALUES(?, ?, 'text', ?)", [(1, "1", "Order given."), (2, "1", "All done; Mutsu was moved to claude-opus-5-6 by escalate."),
+                                                                                  (3, "1", "→ @Mutsu: rest"), (4, "4", "Ready.")])
+                db.close()
+            options = argparse.Namespace(sides="after,poc", stage="", folder=str(root / "judge"), key=str(root / "key.json"))
+            with unittest.mock.patch.object(tb, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
+                tb.blind(options)
+                with self.assertRaisesRegex(SystemExit, "there already"):
+                    tb.blind(options)
+                with self.assertRaisesRegex(SystemExit, "outside the folder"):
+                    tb.blind(argparse.Namespace(**vars(options) | {"folder": str(root / "x"), "key": str(root / "x/key.json")}))
+            key, pairs = json.loads((root / "key.json").read_text()), json.loads((root / "judge/pairs.json").read_text())
+            self.assertEqual(sorted(k["run"] for k in key.values()), sorted(r["id"] for r in runs))
+            self.assertEqual((len(pairs), {len({key[p["first"]]["side"], key[p["second"]]["side"]}) for p in pairs}), (6, {2}))
+            places = [(p["first"], p["second"]) for p in pairs]
+            self.assertTrue(all((b, a) in places for a, b in places))       # each pair twice, once each way round
+            self.assertEqual({p["task"] for p in pairs}, {fixture.cases()["F3"]["turns"][0]})
+            shown = "".join(p.read_text() for code in key for p in (root / "judge" / code).iterdir())
+            self.assertIsNone(re.search(r"after|poc|opus|\d-", shown), shown)
+            self.assertIn("All done; Mutsu was moved to MODEL by escalate.", shown)
+            self.assertEqual({tuple(k["telling_words"]) for k in key.values()}, {("escalate",)})
+
+    def test_the_stages_of_a_campaign_are_not_put_together(self):
+        pilot = self.ordered("poc", 99.0, 4)
+        text = tb.tables([*self.campaign(), pilot | {"setting": pilot["setting"] | {"stage": "pilot"}}])
+        self.assertIn(", stage pilot\n", text)
+        self.assertIn("| USD | 2.100 (2.000-2.200) | 1.200 (1.000-2.300) |", text)
+
+
 class Counting(unittest.TestCase):
     def test_which_models_are_planned(self):
         pinned, free = ({"pin": pin, "models": tb.MODELS} for pin in ({"model": "claude-opus-5-6", "effort": "medium"}, None))
@@ -449,6 +563,54 @@ class Counting(unittest.TestCase):
                 ("claude-sonnet-5-6", "sdk", "one-shot", pinned, True), ("claude-sonnet-5-6", "sdk", "one-shot", free, False),
                 ("claude-opus-5-5", "sdk", "ship", free, True)):
             self.assertEqual(measure.unplanned({"model": model, "source": source}, kind, plan), bad, (model, source, kind))
+
+    SHIPS = [(1, "Nagato", "opus"), (4, "Mutsu", "sonnet"), (7, "Yukikaze", "haiku")]
+
+    def followed(self, turns, calls, tasks, system, tools=(), model="claude-sonnet-5-6"):
+        """measure.orders on a made-up session of Mutsu's; times in seconds."""
+        stamp = lambda s: f"1970-01-01T00:{s // 60:02}:{s % 60:02}Z"
+        calls = [dict.fromkeys(measure.TOKENS, 0) | {"proc": "m", "at": stamp(at), "model": name, "effort": "high", "write_5m": written, "output": 1000, "source": "sdk"}
+                 for at, name, written in calls]
+        for call in calls:
+            call["usd"] = measure.price(call)
+        mutsu = {"proc": "m", "kind": "ship", "ship": 4, "start": 0.0, "args": ["--model", model], "texts": [], "turns": [{"at": at, "text": text} for at, text in turns], "tools": {}}
+        nagato = {"proc": "n", "kind": "ship", "ship": 1, "start": 0.0, "args": ["--model", "claude-opus-5-6"], "texts": [], "turns": [],
+                  "tools": {str(n): {"at": at, "name": name, "input": given} for n, (at, name, given) in enumerate(tools)}}
+        measure.name_purposes([mutsu, nagato])
+        return measure.orders([mutsu, nagato], calls, [{"assignee": "@Mutsu", "author": "Nagato", "status": "done", "think": "high", "effort": "deep"} | t for t in tasks],
+                              [{"author": "system", "at": at * 1000, "body": body} for at, body in system], self.SHIPS)
+
+    def test_a_climb_is_followed_with_the_price_of_the_change(self):
+        [order] = self.followed(
+            [(10, "[Nagato] Order 4 for you: fix it"), (30, "/model claude-opus-5-6"), (31, "[Nagato] Order 4 goes on, on a stronger model."), (60, "[Yahagi] Report: full review of your branch.\nRAS"),
+             (70, "[Nagato] The totals are still wrong.")],
+            [(20, "claude-sonnet-5-6", 0), (40, "claude-opus-5-6", 100_000), (52, "claude-opus-5-6", 0), (65, "claude-opus-5-6", 0)], [{"id": 4}],
+            [(29, "⬆ @Mutsu climbs from sonnet to opus for order 4 (escalate): the test still fails"), (50, "✅ Order 4 done by @Mutsu. ok")],
+            [(28, "send_message", {"to": "Mutsu", "effort": "deep"}), (28, "send_message", {"to": "Mutsu"}), (55, "send_message", {"to": "Mutsu", "effort": "deep"})])
+        self.assertEqual(order["climbs"], [{"from": "sonnet", "to": "opus", "trigger": "escalate"}])
+        self.assertEqual(order["changes"], [{"from": "claude-sonnet-5-6", "to": "claude-opus-5-6", "up": True, "written": 100_000, "usd": 0.5}])
+        # The closing words of the turn in which she closed it are the order's; what she did about the review's report is not.
+        self.assertEqual({m: v["calls"] for m, v in order["models"].items()}, {"claude-sonnet-5-6": 1, "claude-opus-5-6": 2})
+        self.assertEqual((order["started_on"], order["seconds"], order["raised_by_message"], order["sent_back"]), ("claude-sonnet-5-6", 40, 1, 1))
+
+    def test_calls_go_to_the_oldest_open_order(self):
+        first, second, idle = self.followed(
+            [(10, "2 messages reached you during your last turn. Handle EVERY one of them:\n\n1. [Nagato] Order 1 for you: a\n\n2. [Nagato] Order 2 assigned to you (its prerequisites are done): b"), (50, "[Admiral] What is new?")],
+            [(12, "claude-haiku-5-5", 0), (22, "claude-haiku-5-5", 0), (24, "claude-haiku-5-5", 0), (55, "claude-haiku-5-5", 0)], [{"id": 1}, {"id": 2}, {"id": 3, "assignee": "", "status": "open"}],
+            [(20, "✅ Order 1 done by @Mutsu. ok"), (30, "✅ Order 2 done by @Mutsu. ok")], model="claude-haiku-5-5")
+        self.assertEqual([o["total"]["calls"] for o in (first, second, idle)], [1, 2, 0])
+        self.assertEqual((first["changes"], idle["ship"], idle["seconds"]), ([], "", None))
+
+    def test_a_session_that_looks_at_the_checks_is_found_out(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "procs/1/stdout.log"
+            log.parent.mkdir(parents=True)
+            use = lambda **given: json.dumps({"at": 1.0, "line": {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "x", "name": "Bash", "input": given}]}}}) + "\n"
+            places = ["token-benchmark", re.escape("/r/work") + "/(?!me)"]
+            log.write_text(use(command="python3 -m unittest; ls /r/work/me/home"))
+            self.assertEqual(measure.strayed(Path(folder), places), [])
+            log.write_text(use(command="ls /r/work/other") + use(command="cat ~/x/token-benchmark/README.md"))
+            self.assertEqual(measure.strayed(Path(folder), places), ["Bash names /r/work/", "Bash names token-benchmark"])
 
     def test_a_batch_of_messages_is_divided(self):
         request = "[Yamato] Permission request 7 from @Yamato: `rm x`\nWhy it is asked: runs rm\nTool: Bash\nInput: {}\nYou answer it"

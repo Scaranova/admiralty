@@ -1,0 +1,12 @@
+[
+ {
+  "file": "stockroom/backorders.py",
+  "old": "        if not held.isdisjoint(wanted):\n            continue\n        if inventory.missing(store, wanted):\n            # What is there of its products stays there for it.\n            held.update(wanted)\n            continue\n",
+  "new": "        if not held.isdisjoint(wanted) or inventory.missing(store, wanted):\n            # What is there of its products stays there for it, whatever it waits for.\n            held.update(wanted)\n            continue\n"
+ },
+ {
+  "file": "tests/test_backorders.py",
+  "old": "    def test_a_cancelled_order_makes_room(self):\n",
+  "new": "    def test_an_order_behind_another_keeps_its_place(self):\n        self.confirmed(\"12:00\", (\"LAMP-1\", 9))\n        self.confirmed(\"12:05\", (\"LAMP-1\", 1), (\"BOLT-8\", 1100))\n        self.confirmed(\"12:10\", (\"BOLT-8\", 500))\n        inventory.receive(self.store, \"BOLT-8\", 600)\n        self.assertEqual(backorders.fill(self.store), [])\n\n    def test_a_cancelled_order_makes_room(self):\n"
+ }
+]

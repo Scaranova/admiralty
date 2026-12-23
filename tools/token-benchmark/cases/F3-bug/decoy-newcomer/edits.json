@@ -1,0 +1,12 @@
+[
+ {
+  "file": "stockroom/backorders.py",
+  "old": "    return any(sku in order.awaiting for order in waiting(store) for sku in wanted)\n",
+  "new": "    return any(not quantities(order).keys().isdisjoint(wanted) for order in waiting(store))\n"
+ },
+ {
+  "file": "tests/test_backorders.py",
+  "old": "    def test_a_cancelled_order_makes_room(self):\n",
+  "new": "    def test_a_newcomer_takes_nothing_an_earlier_order_wants(self):\n        self.confirmed(\"12:00\", (\"LAMP-1\", 9), (\"BOLT-8\", 600))\n        self.assertEqual(self.confirmed(\"12:05\", (\"BOLT-8\", 500)).status, WAITING)\n\n    def test_a_cancelled_order_makes_room(self):\n"
+ }
+]

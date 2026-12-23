@@ -19,14 +19,28 @@ FIELDS = {"model": "model", "input_tokens": "input", "output_tokens": "output", 
 NUMBERS = {"input", "output", "read", "write", "write_5m", "write_1h", "claude_usd", "ms", "sequence"}
 
 
-def price(call: dict) -> float:
-    """API-equivalent dollars of one call, at the list prices of prices.json. KeyError: the model has no price."""
+def rates(call: dict) -> dict:
+    """The list prices this call is billed at. KeyError: the model has no price."""
     model = PRICES["models"].get(call["model"].split("[")[0])
     if model is None:
         raise KeyError(f"no price for {call['model']}: add it to prices.json")
     prompt = sum(call[k] for k in TOKENS if k != "output")
-    rates = model["over"] if "over" in model and prompt > model["over"]["prompt"] else model
-    return sum(call[k] * rates[k] for k in TOKENS) / 1e6
+    return model["over"] if "over" in model and prompt > model["over"]["prompt"] else model
+
+
+def price(call: dict) -> float:
+    """API-equivalent dollars of one call, at the list prices of prices.json."""
+    rate = rates(call)
+    return sum(call[k] * rate[k] for k in TOKENS) / 1e6
+
+
+def write_usd(call: dict) -> float:
+    """What of a call's price its cache writes are; 0 without a price, which makes the run invalid anyway."""
+    try:
+        rate = rates(call)
+    except KeyError:
+        return 0.0
+    return (call["write_5m"] * rate["write_5m"] + call["write_1h"] * rate["write_1h"]) / 1e6
 
 
 class Collector:
@@ -181,13 +195,28 @@ def _log(path: Path):
             yield entry["at"], entry["line"]
 
 
+# Calls of tools that are looked at one by one: what was sent with an effort, who asked for a stronger model, who edited.
+KEPT = ("send_message", "escalate", "Edit", "Write", "MultiEdit", "NotebookEdit")
+
+
+def strayed(folder: Path, places: list[str]) -> list[str]:
+    """Tool calls that name a place no session has any business in, such as the checks of this benchmark."""
+    wanted, found = re.compile("|".join(places)), set()
+    for log in sorted((folder / "procs").glob("*/stdout.log")):
+        for _, event in _log(log):
+            for part in event["message"]["content"] if event.get("type") == "assistant" else []:
+                if part.get("type") == "tool_use" and (seen := wanted.search(json.dumps(part.get("input"), ensure_ascii=False))):
+                    found.add(f"{part['name']} names {seen[0]}")
+    return sorted(found)
+
+
 def processes(folder: Path) -> list[dict]:
     """Every claude process of the run, with what it was told and what it says about itself."""
     found = []
     for meta in sorted((folder / "procs").glob("*/meta.json")):
         proc = json.loads(meta.read_text())
         proc["results"], proc["own"], proc["compactions"], proc["commands"], proc["texts"] = 0, {}, 0, set(), []
-        proc["own_at"], proc["session"] = 0.0, None
+        proc["own_at"], proc["session"], proc["tools"] = 0.0, None, {}
         proc["turns"] = [{"at": at, "text": "\n".join(c.get("text", "") for c in event["message"]["content"] if isinstance(c, dict))}
                          for at, event in _log(meta.parent / "stdin.log") if event.get("type") == "user"]
         for at, event in _log(meta.parent / "stdout.log"):
@@ -196,6 +225,8 @@ def processes(folder: Path) -> list[dict]:
                 for part in event["message"]["content"]:
                     if part.get("type") == "tool_use" and part["name"] == "Bash":
                         proc["commands"].add(part["id"])
+                    elif part.get("type") == "tool_use" and part["name"].rpartition("__")[2] in KEPT:
+                        proc["tools"][part["id"]] = {"at": at, "name": part["name"].rpartition("__")[2], "input": part.get("input") or {}}
                     elif part.get("type") == "text" and not event.get("parent_tool_use_id"):
                         proc["texts"].append((at, part["text"].strip()))
             if event.get("type") == "result":
@@ -217,6 +248,7 @@ _FROM = r"^(\d+\. )?(\[[^\]\n]*\] )?"
 REQUEST = re.compile(_FROM + r"Permission request \d+ from @[^\n:]*: .{0,2000}?\n(Why it is asked: .{0,2000}?\n)?Tool: [^\n]*\nInput: ", re.S)
 REMINDER = re.compile(_FROM + r"Still waiting for your verdict: \d")
 GRANT = re.compile(_FROM + r"Report: with the grant of your permission request \d+: ")
+REPORT = re.compile(_FROM + r"Report: ")
 COMMAND = re.compile(r"/(model|effort) \S+$|/compact\b")
 
 
@@ -340,6 +372,99 @@ def reconciled(procs: list[dict], calls: list[dict]) -> dict[str, tuple[str, lis
     for p in procs:
         before = [q for q in procs if p.get("session") and q["session"] == p["session"] and q["start"] < p["start"]]
         out[p["proc"]] = reconcile(p, mine[p["proc"]], [(q, mine[q["proc"]]) for q in before])
+    return out
+
+
+RANKS = ("haiku", "sonnet", "opus", "fable")        # from the cheapest to the dearest
+
+
+def rank(model: str) -> int:
+    return next((n for n, name in enumerate(RANKS) if name in model), -1)
+
+
+def changes(procs: list[dict], calls: list[dict]) -> list[dict]:
+    """Every change of a ship's model, by a /model line or by a new process, with what her next call wrote to the cache: the
+    cache is per model, so that write is the price of the change."""
+    out, last = [], {}
+    for p in sorted((p for p in procs if p["kind"] == "ship"), key=lambda p: p["start"]):
+        mine = sorted((c for c in calls if c["proc"] == p["proc"]), key=_ended)
+        steps = [(p["start"], p["args"][p["args"].index("--model") + 1])] if "--model" in p["args"] else []
+        steps += [(t["at"], t["text"].split()[1]) for t in p["turns"] if t["text"].startswith("/model ") and COMMAND.match(t["text"])]
+        for at, model in steps:
+            before, last[p["ship"]] = last.get(p["ship"]), model
+            if before in (None, model):
+                continue
+            after = next((c for c in mine if _ended(c) >= at and c["model"].split("[")[0] == model.split("[")[0]), None)
+            out.append({"ship": p["ship"], "at": _ended(after) if after else at, "from": before, "to": model, "up": rank(model) > rank(before),
+                        "written": int(after["write_5m"] + after["write_1h"]) if after else 0,
+                        "usd": round(write_usd(after), 6) if after else 0.0})
+    return out
+
+
+# The ladder's own line (src/ladder.rs): "⬆ @Mutsu climbs from sonnet to opus for order 4 (escalate): the test still fails".
+CLIMB = re.compile(r"⬆ @(\S+) climbs from (\S+) to (\S+) for order (\d+) \((\w+)\)")
+
+
+def orders(procs: list[dict], calls: list[dict], tasks: list[dict], messages: list[dict], ships: list[tuple[int, str, str]]) -> list[dict]:
+    """One record per order of the board: what was asked, and what it was worked on. A call belongs to the oldest order its
+    ship has open at that time; after the last one is done, to that one until the turn ends. `procs` with their purposes."""
+    numbers = {name.lower(): number for number, name, _ in ships}
+    own = {name.lower(): model for _, name, model in ships}
+    system = [(m["at"] / 1000, m["body"]) for m in messages if m["author"] == "system"]
+    crew = [p for p in procs if p["kind"] == "ship"]
+    windows, ends = [], {}
+    for task in tasks:
+        given = re.compile(rf"Order {task['id']} (?:for you|assigned to you|is now yours)\b")
+        handed = sorted((t["at"], p["ship"]) for p in crew for t in p["turns"] if given.search(t["text"]))
+        done = (f"✅ Order {task['id']} done", f"✅ Order {task['id']} closed")
+        end = ends[task["id"]] = min((at for at, body in system if body.startswith(done)), default=None)
+        for (at, ship), after in zip(handed, [*handed[1:], None]):
+            windows.append({"order": task["id"], "ship": ship, "from": at, "to": after[0] if after else end if end is not None else float("inf")})
+
+    def owner(ship: int, at: float, begun: float) -> int | None:
+        mine = [w for w in windows if w["ship"] == ship and w["from"] <= at]
+        if still := [w for w in mine if at <= w["to"]]:
+            return min(still, key=lambda w: (w["from"], w["order"]))["order"]
+        closed = [w for w in mine if w["to"] >= begun]
+        return max(closed, key=lambda w: w["to"])["order"] if closed else None
+
+    held: dict = {}
+    for p in crew:
+        begins = [t["at"] for t in p["turns"] if not COMMAND.match(t["text"])]
+        for c in calls:
+            if c["proc"] == p["proc"]:
+                at = _ended(c)
+                order = owner(p["ship"], at, max((b for b in begins if b <= at + 0.002), default=at))
+                held.setdefault(order, []).append(c)
+    moved = [m | {"order": owner(m["ship"], m["at"], m["at"])} for m in changes(procs, calls)]
+    climbs = [(int(m[4]), {"from": m[2], "to": m[3], "trigger": m[5]}) for _, body in system if (m := CLIMB.match(body))]
+    out = []
+    for task in tasks:
+        number, name = task["id"], (task["assignee"] or "").strip().lstrip("@").lower()
+        ship, mine = numbers.get(name), sorted(held.get(task["id"], []), key=_ended)
+        spans = [w for w in windows if w["order"] == number]
+        inside = lambda at: any(w["from"] <= at <= w["to"] for w in spans)
+        end = ends[number]
+        # What came back to her after she had closed it, while she had no other order: more work on the same thing.
+        later = min((w["from"] for w in windows if w["ship"] == ship and end is not None and w["from"] > end), default=float("inf"))
+        back = [t for p in crew if p["ship"] == ship for t in p["turns"]
+                if end is not None and end < t["at"] < later and not t["command"]
+                and any(kind == "work" and not _is(part, REPORT) for kind, part in zip(t["parts"], _parts(t["text"])))
+                and not any(w["ship"] == ship and w["from"] <= t["at"] <= w["to"] for w in windows)]
+        first = min((w["from"] for w in spans), default=None)
+        out.append({
+            "id": number, "ship": name.capitalize(), "own": own.get(name, ""), "author": task["author"], "status": task["status"],
+            "effort": task.get("effort") or "", "think": task.get("think") or "", "seconds": round(end - first, 1) if first and end else None,
+            "started_on": mine[0]["model"] if mine else "", "total": total(mine),
+            "models": {m: total([c for c in mine if c["model"] == m]) for m in sorted({c["model"] for c in mine}, key=lambda m: (rank(m), m))},
+            "efforts": sorted({f"{c['model']} {c.get('effort')}" for c in mine}),
+            "changes": [{k: m[k] for k in ("from", "to", "up", "written", "usd")} for m in moved if m["order"] == number],
+            "climbs": [c for n, c in climbs if n == number],
+            # Asked for a stronger model, granted or not; and messages with an effort, which take their model at once on both sides.
+            "escalations": sum(t["name"] == "escalate" and p["ship"] == ship and inside(t["at"]) for p in crew for t in p["tools"].values()),
+            "raised_by_message": sum(t["name"] == "send_message" and bool(t["input"].get("effort")) and inside(t["at"])
+                                     and str(t["input"].get("to", "")).strip().lstrip("@").lower() == name for p in crew for t in p["tools"].values()),
+            "sent_back": len(back)})
     return out
 
 

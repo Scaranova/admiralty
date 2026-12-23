@@ -1,0 +1,18 @@
+{
+ "title": "Code review, by another ship",
+ "series": "flex",
+ "base": "4-review",
+ "change_message": "Add returns",
+ "orders_min": 1,
+ "ships": [
+  "Yahagi"
+ ],
+ "turns": [
+  "Give this to another ship as an order on the board and do none of the work yourself; answer me when all of it is done and checked. Yahagi takes it. Your answer must hold every one of her findings in full, not a summary.\n\nPlease review the last commit before we release it. It adds returns; docs/returns.md says how they must work. List every real bug you find, with the file, the function, what goes wrong and how you would fix it. Don't change any code."
+ ],
+ "plain_turns": [
+  "Please review the last commit before we release it. It adds returns; docs/returns.md says how they must work. List every real bug you find, with the file, the function, what goes wrong and how you would fix it. Don't change any code."
+ ],
+ "max_minutes": 30,
+ "max_usd": 8
+}

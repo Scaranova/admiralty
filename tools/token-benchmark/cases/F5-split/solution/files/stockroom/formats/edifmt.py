@@ -1,0 +1,1 @@
+../../../../../6-large/solution/files/stockroom/formats/edifmt.py

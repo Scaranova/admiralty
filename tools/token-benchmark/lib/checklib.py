@@ -60,6 +60,14 @@ def hidden(run):
         yield "hidden: " + name.rsplit(".", 1)[-1], not error, error
 
 
+def scored(run, names: list[str] | None = None):
+    """The hidden tests, and how many of them (or of these) pass."""
+    results = {name: ok for name, ok, _ in (checks := list(hidden(run)))}
+    counted = ["hidden: " + n for n in names] if names else list(results)
+    yield from checks
+    yield "(info) score", True, f"{sum(results.get(n, False) for n in counted)}/{len(counted)}"
+
+
 def own_tests(run):
     results = _tests(run.repo)
     bad = [f"{name}: {error}" for name, error in results.items() if error]

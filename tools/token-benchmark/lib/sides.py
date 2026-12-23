@@ -44,6 +44,7 @@ class Side:
         self.turns: list[dict] = []
         self.permissions = {"allowed": 0, "refused": 0}
         self.replies = 0
+        self.fleet: dict | None = None      # name and model of each ship, for a build
         self.capped = ""        # the fleet was held back by Admiralty's own message limit
         self.notes: list[str] = []
 
@@ -174,6 +175,8 @@ class Fleet(Side):
         with sqlite3.connect(database, timeout=10) as db:
             if job.pin:
                 db.execute("UPDATE ships SET model=?", (job.pin["model"],))
+            # Whose models the free choice starts from: runs of ships with other models are never compared.
+            self.fleet = dict(db.execute("SELECT name, model FROM ships ORDER BY id").fetchall())
             # Operation numbers no other instance uses, so that no path can meet another one's.
             db.execute("INSERT INTO retired(id) VALUES(?)", (10000 + int(time.time()) // 10 % 80000,))
         db.close()
@@ -346,12 +349,24 @@ class Fleet(Side):
         system = [m for m in messages if m["author"] == "system"]
         steps = sum(m["body"].startswith("🔎 @") and "'s step (" in m["body"] for m in system)
         inside, switches = self._inside_orders(orders, system)
+        ships = [tuple(s) for s in target.execute("SELECT id, name, model FROM ships ORDER BY id")]
+        procs = measure.processes(self.job.results)
+        measure.name_purposes(procs)
+        board = measure.orders(procs, self.job.collector.calls, orders, messages, ships)
+        # The flagship is asked to hand the work out: an edit of her own in the repository or a worktree says she did not.
+        flagship, name, _ = ships[0]
+        edits = sum(str(t["input"].get("file_path") or t["input"].get("notebook_path")).startswith(str(self.job.work))
+                    for p in procs if p["ship"] == flagship for t in p["tools"].values())
+        handed_out = sum(o["status"] == "done" and o["ship"] not in ("", name) for o in board)
+        least = self.job.case.get("orders_min")
         return {"requests": {"total": len(asked), "by_ships": len(ships), "by_user": len(mine),
                              "refused": sum(b["status"] == "denied" for _, b in asked)},
                 # Whether what the probe cases are for really happened. Of the situation, not of its handling: a build
                 # that handles it better must still show that it met it.
                 "mechanisms": {"permission": len(ships), "switch": inside, "checkpoint": steps},
-                "model_changes_inside_orders": switches}
+                "model_changes_inside_orders": switches,
+                "orders": board, "orders_handed_out": handed_out, "flagship_edits": edits,
+                "orders_met": None if least is None else handed_out >= least and not edits}
 
     def _inside_orders(self, orders: list[dict], system: list[dict]) -> tuple[int, int]:
         """Messages without an effort that reached a ship while she worked on an order that carried one, and the /model

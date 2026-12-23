@@ -1,0 +1,92 @@
+[
+ {
+  "file": "stockroom/models.py",
+  "old": "from dataclasses import asdict, dataclass, field\n",
+  "new": "from collections import Counter\nfrom dataclasses import asdict, dataclass, field\n"
+ },
+ {
+  "file": "stockroom/models.py",
+  "old": "DRAFT, CONFIRMED, SHIPPED, CANCELLED = \"draft\", \"confirmed\", \"shipped\", \"cancelled\"",
+  "new": "DRAFT, WAITING, CONFIRMED, SHIPPED, CANCELLED = \"draft\", \"waiting\", \"confirmed\", \"shipped\", \"cancelled\""
+ },
+ {
+  "file": "stockroom/models.py",
+  "old": "    fee: int = 0\n",
+  "new": "    fee: int = 0\n    # The products that were short when it was confirmed.\n    awaiting: list[str] = field(default_factory=list)\n"
+ },
+ {
+  "file": "stockroom/models.py",
+  "old": "        data[\"lines\"] = [Line(**line) for line in data[\"lines\"]]\n        return cls(**data)\n",
+  "new": "        data[\"lines\"] = [Line(**line) for line in data[\"lines\"]]\n        return cls(**data)\n\n\ndef quantities(order: Order) -> dict[str, int]:\n    \"\"\"Per product: an order may list the same one twice.\"\"\"\n    total: Counter = Counter()\n    for line in order.lines:\n        total[line.sku] += line.quantity\n    return dict(total)\n"
+ },
+ {
+  "file": "stockroom/orders.py",
+  "old": "\"\"\"The life of an order: draft -> confirmed -> shipped, or cancelled before it ships.\"\"\"\n\nfrom collections import Counter\n",
+  "new": "\"\"\"The life of an order: draft -> confirmed -> shipped, or cancelled before it ships. In between it may have to wait for goods.\"\"\"\n\n"
+ },
+ {
+  "file": "stockroom/orders.py",
+  "old": "from . import StockroomError, audit, clock, config, inventory, money, pricing\nfrom .models import CANCELLED, CONFIRMED, DRAFT, SHIPPED, Line, Order\n",
+  "new": "from . import StockroomError, audit, backorders, clock, config, inventory, money, pricing\nfrom .models import CANCELLED, CONFIRMED, DRAFT, SHIPPED, WAITING, Line, Order, quantities\n"
+ },
+ {
+  "file": "stockroom/orders.py",
+  "old": "def quantities(order: Order) -> dict[str, int]:\n    \"\"\"Per product: an order may list the same one twice.\"\"\"\n    total: Counter = Counter()\n    for line in order.lines:\n        total[line.sku] += line.quantity\n    return dict(total)\n\n\n",
+  "new": ""
+ },
+ {
+  "file": "stockroom/orders.py",
+  "old": "def confirm(store, order_id: int) -> Order:\n    order = store.order(order_id)\n    _expect(order, DRAFT)\n    inventory.reserve(store, quantities(order))\n    order.status = CONFIRMED\n    order.confirmed = clock.stamp(clock.now())\n    audit.record(store, \"order.confirmed\", order=order.id)\n    return order\n",
+  "new": "def confirm(store, order_id: int) -> Order:\n    \"\"\"Reserves the goods, or lets the order wait for them.\"\"\"\n    order = store.order(order_id)\n    _expect(order, DRAFT)\n    wanted = quantities(order)\n    order.confirmed = clock.stamp(clock.now())\n    order.awaiting = inventory.missing(store, wanted)\n    if order.awaiting or backorders.in_line(store, wanted):\n        order.status = WAITING\n        audit.record(store, \"order.waiting\", order=order.id)\n        return order\n    inventory.reserve(store, wanted)\n    order.status = CONFIRMED\n    audit.record(store, \"order.confirmed\", order=order.id)\n    return order\n"
+ },
+ {
+  "file": "stockroom/orders.py",
+  "old": "    _expect(order, DRAFT, CONFIRMED)\n",
+  "new": "    _expect(order, DRAFT, WAITING, CONFIRMED)\n"
+ },
+ {
+  "file": "stockroom/inventory.py",
+  "old": "def reserve(store, wanted: dict[str, int]) -> None:\n",
+  "new": "def missing(store, wanted: dict[str, int]) -> list[str]:\n    \"\"\"The products of which less is available than wanted.\"\"\"\n    return [sku for sku, quantity in wanted.items() if quantity > store.level(sku).available]\n\n\ndef reserve(store, wanted: dict[str, int]) -> None:\n"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "from . import StockroomError, audit, importer, inventory, money, orders, reports, search\nfrom .models import Product\n",
+  "new": "from . import StockroomError, audit, backorders, importer, inventory, money, orders, reports, search\nfrom .models import WAITING, Product\n"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "def stock_receive(store, args):\n    print(f\"{args.sku}: {inventory.receive(store, args.sku, args.quantity)} on hand\")\n",
+  "new": "def _fill(store):\n    for order in backorders.fill(store):\n        print(f\"order {order.id} confirmed\")\n\n\ndef stock_receive(store, args):\n    print(f\"{args.sku}: {inventory.receive(store, args.sku, args.quantity)} on hand\")\n    _fill(store)\n"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "    print(f\"{args.sku}: {inventory.adjust(store, args.sku, args.difference, args.reason)} on hand\")\n",
+  "new": "    print(f\"{args.sku}: {inventory.adjust(store, args.sku, args.difference, args.reason)} on hand\")\n    _fill(store)\n"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "    print(f\"order {orders.confirm(store, args.id).id} confirmed\")\n",
+  "new": "    order = orders.confirm(store, args.id)\n    print(f\"order {order.id} waits for {' '.join(order.awaiting) or 'its turn'}\" if order.status == WAITING else f\"order {order.id} confirmed\")\n"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "    print(f\"order {order.id} cancelled, fee {money.format(order.fee)}\")\n",
+  "new": "    print(f\"order {order.id} cancelled, fee {money.format(order.fee)}\")\n    _fill(store)\n"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "    print(f\"region: {order.region}\")\n",
+  "new": "    print(f\"region: {order.region}\")\n    if order.awaiting:\n        print(f\"awaiting: {' '.join(order.awaiting)}\")\n"
+ },
+ {
+  "file": "docs/cli.md",
+  "old": "| `order confirm ID` | Reserves the stock | `order ID confirmed` |",
+  "new": "| `order confirm ID` | Reserves the stock, or waits for it, see `backorders.md` | `order ID confirmed`, `order ID waits for SKU SKU` or `order ID waits for its turn` |"
+ },
+ {
+  "file": "docs/architecture.md",
+  "old": "| `orders.py` | Life of an order: draft, confirmed, shipped or cancelled |",
+  "new": "| `orders.py` | Life of an order: draft, waiting, confirmed, shipped or cancelled |\n| `backorders.py` | Orders that wait for goods, see `backorders.md` |"
+ }
+]

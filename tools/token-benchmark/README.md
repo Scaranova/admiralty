@@ -9,11 +9,13 @@ efficiency council's changes (`after`): tokens, API-equivalent cost, time, and w
     ./tb.py run 2 before                           the same with a build; --auto leaves the model choice to Admiralty
     ./tb.py suite --cases 1,2 --runs 3 --yes       all three sides in rotating order; without --yes it only prints the plan and
                                                    the most it can spend. The same command again skips what is done.
-                                                   --cases all: the six; --cases probes: the three probes
+                                                   --cases all: the six; probes: the three probes; flex: F2 to F5
     ./tb.py report --markdown report.md            the tables
+    ./tb.py blind --sides A,B --folder F --key K   patch and final answer of the F runs of two builds under random codes, for a judge
     ./tb.py show RUN                               one run call by call, against what each process printed itself
 
     --build after=REF[,ADMIRALTY_X=1...]           a build for this command: commit, branch or path of a binary, and switches
+    --stage NAME                                   keeps these runs apart from those of another stage, such as a pilot
     --model, --effort                              another pin than claude-opus-5-6 at medium
 
     python3 tests/test_cases.py                    the checks: fail untouched, pass on the reference solution (20 s)
@@ -21,7 +23,8 @@ efficiency council's changes (`after`): tokens, API-equivalent cost, time, and w
     python3 tests/test_real_cli.py                 the installed claude against a local stand-in for the API; no token (5 s)
 
 The pilot is `suite --cases 1,2 --sides plain,before,after`, six runs. `after` is pinned in `builds.json` by commit, with its switches
-(`docs/efficiency-switches.md` at that commit); each process's record lists those it was given (`switch_env`).
+(`docs/efficiency-switches.md` at that commit); each process's record lists every `ADMIRALTY_*` variable it was given (`switch_env`, and `own_env` for
+those that are no switches; the hub's key is not written down).
 
 Python 3.12, Linux 6.12 or later (Landlock), standard library. Everything a run makes is under `~/.local/share/tb` (`TB_ROOT`): `results/`
 (kept: `run.json`, `calls.jsonl`, each process's input and output, the patch, the instance's database) and `work/` (the copies, can be
@@ -37,6 +40,24 @@ implement. The sessions see a fresh git repository without the checks, the solut
 by a supervisor, `p2` a message without an effort that reaches a ship in the middle of an order that has one (always with the free model
 choice: under a pin nothing can change), `p3` two step reviews in a row. Their texts name a ship and a tool, which the six cases never
 do. Each run says whether its mechanism was met; a run where it was not is left out of the medians.
+
+**Cases with orders** (`F2` to `F5`, series `flex`) compare two builds that choose the models themselves, to judge a change of that choice
+(`builds.json`: `poc` is `after` and one more switch). They are always run with the free choice on a build. The task goes to the flagship, who is told
+to hand it out as orders on the board to ships the text names; no text names a model or an effort. F2: case 3, built by Yukikaze and reviewed by
+Atago. F3: a new hard bug for Mutsu, given by its symptom, with two causes. F4: case 4 for Yahagi. F5: case 6 split among Yukikaze, Musashi and Yamato;
+its seed lets a format register by its file alone, so that three branches do not collide on one line. F3 and F4 have the same task without the orders
+for `plain`, to calibrate them.
+
+- **Mechanism met**: at least `orders_min` orders done by ships other than the flagship, who edited nothing herself with Edit or Write (an edit
+  through her shell is not seen). Else the run is counted and in no median.
+- **Orders**: from `bench.db`, `calls.jsonl` and the sessions' logs, one line per order: rating, think, models and efforts it was worked on, changes of
+  model, what the next call wrote to the cache, climbs (the build's own system line `⬆ @X climbs from A to B for order N (trigger)`), messages
+  with an effort, messages that sent her back after she had closed it. A step review she makes meanwhile counts for her open order; the
+  processes of a full review and the flagship's turns belong to none.
+- **Same defaults**: each ship's own model (`fleet`) and the user's `model` and `effortLevel` are stored with the run. Runs that differ in them are
+  never put together, and `suite` stops when they do.
+- **Decoys** (`cases/F3-bug/decoy-*`): plausible wrong fixes. The tests hold that each passes everything a session can see and fails the hidden tests.
+- **For a judge**: `blind` removes the run's name and the names of models. Words such as "escalate" stay; the key lists the runs that hold some.
 
 **Plain** is `claude -p` in the user's own setup (settings, plugins, MCP servers), fed one message per turn. Only the claude.ai
 connectors are off, on every side: they act outside the machine. **A build** is `admiralty serve`
@@ -75,10 +96,11 @@ probe, and calls Claude Code makes for itself (whose telemetry `source` is no co
 choice, only the table's IDs.
 
 **Invalid runs**: a call on a model outside that plan, a model without a price, an event that could not be read, a claude process of an
-unknown kind, calls that differ from the total a process printed, a limit of the account, a stop by hand, a fault of the harness. The
+unknown kind, a process without exactly the switches of its build, a session that named the benchmark's files or another run in a tool call,
+calls that differ from the total a process printed, a limit of the account, a stop by hand, a fault of the harness. The
 first three stop the run at once. Invalid runs are listed with their reason and are in no figure.
 
-**Stopping and going on.** Before each run `suite` reads the share used of the plan's 5-hour window and starts none from 85 %. It asks
+**Stopping and going on.** Before each run `suite` reads the share used of the plan's 5-hour window, notes it in the record (`window_used`) and starts none from 85 %. It asks
 `claude -p /usage`, which asks the account and no model (checked against the stand-in API, and once with the real login: no turn, no
 cost). When it cannot be read nothing starts, unless `--window-checked` says that a person looked. A run that meets a plan or rate
 limit, even a single request refused with status 429, is invalid, and the suite stops there and prints how to go on. The same command
@@ -98,7 +120,7 @@ status `message limit`: it counts as not passed and is in no median.
 run, an earlier run, or a ship of the live fleet, whose prompt starts the same way. The report shows these reads for every side ("First
 of the run", ships after it, resumed ships, helpers). A build that starts warm where `plain` starts cold was favoured.
 
-**Never pooled**: runs that differ in model, effort, table, version of `claude`, or in the case's or fixture's files; builds that differ in
+**Never pooled**: runs that differ in model, effort, stage, the user's defaults, the ships' own models, table, version of `claude`, or in the case's or fixture's files; builds that differ in
 commit, binary or switches get columns of their own.
 
 **Cost** is computed per call from `prices.json` (official list prices, URL and date inside). Haiku 5.5 costs more above 100,000 tokens of
@@ -180,6 +202,8 @@ cache, the processor.
 - A prompt cache can still be warm from the run before or from other sessions on the account. The suite starts with another
   side from case to case and from run to run; it does not remove the effect. Cache writes use the lifetime each side chooses.
 - Other work on the machine or the account changes times. Run it when the fleet is quiet.
+- F2 to F5 only hold orders above or at the ships' own models, where a change of the choice can show: a saving there is not one of the fleet's whole bill.
+- F4's other findings are listed, not judged: read them by hand. They include what two ships said twice.
 - Few runs: the spread is shown because it is large. A difference inside it is not a result.
 - Cases 1 and 4 are scored by patterns, per sentence and per finding: an unusual wording can be missed. Read `answers.json` before quoting a score; invented bugs are not counted.
 - **Read by hand.** Every case 1 and case 4 answer is read before its score is quoted. Case 1 still passes these wrong answers: a free period of "24 hours minus one"; a ceiling of "not more than 750.00", "not more than seventy-five cents", "at least seventy-five, not more than that is promised", "no maximum of 75.00", "seventy-five percent" or "the smaller of nothing and 175"; a fee of "not five percent" or "twenty-five percent". The token figures do not depend on these scores.
