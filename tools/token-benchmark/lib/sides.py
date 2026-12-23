@@ -349,12 +349,12 @@ class Fleet(Side):
         system = [m for m in messages if m["author"] == "system"]
         steps = sum(m["body"].startswith("🔎 @") and "'s step (" in m["body"] for m in system)
         inside, switches = self._inside_orders(orders, system)
-        ships = [tuple(s) for s in target.execute("SELECT id, name, model FROM ships ORDER BY id")]
+        roster = [tuple(s) for s in target.execute("SELECT id, name, model FROM ships ORDER BY id")]
         procs = measure.processes(self.job.results)
         measure.name_purposes(procs)
-        board = measure.orders(procs, self.job.collector.calls, orders, messages, ships, self.job.case.get("review"))
+        board = measure.orders(procs, self.job.collector.calls, orders, messages, roster, self.job.case.get("review"))
         # The flagship is asked to hand the work out: an edit of her own in the repository or a worktree says she did not.
-        flagship, name, _ = ships[0]
+        flagship, name, _ = roster[0]
         edits = sum(str(t["input"].get("file_path") or t["input"].get("notebook_path")).startswith(str(self.job.work))
                     for p in procs if p["ship"] == flagship for t in p["tools"].values())
         handed_out = sum(o["status"] == "done" and o["ship"] not in ("", name) for o in board)
