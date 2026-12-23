@@ -435,9 +435,11 @@ def changes(procs: list[dict], calls: list[dict]) -> list[dict]:
 CLIMB = re.compile(r"⬆ @(\S+) climbs from (\S+) to (\S+) for order (\d+) \((\w+)\)")
 
 
-def orders(procs: list[dict], calls: list[dict], tasks: list[dict], messages: list[dict], ships: list[tuple[int, str, str]]) -> list[dict]:
+def orders(procs: list[dict], calls: list[dict], tasks: list[dict], messages: list[dict], ships: list[tuple[int, str, str]],
+           review: dict | None = None) -> list[dict]:
     """One record per order of the board: what was asked, and what it was worked on. A call belongs to the oldest order its
-    ship has open at that time; after the last one is done, to that one until the turn ends. `procs` with their purposes."""
+    ship has open at that time; after the last one is done, to that one until the turn ends. `procs` with their purposes.
+    `review` ({"by": name, "of": name}) is the review a case asks for: see first_round."""
     numbers = {name.lower(): number for number, name, _ in ships}
     own = {name.lower(): model for _, name, model in ships}
     system = [(m["at"] / 1000, m["body"]) for m in messages if m["author"] == "system"]
@@ -468,7 +470,7 @@ def orders(procs: list[dict], calls: list[dict], tasks: list[dict], messages: li
                 held.setdefault(order, []).append(c)
     moved = [m | {"order": owner(m["ship"], m["at"], m["at"])} for m in changes(procs, calls)]
     climbs = [(int(m[4]), {"from": m[2], "to": m[3], "trigger": m[5]}) for _, body in system if (m := CLIMB.match(body))]
-    out = []
+    out, returns = [], {}
     for task in tasks:
         number, name = task["id"], (task["assignee"] or "").strip().lstrip("@").lower()
         ship, mine = numbers.get(name), sorted(held.get(task["id"], []), key=_ended)
@@ -482,6 +484,7 @@ def orders(procs: list[dict], calls: list[dict], tasks: list[dict], messages: li
                 and any(kind == "work" and not _is(part, REPORT) for kind, part in zip(t["parts"], _parts(t["text"])))
                 and not any(w["ship"] == ship and w["from"] <= t["at"] <= w["to"] for w in windows)]
         first = min((w["from"] for w in spans), default=None)
+        returns[number] = [t["at"] for t in back]
         out.append({
             "id": number, "ship": name.capitalize(), "own": own.get(name, ""), "author": task["author"], "status": task["status"],
             "effort": task.get("effort") or "", "think": task.get("think") or "", "seconds": round(end - first, 1) if first and end else None,
@@ -494,8 +497,28 @@ def orders(procs: list[dict], calls: list[dict], tasks: list[dict], messages: li
             "escalations": sum(t["name"] == "escalate" and p["ship"] == ship and inside(t["at"]) for p in crew for t in p["tools"].values()),
             "raised_by_message": sum(t["name"] == "send_message" and bool(t["input"].get("effort")) and inside(t["at"])
                                      and str(t["input"].get("to", "")).strip().lstrip("@").lower() == name for p in crew for t in p["tools"].values()),
-            "sent_back": len(back)})
+            "sent_back": len(back), "sent_back_all": len(back)})
+    if review and (excused := first_round(review, numbers, crew, calls, windows, ends, returns)) is not None:
+        next(o for o in out if o["id"] == excused)["sent_back"] -= 1
     return out
+
+
+def first_round(review: dict, numbers: dict, crew: list[dict], calls: list[dict], windows: list[dict], ends: dict, returns: dict) -> int | None:
+    """The first round of fixes asked for by the case's own review is part of the work, not rework. A round is one turn that
+    sends the builder back, or one new order to her, after the reviewer was at work on what she had finished. Returns the
+    order whose count holds that first round; None when there was none, or when it came as a new order, which counts nowhere."""
+    builder, reviewer = numbers.get(review["of"].lower()), numbers.get(review["by"].lower())
+    done = [ends[w["order"]] for w in windows if w["ship"] == builder and ends[w["order"]] is not None]
+    if not done:
+        return None
+    theirs = {p["proc"] for p in crew if p["ship"] == reviewer}
+    looked = min((at for c in calls if c["proc"] in theirs and (at := _ended(c)) > min(done)), default=None)
+    if looked is None:
+        return None
+    rounds = [(at, order) for order, times in returns.items() for at in times
+              if at > looked and any(w["order"] == order and w["ship"] == builder for w in windows)]
+    rounds += [(w["from"], None) for w in windows if w["ship"] == builder and w["from"] > looked]
+    return min(rounds, key=lambda r: r[0])[1] if rounds else None
 
 
 def first_calls(procs: list[dict], calls: list[dict]) -> list[dict]:

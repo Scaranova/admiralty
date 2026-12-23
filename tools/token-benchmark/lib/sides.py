@@ -354,7 +354,7 @@ class Fleet(Side):
         ships = [tuple(s) for s in target.execute("SELECT id, name, model FROM ships ORDER BY id")]
         procs = measure.processes(self.job.results)
         measure.name_purposes(procs)
-        board = measure.orders(procs, self.job.collector.calls, orders, messages, ships)
+        board = measure.orders(procs, self.job.collector.calls, orders, messages, ships, self.job.case.get("review"))
         # The flagship is asked to hand the work out: an edit of her own in the repository or a worktree says she did not.
         flagship, name, _ = ships[0]
         edits = sum(str(t["input"].get("file_path") or t["input"].get("notebook_path")).startswith(str(self.job.work))

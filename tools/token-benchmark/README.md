@@ -56,7 +56,8 @@ for `plain`, to calibrate them.
   `answers.json` keeps all that was said.
 - **Orders**: from `bench.db`, `calls.jsonl` and the sessions' logs, one line per order: rating, think, models and efforts it was worked on, changes of
   model, what the next call wrote to the cache, climbs (the build's own system line `⬆ @X climbs from A to B for order N (trigger)`), messages
-  with an effort, messages that sent her back after she had closed it. A step review she makes meanwhile counts for her open order; the
+  with an effort, messages that sent her back after she had closed it. The first round of fixes that a case's own review asks for (`review`
+  in `case.json`: F2) is no rework, on either side; the figure with that round included stands beside it. A step review she makes meanwhile counts for her open order; the
   processes of a full review and the flagship's turns belong to none.
 - **Same defaults**: each ship's own model (`fleet`) and the user's `model` and `effortLevel` are stored with the run. Runs that differ in them are
   never put together, and `suite` stops when they do.

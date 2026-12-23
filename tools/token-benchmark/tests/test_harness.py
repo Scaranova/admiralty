@@ -569,7 +569,7 @@ class Counting(unittest.TestCase):
 
     SHIPS = [(1, "Nagato", "opus"), (4, "Mutsu", "sonnet"), (7, "Yukikaze", "haiku")]
 
-    def followed(self, turns, calls, tasks, system, tools=(), model="claude-sonnet-5-6"):
+    def followed(self, turns, calls, tasks, system, tools=(), model="claude-sonnet-5-6", reviewer=(), review=None):
         """measure.orders on a made-up session of Mutsu's; times in seconds."""
         stamp = lambda s: f"1970-01-01T00:{s // 60:02}:{s % 60:02}Z"
         calls = [dict.fromkeys(measure.TOKENS, 0) | {"proc": "m", "at": stamp(at), "model": name, "effort": "high", "write_5m": written, "output": 1000, "source": "sdk"}
@@ -579,9 +579,28 @@ class Counting(unittest.TestCase):
         mutsu = {"proc": "m", "kind": "ship", "ship": 4, "start": 0.0, "args": ["--model", model], "texts": [], "turns": [{"at": at, "text": text} for at, text in turns], "tools": {}}
         nagato = {"proc": "n", "kind": "ship", "ship": 1, "start": 0.0, "args": ["--model", "claude-opus-5-6"], "texts": [], "turns": [],
                   "tools": {str(n): {"at": at, "name": name, "input": given} for n, (at, name, given) in enumerate(tools)}}
-        measure.name_purposes([mutsu, nagato])
-        return measure.orders([mutsu, nagato], calls, [{"assignee": "@Mutsu", "author": "Nagato", "status": "done", "think": "high", "effort": "deep"} | t for t in tasks],
-                              [{"author": "system", "at": at * 1000, "body": body} for at, body in system], self.SHIPS)
+        # Yukikaze, when she reviews: a call of hers at each of these times.
+        yukikaze = {"proc": "y", "kind": "ship", "ship": 7, "start": 0.0, "args": ["--model", "claude-haiku-5-5"], "texts": [], "turns": [], "tools": {}}
+        calls += [dict.fromkeys(measure.TOKENS, 0) | {"proc": "y", "at": stamp(at), "model": "claude-haiku-5-5", "effort": "low", "source": "sdk", "usd": 0.0} for at in reviewer]
+        measure.name_purposes([mutsu, nagato, yukikaze])
+        return measure.orders([mutsu, nagato, yukikaze], calls, [{"assignee": "@Mutsu", "author": "Nagato", "status": "done", "think": "high", "effort": "deep"} | t for t in tasks],
+                              [{"author": "system", "at": at * 1000, "body": body} for at, body in system], self.SHIPS, review)
+
+    def test_the_first_round_of_fixes_of_the_cases_review_is_no_rework(self):
+        def counts(turns, reviewer, more=(), done=()):
+            found = self.followed([(10, "[Nagato] Order 4 for you: add it"), *turns], [(20, "claude-sonnet-5-6", 0)], [{"id": 4}, *more],
+                                  [(30, "✅ Order 4 done by @Mutsu. ok"), *done], reviewer=reviewer, review={"by": "Yukikaze", "of": "Mutsu"})
+            return [(o["sent_back"], o["sent_back_all"]) for o in found]
+
+        first, second = (50, "[Nagato] Fix what the review found."), (70, "[Nagato] One finding is left.")
+        self.assertEqual(counts([first], [40]), [(0, 1)])
+        self.assertEqual(counts([first, second], [40]), [(1, 2)])
+        # Sent back before the reviewer had looked: not the review's round.
+        self.assertEqual(counts([(35, "[Nagato] The tests fail."), first], [40]), [(1, 2)])
+        self.assertEqual(counts([first], []), [(1, 1)])
+        # The first round as an order of its own counts nowhere; what comes back after it does.
+        self.assertEqual(counts([(50, "[Nagato] Order 5 for you: fix the findings"), (80, "[Nagato] One finding is left.")], [40],
+                                [{"id": 5}], [(60, "✅ Order 5 done by @Mutsu. ok")]), [(0, 0), (1, 1)])
 
     def test_a_climb_is_followed_with_the_price_of_the_change(self):
         [order] = self.followed(

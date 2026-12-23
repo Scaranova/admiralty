@@ -3,6 +3,7 @@
  "series": "flex",
  "base": "3-feature",
  "orders_min": 2,
+ "review": {"by": "Atago", "of": "Yukikaze"},
  "ships": [
   "Yukikaze",
   "Atago"

@@ -717,14 +717,15 @@ def order_tables(runs: list[dict]) -> list[str]:
                          ", ".join(f"{short(m)} {t['calls']} calls {t['usd']:.3f}" for m, t in o["models"].items()) or "-",
                          ", ".join(short(e) for e in o["efforts"]) or "-", ", ".join(moves) or "-",
                          ", ".join(f"{short(c['from'])} to {short(c['to'])} ({c['trigger']})" for c in o["climbs"]) or "-",
-                         f"{sum(c['written'] for c in o['changes']):,}", f"{sum(c['usd'] for c in o['changes']):.3f}", str(o["raised_by_message"]), str(o["sent_back"]),
+                         f"{sum(c['written'] for c in o['changes']):,}", f"{sum(c['usd'] for c in o['changes']):.3f}", str(o["raised_by_message"]), str(o["sent_back"]), str(o.get("sent_back_all", o["sent_back"])),
                          "open" if o["seconds"] is None else f"{o['seconds']:,.0f}", f"{o['total']['usd']:.3f}"])
     if not rows:
         return []
     return ["### Orders", "", "A call belongs to the order its ship had open; the review processes and the flagship's own turns belong to none. `Written` is what the "
             "call after each change of model wrote to the cache. `By message`: messages with an effort, which take their model at once on every side. "
-            "`Sent back`: messages that gave her more to do after she had closed the order.", "",
-            *table(["Run", "Order", "Ship (own model)", "Effort", "Think", "Worked on", "Thinking", "Changes", "Climbs", "Written", "USD of it", "By message", "Sent back", "Seconds", "USD"], rows, 9)]
+            "`Sent back`: messages that gave her more to do after she had closed the order, without the first round of fixes that the case's "
+            "own review asks for; `With it` counts that round too.", "",
+            *table(["Run", "Order", "Ship (own model)", "Effort", "Think", "Worked on", "Thinking", "Changes", "Climbs", "Written", "USD of it", "By message", "Sent back", "With it", "Seconds", "USD"], rows, 9)]
 
 
 def model_table(runs: list[dict]) -> list[str]:
@@ -783,9 +784,10 @@ def versus(runs: list[dict]) -> list[str]:
                       ", ".join(f"{k} {n}" for k, n in sorted(Counter(o["effort"] or "none" for o in done).items())) or "-",
                       f"{sum(o['think'] in ('xhigh', 'max') for o in deep)}/{len(deep)}", ", ".join(f"{k} {n}" for k, n in sorted(climbs.items())) or "0",
                       str(sum(bool(o["climbs"]) for o in done)), str(sum(bool(o["sent_back"]) for o in done)), str(sum(bool(o["climbs"] or o["sent_back"]) for o in done)),
+                      str(sum(bool(o.get("sent_back_all", o["sent_back"])) for o in done)),
                       str(sum(o["raised_by_message"] for o in done)), f"{sum(c['usd'] for o in done for c in o['changes']):.3f}"])
     labels = ["Passed", "Mechanism met", "Reported done with failed checks", "USD per passed run", "Share of USD on Opus and Fable", "Orders", "Ratings", "Deep ones with think xhigh or max",
-              "Climbs by trigger", "Orders that climbed", "Orders sent back", "Orders with either", "Messages with an effort", "USD written after changes of model"]
+              "Climbs by trigger", "Orders that climbed", "Orders sent back", "Orders with either", "Orders sent back, the review's first round included", "Messages with an effort", "USD written after changes of model"]
     return [f"### {names[0]} against {names[1]}", "", "Medians of the pairs of valid runs that finished with their orders done; `cheaper` is the second build's.", "",
             *table(["Case", "Pairs", f"USD {names[0]}", f"USD {names[1]}", "Change", "Cheaper", "Seconds", "Seconds", "Change"], rows),
             *table(["All valid runs", *names], [[label, *(f[n] for f in facts)] for n, label in enumerate(labels)])]
