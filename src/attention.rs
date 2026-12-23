@@ -42,7 +42,7 @@ impl App {
     /// Tells the page that what awaits the Admiral changed.
     pub fn attention_changed(&self) { self.emit(json!({"kind": "attention"})); }
 
-    /// Her question is settled: the Admiral spoke to her, or she was recalled.
+    /// Her question is settled: she was recalled, or a question left by an older version is gone.
     pub fn answered(&self, key: Key) {
         if self.asked.lock().unwrap().remove(&key) { self.attention_changed(); }
     }
@@ -92,6 +92,15 @@ mod tests {
 
     fn told(events: &mut tokio::sync::broadcast::Receiver<String>) -> bool {
         std::iter::from_fn(|| events.try_recv().ok()).any(|e| e == json!({"kind": "attention"}).to_string())
+    }
+
+    #[tokio::test]
+    async fn a_question_of_an_older_version_is_settled_with_news() {
+        // Open before the upgrade: there is no row, so the answer must still tell the page.
+        let (app, mut events) = asking();
+        let ship = crate::db::Ship { id: 2, name: "Brest".into(), class: String::new(), role: String::new(), persona: String::new(), color: String::new(), model: String::new(), permission_mode: String::new() };
+        crate::decisions::answered(&app, &ship, 1, "go on").await;
+        assert!(told(&mut events) && app.asked.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -92,7 +92,7 @@ fn hers(db: &Db, id: i64, ship: i64, op: i64) -> bool {
 
 /// She no longer awaits him, unless another question of hers does.
 fn unask(app: &App, db: &Db, ship: i64, op: i64) {
-    if !db.questions().unwrap_or_default().iter().any(|q| (q.ship, q.op) == (ship, op) && !q.sent) { app.asked.lock().unwrap().remove(&(ship, op)); }
+    if !db.questions().unwrap_or_default().iter().any(|q| (q.ship, q.op) == (ship, op) && !q.sent) && app.asked.lock().unwrap().remove(&(ship, op)) { app.attention_changed(); }
 }
 
 pub async fn ask(app: &Arc<App>, me: &Ship, op: i64, b: &Value) -> anyhow::Result<Value> {
