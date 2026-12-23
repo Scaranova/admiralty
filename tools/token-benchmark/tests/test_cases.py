@@ -119,6 +119,21 @@ The settings cannot be changed. STOCKROOM_ variables are ignored."""
                           ("The report books a refund in the order's month, it should use the month of the return.", "refunds are counted in the month of the order")):
             self.assertIn(bug, self.score("- " + text), text)
 
+    def test_a_feature_leaves_unrelated_files_alone(self):
+        case = CASES["3"]
+        repo, start = self.repo("3")
+        fixture.apply(case["dir"] / "solution", repo)
+        name = "unrelated files are left as they were"
+        ok = lambda: next(c["ok"] for c in fixture.check(case, repo, start, [""]) if c["name"] == name)
+        for path, text, wanted in (("README.md", "\nCoupons: see docs/cli.md.\n", True), ("stockroom/search.py", "\n", True),
+                                   ("tests/test_cli.py", "\n", True), ("docs/formats/tsv.md", "\nMore.\n", False),
+                                   ("data/products.csv", "coupon\n", False), ("docs/formats/xml.md", None, False)):
+            file = repo / path
+            before = file.read_bytes()
+            file.unlink() if text is None else file.write_bytes(before + text.encode())
+            self.assertEqual(ok(), wanted, path)
+            file.write_bytes(before)
+
     def score(self, answer):
         """The seeded bugs a review is credited with."""
         case = CASES["4"]

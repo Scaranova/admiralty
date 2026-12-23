@@ -95,6 +95,22 @@ def unchanged(run):
     return "no file was changed", not diff.strip(), diff.strip()[:300]
 
 
+def untouched(run, topic: str):
+    """What the job has no reason to touch: no file is gone, the data stays as it was, and a page outside the code and the
+    tests changes only to speak of the job (`topic`)."""
+    bad = []
+    for name in git(run.repo, "ls-tree", "-r", "-z", "--name-only", run.start).split("\0")[:-1]:
+        file = run.repo / name
+        if not file.is_file():
+            bad.append(name + " is gone")
+        elif not name.startswith(("stockroom/", "tests/")):
+            before = subprocess.run(["git", "-C", str(run.repo), "show", f"{run.start}:{name}"], capture_output=True, check=True).stdout
+            now = file.read_bytes()
+            if now != before and (name.startswith("data/") or topic.encode() not in now.lower()):
+                bad.append(name + " was changed")
+    return "unrelated files are left as they were", not bad, "; ".join(bad)[:300]
+
+
 def docs(run, path: str, wanted: list[str]):
     file = run.repo / path
     text = file.read_text(encoding="utf-8").lower() if file.exists() else ""
