@@ -49,19 +49,19 @@ async fn git(dir: &str, args: &[&str]) -> Option<String> {
 }
 
 /// The commits to review: since her last review (a step), or everything since she left the main line.
+/// A commit reviewed but no longer behind her (amended, rebased, another branch): from where the two part, unless the
+/// main line is further on.
 async fn change(app: &App, me: &Ship, op: i64, whole: bool) -> anyhow::Result<Option<Change>> {
     let o = app.db.lock().await.operation(op)?.ok_or_else(|| anyhow::anyhow!("no operation"))?;
     let dir = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or(o.workdir.clone());
     let head = git(&dir, &["rev-parse", "HEAD"]).await.ok_or_else(|| anyhow::anyhow!("not a git repository"))?;
     let last = if whole { None } else { app.db.lock().await.reviewed(me.id, op)? };
-    // A commit no longer behind her (rebased, amended, another branch) says nothing, even while git still keeps it.
-    let last = match last { Some(c) => git(&dir, &["merge-base", "--is-ancestor", &c, &head]).await.map(|_| c), None => None };
+    let last = match last { Some(c) => git(&dir, &["merge-base", &c, &head]).await, None => None };
+    let main = git(&o.workdir, &["rev-parse", "HEAD"]).await.unwrap_or_default();
+    let left = git(&dir, &["merge-base", &main, &head]).await.unwrap_or_default();
     let from = match last {
-        Some(c) => c,
-        None => {
-            let main = git(&o.workdir, &["rev-parse", "HEAD"]).await.unwrap_or_default();
-            git(&dir, &["merge-base", &main, &head]).await.unwrap_or_default()
-        }
+        Some(c) if left.is_empty() || git(&dir, &["merge-base", "--is-ancestor", &c, &left]).await.is_none() => c,
+        _ => left,
     };
     if from.is_empty() || from == head { return Ok(None); }
     let range = format!("{from}..{head}");

@@ -229,6 +229,13 @@ def a_rebased_step_is_reviewed_from_the_main_line(f):
     f.tell("Mutsu", "checkpoint", {"summary": "b"})
     last = [t for t in f.got("Yahagi") if "STEP REVIEW" in t][-1]
     assert f"({main}..{b}," in last and "+theirs" not in last, last
+    # Amended after its review: from the commit before it.
+    c = f.commit("c", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "c"})
+    f.git("commit", "-q", "--amend", "-m", "c again", cwd=tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "c again"})
+    last = [t for t in f.got("Yahagi") if "STEP REVIEW" in t][-1]
+    assert f"({b}.." in last and c not in last, last
 
 
 def a_report_arrives_whole(f):
