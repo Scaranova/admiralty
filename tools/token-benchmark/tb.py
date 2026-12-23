@@ -56,6 +56,10 @@ LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789._ @+~=,#%&$'-"
 DOUBLED = "measured under the doubled usage valid until 3 January"
 SHARED = Path("/tmp")
 KILLED = "the harness was killed, or the run is still under way"
+# Statuses whose result stands (decision.md, "Runs that do not finish"): a time or spend limit is a failed run, its cost and time at the stop
+# count as lower bounds. An error stands only once ruled failed by hand; any other status is repeated.
+LIMITS = ("time limit", "spend limit")
+RESULT = ("finished", *LIMITS)
 OWN_VARIABLES = {"ADMIRALTY_DB", "ADMIRALTY_ADDR", "ADMIRALTY_WORKDIR", "ADMIRALTY_UI"}
 
 
@@ -493,11 +497,17 @@ def identity(build: dict | None) -> list | None:
     return build and [build["commit"] or build["sha256"], build["switches"]]
 
 
+def kept(r: dict) -> bool:
+    """Whether a run's result stands: valid, and it finished, hit a time or spend limit, or an error was ruled failed by hand
+    (run.json, "ruling": "failed"). Anything else is in no figure and done again."""
+    return not r["invalid"] and (r["status"] in RESULT or (r["status"] == "error" and r.get("ruling") == "failed"))
+
+
 def remaining(plan: list[dict], runs: list[dict]) -> list[dict]:
-    """The planned runs without their result: a valid run that finished, of the same case, build and setting, stands for
-    one planned run, whether it passed or not. Others are done again; what they left is kept."""
+    """The planned runs without their result: a kept run of the same case, build and setting stands for one planned run,
+    whether it passed or not. Others are done again; what they left is kept."""
     key = lambda case, side, setting, build: json.dumps([case, side, setting, build], sort_keys=True)
-    done = Counter(key(r["case"], r["side"], r["setting"], identity(r["build"])) for r in runs if r["status"] == "finished" and not r["invalid"])
+    done = Counter(key(r["case"], r["side"], r["setting"], identity(r["build"])) for r in runs if kept(r))
     left = []
     for item in plan:
         k = key(item["case"]["name"], item["side"], item["setting"], item["identity"])
@@ -554,6 +564,10 @@ def suite(options) -> int:
     keys = [k for c in options.cases.split(",") for k in
             ([k for k in cases if group_of(cases[k]) == c] if c in ("all", "probes", "flex") else [c])]
     names = options.sides.split(",")
+    # An error is never decided by the suite: a run that ended by one waits for a ruling by hand before anything else is done.
+    if waiting := [r["id"] for r in records() if r["status"] == "error" and not r["invalid"] and r.get("ruling") != "failed"]:
+        raise SystemExit(f"{', '.join(waiting)} ended by an error and waits for a ruling. Read its reason (run.json), then either add the reason "
+                         "to its \"invalid\" list (done again) or set \"ruling\": \"failed\" in its run.json (kept, not done again). Then the same command again.")
     if missing := [k for k in keys if k not in cases] + [n for n in names if n.removesuffix("-auto") not in ("plain", *known) or n == "plain-auto"]:
         raise SystemExit(f"unknown: {', '.join(missing)}")
     bases = {n.removesuffix("-auto") for n in names} - {"plain"}
@@ -596,6 +610,8 @@ def suite(options) -> int:
             stop = record["limit"] and f"{record['id']} met a limit: {record['limit']}. It is marked invalid and will be done again"
             if not stop and (record["broken"] or record["status"] == "interrupted"):
                 stop = f"{record['id']} says nothing about its side: {record['invalid'][0]}. It will be done again"
+            if not stop and record["status"] == "error" and not record["invalid"]:
+                stop = f"{record['id']} ended by an error: {record['reason']}. It waits for a ruling"
             if not stop and (other := other_fleet(record)):
                 stop = f"the ships of {record['id']} have other models of their own than in {other}: these runs cannot be compared"
         if stop:
@@ -668,12 +684,15 @@ def case_tables(title: str, runs: list[dict]) -> list[str]:
         columns.setdefault(side_of(r), []).append(r)
     probe, least = runs[0]["probe_of"], max(r.get("orders_min") or 0 for r in runs)
     # A probe, or a case with orders, says something only when what it is for took place.
-    counted = {c: [r for r in rs if r["status"] == "finished" and met(r)] for c, rs in columns.items()}
+    counted = {c: [r for r in rs if kept(r) and met(r)] for c, rs in columns.items()}
     names = [c[1] for c in columns]
     money = lambda rs: f"{sum(r['total']['usd'] for r in rs) / wins:.3f}" if (wins := sum(r["passed"] for r in rs)) else "-"
     rows = [["Passed", *(f"{sum(r['passed'] for r in rs)}/{len(rs)}" for rs in columns.values())]]
     if probe or least:
         rows.append([f"Mechanism met ({probe or f'{least} orders done by other ships'})", *(f"{sum(map(met, rs))}/{len(rs)}" for rs in columns.values())])
+        # A run stopped by a limit before its mechanism is shown here, apart: it is in no median.
+        if any(r["status"] in LIMITS and not met(r) for r in runs):
+            rows.append(["Stopped by a limit without the mechanism (in no median)", *(str(sum(r["status"] in LIMITS and not met(r) for r in rs)) for rs in columns.values())])
     if most := max((r["score"][1] for r in runs if r.get("score")), default=0):
         rows.append([f"Score, of {most}", *(spread([r["score"][0] for r in rs if r.get("score")]) for rs in counted.values())])
     rows += [[name, *(spread([value(r) for r in rs], digits) for rs in counted.values())] for name, value, digits, _ in MEASURES]
@@ -754,7 +773,7 @@ def versus(runs: list[dict]) -> list[str]:
     sides_of, pairs = pairs_of(runs)
     if not pairs:
         return []
-    pairs = [(a, b) for a, b in pairs if all(r["status"] == "finished" and met(r) for r in (a, b))]
+    pairs = [(a, b) for a, b in pairs if all(kept(r) and met(r) for r in (a, b))]
     names, middle = [s[1] for s in sides_of], statistics.median
     change = lambda a, b: f"{(b / a - 1) * 100:+.1f} %" if a else "-"
     rows, sums = [], [[0.0, 0.0], [0.0, 0.0]]
@@ -785,7 +804,7 @@ def versus(runs: list[dict]) -> list[str]:
                       str(sum(o["raised_by_message"] for o in done)), f"{sum(c['usd'] for o in done for c in o['changes']):.3f}"])
     labels = ["Passed", "Mechanism met", "Reported done with failed checks", "USD per passed run", "Share of USD on Opus and Fable", "Orders", "Ratings", "Deep ones with think xhigh or max",
               "Climbs by trigger", "Orders that climbed", "Orders sent back", "Orders with either", "Orders sent back, the review's first round included", "Messages with an effort", "USD written after changes of model"]
-    return [f"### {names[0]} against {names[1]}", "", "Medians of the pairs of valid runs that finished with their orders done; `cheaper` is the second build's.", "",
+    return [f"### {names[0]} against {names[1]}", "", "Medians of the pairs of valid runs that finished or hit a time or spend limit (a lower bound), with their orders done; `cheaper` is the second build's.", "",
             *table(["Case", "Pairs", f"USD {names[0]}", f"USD {names[1]}", "Change", "Cheaper", "Seconds", "Seconds", "Change"], rows),
             *table(["All valid runs", *names], [[label, *(f[n] for f in facts)] for n, label in enumerate(labels)])]
 
@@ -856,8 +875,9 @@ def tables(runs: list[dict]) -> str:
     for r in valid:
         same = {k: v for k, v in r["setting"].items() if k != "case"}
         settings.setdefault(json.dumps(same, sort_keys=True), []).append(r)
-    out = ["Median (lowest-highest) of the valid runs that finished, passed or not. Runs stopped by a limit or an error count in `Passed` and in "
-           "`USD spent per success`. A change is marked when the runs of the two sides overlap, or are fewer than three.", ""]
+    out = ["Median (lowest-highest) of the valid runs that finished, passed or not. A run stopped by a time or spend limit counts as failed, and its cost "
+           "and time at the stop are lower bounds in the medians and in `USD spent per success`. Other stops are in no figure. "
+           "A change is marked when the runs of the two sides overlap, or are fewer than three.", ""]
     for text, group in sorted(settings.items()):
         s = json.loads(text)
         user = ", ".join(f"{k} {v or 'not set'}" for k, v in (s.get("user") or {}).items())
@@ -936,7 +956,7 @@ def blind(options) -> int:
     runs = [r for r in records() if not r["invalid"] and r["side"] in options.sides.split(",") and r.get("orders_min") and r["setting"]["stage"] == options.stage]
     kinds = {json.dumps([r["setting"] | {"case": ""}, r["fleet"]], sort_keys=True) for r in runs}
     sides_of, pairs = pairs_of(runs)
-    pairs = [(a, b) for a, b in pairs if a["status"] == b["status"] == "finished"]
+    pairs = [(a, b) for a, b in pairs if kept(a) and kept(b)]     # the judge reads a run stopped by a limit too
     if len(kinds) != 1 or not pairs:
         raise SystemExit(f"runs of two builds in the same setting are needed; found {len(kinds)} settings, {len(pairs)} pairs, builds: {', '.join(s[1] for s in sides_of) or 'none'}")
     chance = random.SystemRandom()

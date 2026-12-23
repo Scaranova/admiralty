@@ -520,6 +520,15 @@ class Tables(unittest.TestCase):
         self.assertIn("| USD | 2.100 (2.000-2.200) | 1.200 (1.000-2.300) |", text)
         self.assertIn("| sum of the medians | 3 |", text)
 
+    def test_a_time_limit_is_a_lower_bound_in_the_pairs_and_one_without_its_mechanism_is_shown_apart(self):
+        stopped = self.ordered("poc", 5.0, 4) | {"status": "time limit", "passed": False, "reason": "40 minutes"}
+        text = tb.tables([*self.campaign(), self.ordered("after", 2.0, 4), stopped])
+        self.assertIn("| sum of the medians | 4 |", text)
+        self.assertIn("lower bound", text)
+        text = tb.tables([*self.campaign(), self.ordered("after", 2.0, 4), stopped | {"orders_met": False}])
+        self.assertIn("| sum of the medians | 3 |", text)
+        self.assertRegex(text, r"\(in no median\) \| [^\n]*1 \|")
+
     def test_runs_of_ships_with_other_models_are_not_compared(self):
         self.assertNotIn("are not compared", tb.tables(self.campaign()))
         text = tb.tables([*self.campaign(), self.ordered("poc", 99.0, 4) | {"fleet": {"Nagato": "opus", "Mutsu": "opus"}}])
@@ -894,6 +903,35 @@ class Builds(unittest.TestCase):
             self.assertNotEqual(done.returncode, 0, done.stdout)
             self.assertIn("runs need", done.stderr)
             self.assertEqual(list(root.iterdir()), [])
+
+
+class Results(unittest.TestCase):
+    """What stands as a result and what is done again (decision.md, "Runs that do not finish")."""
+    SETTING = {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest", "tmp": "open"}
+
+    def run(self, status, invalid=(), **more):
+        return {"id": status, "case": "1", "side": "plain", "build": None, "setting": self.SETTING, "status": status, "reason": "",
+                "invalid": list(invalid), "probe_of": None} | more
+
+    def test_a_time_or_spend_limit_stands_and_the_rest_is_done_again(self):
+        plan = [{"case": {"name": "1"}, "side": "plain", "setting": self.SETTING, "identity": None}]
+        for run, left in ((self.run("time limit"), 0), (self.run("spend limit"), 0), (self.run("finished"), 0),
+                          (self.run("rate limit", ["cut by a limit of the account: x"]), 1), (self.run("interrupted", ["stopped by hand"]), 1),
+                          (self.run("invalid", ["a model outside the plan: y"]), 1), (self.run("message limit"), 1),
+                          (self.run("error"), 1), (self.run("error", ruling="failed"), 0),
+                          (self.run("error", ["the harness failed: z"], ruling="failed"), 1)):
+            self.assertEqual(len(tb.remaining(plan, [run])), left, run["status"])
+
+    def test_an_error_waits_for_a_ruling_and_the_suite_does_not_go_on(self):
+        root = Path(tempfile.mkdtemp(prefix="tb-test-", dir="/var/tmp"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / "results" / "err-1").mkdir(parents=True)
+        (root / "results" / "err-1" / "run.json").write_text(json.dumps(self.run("error", reason="boom") | {"refused_writes": 0, "agent_turns": 0}))
+        done = subprocess.run([sys.executable, str(HERE.parent / "tb.py"), "suite", "--cases", "1", "--sides", "plain", "--yes", "--quiet", "1"],
+                              env=os.environ | {"TB_ROOT": str(root)}, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("err-1 ended by an error and waits for a ruling", done.stderr)
+        self.assertEqual([p.name for p in (root / "results").iterdir()], ["err-1"])
 
 
 if __name__ == "__main__":
