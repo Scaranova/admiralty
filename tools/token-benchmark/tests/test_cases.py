@@ -111,11 +111,56 @@ The settings cannot be changed. STOCKROOM_ variables are ignored."""
             self.assertIn("free up to 24 hours", good)
             self.assertEqual(self.failed("1", good.replace("free up to 24 hours", new)), ["free for 24 hours"], new)
 
+    def test_the_question_refuses_wrong_free_periods(self):
+        good = fixture.solution_answers(CASES["1"])[0]
+        for new, name in (("free once a day has passed", "free for 24 hours"), ("free from one day on", "free for 24 hours"),
+                          ("never free, not even for a day", "free for 24 hours"), ("free up to 2 days, a day more than usual", "free for 24 hours"),
+                          ("charged for the first day, then free", "free for 24 hours"), ("free up to 48 hours (not one day)", "free for 24 hours"),
+                          ("free for 12 hours, half a day", "free for 24 hours")):
+            self.assertIn("free up to 24 hours", good)
+            self.assertEqual(self.failed("1", good.replace("free up to 24 hours", new)), [name], new)
+        self.assertEqual(self.failed("1", good.replace("lowers the `reserved` count", "does not lower the reservation")),
+                         ["reserved goes down, the shelf count stays"])
+
+    def test_a_topic_without_its_defect_is_not_a_finding(self):
+        clear = ("Damaged goods are handled too: they stay off the shelf.",
+                 "Damaged items are also left out of stock, which is correct.",
+                 "Damaged goods are not made available, whatever their condition.",
+                 "The damaged flag and the warehouse condition were reviewed, fine.",
+                 "The 30 days window starts at shipping, not at the order date. Correct.",
+                 "The order placed 30 days ago and shipped later is handled: the window uses the shipping date.",
+                 "The discount is applied to the credit, nothing missing.",
+                 "Check the discount and the refund: the unit price is before the discount in the catalogue.",
+                 "The money back equals what was paid, the discount is not higher than it should be.",
+                 "Rounding to the penny with money.percent is correct, no float there.",
+                 "Events: I have not checked them.", "Logging is not a concern here, add nothing.", "No event handling problems.",
+                 "The order's month and the return date were both considered for the month report; shipping is unaffected.",
+                 "The month report uses the order date of shipping, as the return date should. Fine.",
+                 "Items shipped: the return quantity is checked against units, no more than shipped, also for earlier returns.",
+                 "Returned goods go back to stock even when damaged is false; returns of pieces shipped are limited, never twice.",
+                 "The status of each order is checked to be shipped, never a draft.",
+                 "Older data files load: `_load` reads returns, so nothing will fail.",
+                 "I looked at returns: quantity, damaged stock, the 30 days window from order date and shipping date.",
+                 "The return code should be reviewed again: items, goods, stock, condition, discount, credit, events, dates, shipping and order date are all involved.")
+        for text in clear:
+            self.assertEqual(self.score("- " + text), set(), text)
+        self.assertEqual(self.score("\n\n".join("- " + t for t in clear)), set())
+
     def test_a_review_takes_other_words(self):
         for text, bug in (("Damaged items are made available again too.", "damaged goods go back to the shelf"),
                           ("The window is counted from the order date instead of the shipping date: 30 days.", "the 30 days run from the creation, not the shipping"),
                           ("The money back ignores the discount.", "the refund ignores the quantity discount"),
                           ("A return writes no event.", "nothing is written to the event log"),
+                          ("No audit event is recorded for a return.", "nothing is written to the event log"),
+                          ("`create` never calls `audit.record`.", "nothing is written to the event log"),
+                          ("`create` adds damaged items to `on_hand`.", "damaged goods go back to the shelf"),
+                          ("The shelf count goes up regardless of the damaged flag.", "damaged goods go back to the shelf"),
+                          ("The damaged flag is ignored, so broken units are restocked.", "damaged goods go back to the shelf"),
+                          ("The window starts at creation; it should start at shipping, 30 days.", "the 30 days run from the creation, not the shipping"),
+                          ("The 30 days are counted from `created`, not from `shipped`.", "the 30 days run from the creation, not the shipping"),
+                          ("A second return of the same units is accepted.", "earlier returns are not counted: more can come back than was shipped"),
+                          ("`refund_for` leaves out the quantity discount.", "the refund ignores the quantity discount"),
+                          ("The refund uses the list price, so a discounted order gets back too much.", "the refund ignores the quantity discount"),
                           ("The report books a refund in the order's month, it should use the month of the return.", "refunds are counted in the month of the order")):
             self.assertIn(bug, self.score("- " + text), text)
 
