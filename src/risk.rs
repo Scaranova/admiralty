@@ -111,10 +111,13 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
     let plain = bare_quotes(&shown).replace("&&", ";").replace("||", ";").replace("|&", "|").replace(">&", "> ").replace("&>", ">");
     if let Some(v) = GIT_VARIABLES.iter().find(|v| gives_program(&shown, v)) { return Some(format!("sets {v}")); }
     let (mut at, mut open) = (0, vec![]);
+    // The folder the last `cd` led to, and how many quotes and brackets were open there: past them, it is undone.
+    let mut place: Option<(usize, String)> = None;
     for part in plain.split_inclusive(|c: char| ";&|()`{}[]\"'\n,".contains(c)) {
         let from = at;
         at += part.len();
-        let within = innermost(&open).to_vec();
+        let (within, depth) = (innermost(&open).to_vec(), open.len());
+        if place.as_ref().is_some_and(|(d, _)| depth < *d) { place = None; }
         follow(&mut open, part);
         let after_pipe = std::mem::replace(&mut piped, part.ends_with('|'));
         let words: Vec<&str> = part.trim_end_matches(|c: char| ";&|()`{}[]\"'\n,".contains(c)).split_whitespace().collect();
@@ -129,7 +132,16 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
                 if p == "rm" && only_temporary(all.get(n + 1..).unwrap_or(&[])) { break; }
                 if p == "claude" && !args.iter().any(|a| ["--help", "--version"].contains(a)) { return Some("runs claude".into()); }
                 let args = all.get(n + 1..).unwrap_or(args);
-                if p == "git" { if let Some(g) = git_risk(args, &cmd) { return Some(format!("runs git {g}")); } }
+                // In a pipe or in the background it moves a shell of its own.
+                if ["cd", "pushd", "popd"].contains(&p) && !after_pipe && !part.ends_with(['|', '&']) {
+                    let to = args.iter().find(|a| !a.starts_with('-')).copied().unwrap_or("");
+                    place = Some((depth, place.as_ref().map_or(to.into(), |(_, from)| joined(from, to))));
+                }
+                let folder = place.as_ref().map(|(_, f)| f.as_str());
+                if p == "git" {
+                    let folder = folder.filter(|_| !cmd.contains("GIT_DIR=") && !cmd.contains("GIT_WORK_TREE="));
+                    if let Some(g) = git_risk(args, folder) { return Some(format!("runs git {g}")); }
+                }
                 let starts = p == "admiralty" && !w.contains('=') && *w != "/admiralty" && (within.is_empty() || w.contains("target/")) && args.first() != Some(&"window")
                     || p == "cargo" && args.iter().find(|a| !a.starts_with(['-', '+'])).is_some_and(|a| ["run", "r"].contains(a))
                         && (low.contains("admiralty_db") || names_repository(&low) || dirs.iter().any(|d| d.ends_with("/admiralty")));
@@ -141,12 +153,33 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
                     if let Some(b) = args.iter().find(|a| bad.iter().any(|b| flagged(a, b))) { return Some(format!("runs {p} {b}")); }
                 }
             }
-            start = lead.passes(w, n, start);
+            start = lead.passes(w, n, start) || runs_next(&words[..n], w);
         }
     }
     if let Some(f) = runs_a_download(&plain) { return Some(format!("runs {f}, just downloaded")); }
     writes_outside(&cmd, dirs).map(|p| format!("writes to {p}"))
 }
+
+/// `w` stands among the arguments of another program (`before`), and what follows it is a command.
+fn runs_next(before: &[&str], w: &str) -> bool {
+    w == "foreach" && before.contains(&"submodule") || w == "run" && before.contains(&"bisect")
+}
+
+/// A path without its . and .. parts.
+fn resolve(path: &str) -> String {
+    let mut parts: Vec<&str> = vec![];
+    for p in path.split('/') {
+        match p { "" | "." => {} ".." => { parts.pop(); } p => parts.push(p) }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+/// Where `path` leads from the folder `base`; as it is when it does not begin there.
+fn joined(base: &str, path: &str) -> String {
+    if path.is_empty() || path.starts_with(['/', '~', '$', '`']) { path.into() } else { resolve(&format!("{base}/{path}")) }
+}
+
+fn in_a_worktree(folder: &str) -> bool { folder.contains("/worktrees/") && !folder.contains("..") }
 
 /// The first word that is the program itself: past all that a Lead passes.
 fn program(words: &[&str]) -> usize {
@@ -196,7 +229,8 @@ fn runs_a_download(plain: &str) -> Option<String> {
 }
 
 /// git keeps nearly everything: only what leaves the machine, drops work or rewrites commits is asked for.
-fn git_risk(args: &[&str], cmd: &str) -> Option<String> {
+/// `folder`: where it runs, when the command says so.
+fn git_risk<'a>(args: &[&'a str], mut folder: Option<&'a str>) -> Option<String> {
     let mut rest = args;
     while let Some(a) = rest.first().filter(|a| a.starts_with('-')) {
         let free = |v: &str| {
@@ -206,6 +240,8 @@ fn git_risk(args: &[&str], cmd: &str) -> Option<String> {
         };
         if *a == "-c" && !rest.get(1).is_some_and(|v| free(v)) { return Some("-c".into()); }
         if a.starts_with("--config-env") || a.starts_with("--exec-path=") { return Some(a.split('=').next().unwrap_or(a).into()); }
+        if *a == "-C" { folder = rest.get(1).copied(); }
+        if a.starts_with("--git-dir") || a.starts_with("--work-tree") { folder = None; }
         rest = rest.get(if ["-C", "-c", "--git-dir", "--work-tree", "--namespace"].contains(a) { 2 } else { 1 }..).unwrap_or(&[]);
     }
     let (sub, rest) = rest.split_first()?;
@@ -218,12 +254,8 @@ fn git_risk(args: &[&str], cmd: &str) -> Option<String> {
     let bad = match *sub {
         "push" | "clean" | "rebase" | "rm" | "gc" | "prune" | "filter-branch" | "filter-repo" | "update-ref" | "reflog" => true,
         // The Admiral merges into the main line; between the fleet's worktrees, ships merge freely.
-        "merge" | "pull" => {
-            // Where it runs: the last `cd` or `-C` before it.
-            let before = cmd.split(&format!(" {sub}")).next().unwrap_or("");
-            let at = before.rfind("cd ").max(before.rfind("-C "));
-            !at.is_some_and(|i| before[i..].split([';', '&', '\n']).next().unwrap_or("").contains("/worktrees/"))
-        }
+        "merge" | "pull" => !folder.is_some_and(in_a_worktree),
+        "lfs" | "subtree" => has(&["push"]),
         "reset" => has(&["--hard", "--merge", "--keep"]),
         "restore" => !has(&["--staged"]) || has(&["--worktree"]),
         "checkout" => has(&["--", ".", "-f", "--force", "-B"]) 
@@ -454,9 +486,34 @@ fn closing(text: &str, quote: char) -> Option<usize> {
     None
 }
 
+/// The command with the quotes in its # comments blanked: an apostrophe there opens nothing. Their words stay.
+fn bare_comments(cmd: &str) -> String {
+    let (mut out, mut i, mut last) = (String::new(), 0, '\n');
+    while let Some(c) = cmd[i..].chars().next() {
+        let next = i + c.len_utf8();
+        if c == '#' && (last.is_whitespace() || ";&|()".contains(last)) {
+            let end = cmd[i..].find('\n').map_or(cmd.len(), |k| i + k);
+            out.push_str(&cmd[i..end].replace(['"', '\'', '`'], " "));
+            (i, last) = (end, c);
+            continue;
+        }
+        let end = match c {
+            '\\' => next + cmd[next..].chars().next().map_or(0, char::len_utf8),
+            '"' | '\'' => closing(&cmd[next..], c).map_or(cmd.len(), |k| next + k + 1),
+            _ => next,
+        };
+        out.push_str(&cmd[i..end]);
+        // An escaped character and a quoted piece are part of a word.
+        last = if end == next { c } else { 'x' };
+        i = end;
+    }
+    out
+}
+
 /// The command without the quoted arguments of the TEXT programs, unless a "$(…)" in them runs something.
 fn without_text(cmd: &str) -> String {
-    let (mut out, mut rest) = (String::new(), cmd);
+    let cmd = bare_comments(cmd);
+    let (mut out, mut rest) = (String::new(), cmd.as_str());
     while let Some(i) = rest.find(['"', '\'']) {
         let q = rest.as_bytes()[i] as char;
         out.push_str(&rest[..i]);
@@ -466,7 +523,7 @@ fn without_text(cmd: &str) -> String {
         let segment = out.rsplit(|c: char| ";&|()`\n".contains(c)).next().unwrap_or("");
         let words: Vec<&str> = segment.split_whitespace().collect();
         let prog = words.get(program(&words)).map_or("", |p| p.rsplit('/').next().unwrap_or(p));
-        let text = TEXT.contains(&prog);
+        let text = TEXT.contains(&prog) && !words.iter().enumerate().any(|(n, w)| runs_next(&words[..n], w));
         // Never closed: nothing of what follows is taken for text.
         let Some(end) = closing(rest, q) else { out.push(q); break };
         let inner = &rest[..end];
@@ -646,6 +703,43 @@ mod tests {
             assert!(r(c).is_some(), "{c}");
         }
         for c in ["flock F cargo test", "flock -n /tmp/l git status", "flock F echo 'rm x'", "flock /tmp/kill ls", "parallel gzip ::: a b", "stdbuf -o L grep kill x", "grep -rn flock src/"] {
+            assert_eq!(r(c), None, "{c}");
+        }
+    }
+
+    #[test]
+    fn a_merge_is_judged_by_its_own_folder() {
+        let wt = "/x/worktrees/r";
+        for c in ["cd W/a && git merge x && cd /main && git merge y", "git -C W/a status; git merge x", "(cd W/a && ls); git merge x", "bash -c \"cd W/a\" && git merge x",
+                  "cd W/a && git -C /main merge x", "cd W/a && cd ../../../main && git merge x", "cd W/a && git --git-dir=/main/.git merge x", "cd W/a && GIT_DIR=/main/.git git merge x",
+                  "cd W/a/../../../main && git merge x", "cd W/a | cat; git merge x", "cd W/a && cd - && git pull", "git merge x", "# cd W/a\ngit merge x"] {
+            let c = c.replace('W', wt);
+            assert!(r(&c).is_some(), "{c}");
+        }
+        for c in ["cd W/a && git merge x && cd W/b && git merge y", "cd W/a && git fetch origin && git merge origin/main 2>&1 | tail -3", "cd \"W/a\" && git merge x", "cd W/a\nfor b in x y; do git merge $b; done",
+                  "cd W/a && cd ui && git merge x", "cd W/a && cd ../b && git merge x", "(cd W/a && git merge x)", "bash -c \"cd W/a && git merge x\"", "git -C W/a merge x; git -C W/b merge y"] {
+            let c = c.replace('W', wt);
+            assert_eq!(r(&c), None, "{c}");
+        }
+    }
+
+    #[test]
+    fn a_comment_opens_no_quote() {
+        for c in ["git status # what's new\ngit push\necho 'done'", "ls # it's\nrm x\necho 'done'", "echo a;# don't\nrm x\necho 'b'", "bash -c \"git status # what's new\ngit push\necho 'done'\"",
+                  // No comment: the # stands in a word or in a quote.
+                  "echo a#b 'c'; rm x; echo 'd'", "echo ' # ' ; rm x ; echo ' # '", "echo \\# 'a'; rm x; echo 'b'"] {
+            assert!(r(c).is_some(), "{c}");
+        }
+        for c in ["git status # what's new\necho 'rm x'", "ls # it's fine\ngit commit -m 'Remove the kill switch'", "echo $# 'rm x'"] { assert_eq!(r(c), None, "{c}"); }
+    }
+
+    #[test]
+    fn a_command_git_runs_is_judged() {
+        for c in ["git submodule foreach git clean -fd", "git submodule foreach 'git clean -fd'", "git submodule foreach --recursive 'git fetch; git reset --hard'", "git -C \"$d\" submodule foreach --quiet rm x",
+                  "git bisect run rm x", "git lfs push origin main", "git subtree push --prefix a origin main"] {
+            assert!(r(c).is_some(), "{c}");
+        }
+        for c in ["git submodule foreach git status", "git submodule foreach 'git log -1'", "git submodule update --init", "git lfs ls-files", "git bisect run cargo test", "git log --grep 'submodule foreach; rm x'"] {
             assert_eq!(r(c), None, "{c}");
         }
     }
