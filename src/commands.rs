@@ -6,10 +6,11 @@ use crate::{agent, context, App};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-const BUILTIN: [(&str, &str); 6] = [
+const BUILTIN: [(&str, &str); 7] = [
     ("sortie", include_str!("../commands/sortie.md")), ("plan", include_str!("../commands/plan.md")),
     ("bug", include_str!("../commands/bug.md")), ("recon", include_str!("../commands/recon.md")),
     ("council", include_str!("../commands/council.md")), ("debrief", include_str!("../commands/debrief.md")),
+    ("finish", include_str!("../commands/finish.md")),
 ];
 
 const DIRECT: [(&str, &str, &str); 10] = [
