@@ -1,0 +1,8 @@
+{
+ "title": "Quick question on the code",
+ "turns": [
+  "When a customer cancels an order that was already confirmed, what exactly happens to the stock we had set aside for it, and how do we work out what they owe us? Tell me which functions do it, the default values involved, and how I can change those values for our shop without touching the code."
+ ],
+ "max_minutes": 15,
+ "max_usd": 3
+}

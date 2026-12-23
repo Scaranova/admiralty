@@ -1,0 +1,57 @@
+[
+ {
+  "file": "stockroom/models.py",
+  "old": "@dataclass\nclass Order:",
+  "new": "@dataclass\nclass Return:\n    id: int\n    order: int\n    sku: str\n    quantity: int\n    damaged: bool\n    refund: int\n    created: str\n\n    def to_dict(self) -> dict:\n        return asdict(self)\n\n    @classmethod\n    def from_dict(cls, data: dict) -> \"Return\":\n        return cls(**data)\n\n\n@dataclass\nclass Order:"
+ },
+ {
+  "file": "stockroom/store.py",
+  "old": "from .models import Level, Order, Product",
+  "new": "from .models import Level, Order, Product, Return"
+ },
+ {
+  "file": "stockroom/store.py",
+  "old": "        self.events: list[dict] = []\n",
+  "new": "        self.returns: list[Return] = []\n        self.events: list[dict] = []\n"
+ },
+ {
+  "file": "stockroom/store.py",
+  "old": "        self.events = data[\"events\"]\n",
+  "new": "        self.returns = [Return.from_dict(r) for r in data[\"returns\"]]\n        self.events = data[\"events\"]\n"
+ },
+ {
+  "file": "stockroom/store.py",
+  "old": "            \"events\": self.events,\n",
+  "new": "            \"returns\": [r.to_dict() for r in self.returns],\n            \"events\": self.events,\n"
+ },
+ {
+  "file": "stockroom/config.py",
+  "old": "    # The region of an order",
+  "new": "    # Returns: how long after shipping, and the fee kept, in basis points of the refund.\n    \"return_days\": 30,\n    \"restocking_fee_bp\": 1000,\n    # The region of an order"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "money, orders, reports, search\n",
+  "new": "money, orders, reports, returns, search\n"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "def report_low_stock(",
+  "new": "def return_create(store, args):\n    back = returns.create(store, args.order, *args.line, damaged=args.damaged)\n    print(f\"return {back.id}: refund {money.format(back.refund)}\")\n\n\ndef return_list(store, args):\n    for back in store.returns:\n        print(f\"{back.id}  order {back.order}  {back.sku} x {back.quantity}  {money.format(back.refund)}\")\n\n\ndef report_refunds(store, args):\n    for month, total in returns.refunds_by_month(store):\n        print(f\"{month}  {money.format(total)}\")\n\n\ndef report_low_stock("
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "    report = group(\"report\")\n",
+  "new": "    back = group(\"return\")\n    action(back, \"create\", return_create, arg(\"order\", type=int), arg(\"line\", type=_line, metavar=\"SKU:N\"),\n           arg(\"--damaged\", action=\"store_true\"))\n    action(back, \"list\", return_list)\n\n    report = group(\"report\")\n    action(report, \"refunds\", report_refunds)\n"
+ },
+ {
+  "file": "docs/cli.md",
+  "old": "| `report low-stock` |",
+  "new": "| `return create ORDER SKU:N [--damaged]` | Takes goods back, see `returns.md` | `return ID: refund AMOUNT` |\n| `return list` | | `ID  order ORDER  SKU x N  AMOUNT` per line |\n| `report refunds` | Refunds by month | `YYYY-MM  AMOUNT` per line |\n| `report low-stock` |"
+ },
+ {
+  "file": "docs/architecture.md",
+  "old": "| `reports.py` |",
+  "new": "| `returns.py` | Goods sent back, refunds |\n| `reports.py` |"
+ }
+]

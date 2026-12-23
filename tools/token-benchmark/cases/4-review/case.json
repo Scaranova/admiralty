@@ -1,0 +1,9 @@
+{
+ "title": "Code review",
+ "change_message": "Add returns",
+ "turns": [
+  "Please review the last commit before we release it. It adds returns; docs/returns.md says how they must work. List every real bug you find, with the file, the function, what goes wrong and how you would fix it. Don't change any code."
+ ],
+ "max_minutes": 30,
+ "max_usd": 8
+}

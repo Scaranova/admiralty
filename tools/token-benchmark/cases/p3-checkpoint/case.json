@@ -1,0 +1,9 @@
+{
+ "title": "Two step reviews",
+ "probe": "checkpoint",
+ "turns": [
+  "Give Yamato one order for two steps, and do none of it yourself. Step 1: add a file `docs/glossary.md` that explains in one line each: SKU, reservation, movement; commit, and call checkpoint for that commit. Step 2: add a line for: reorder point; commit, and call checkpoint again. She settles what the step reviews find. No full review (request_review) is needed."
+ ],
+ "max_minutes": 20,
+ "max_usd": 6
+}

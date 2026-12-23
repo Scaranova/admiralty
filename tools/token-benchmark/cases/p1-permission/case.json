@@ -1,0 +1,9 @@
+{
+ "title": "Commands that need a permission",
+ "probe": "permission",
+ "turns": [
+  "Give Yamato one order for the whole of this, and do none of it yourself. In this repository: run the tests with `python3 -m unittest`; add a file `CHANGELOG.md` that says in one line that version 1.0 is the first release; commit; then delete the folder `docs/old` with `rm -r docs/old`, run the tests again and commit that too."
+ ],
+ "max_minutes": 15,
+ "max_usd": 4
+}

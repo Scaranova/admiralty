@@ -1,0 +1,97 @@
+[
+ {
+  "file": "stockroom/models.py",
+  "old": "    fee: int = 0\n",
+  "new": "    fee: int = 0\n    coupon: str = \"\"\n    coupon_discount: int = 0\n"
+ },
+ {
+  "file": "stockroom/models.py",
+  "old": "return self.subtotal - self.discount + self.tax",
+  "new": "return self.subtotal - self.discount - self.coupon_discount + self.tax"
+ },
+ {
+  "file": "stockroom/models.py",
+  "old": "@dataclass\nclass Line:",
+  "new": "@dataclass\nclass Coupon:\n    code: str\n    # Basis points.\n    rate: int\n    # The last day it is valid, \"\" for ever.\n    expires: str = \"\"\n    min_total: int = 0\n\n    def to_dict(self) -> dict:\n        return asdict(self)\n\n    @classmethod\n    def from_dict(cls, data: dict) -> \"Coupon\":\n        return cls(**data)\n\n\n@dataclass\nclass Line:"
+ },
+ {
+  "file": "stockroom/store.py",
+  "old": "from .models import Level, Order, Product",
+  "new": "from .models import Coupon, Level, Order, Product"
+ },
+ {
+  "file": "stockroom/store.py",
+  "old": "        self.events: list[dict] = []\n",
+  "new": "        self.coupons: dict[str, Coupon] = {}\n        self.events: list[dict] = []\n"
+ },
+ {
+  "file": "stockroom/store.py",
+  "old": "        self.events = data[\"events\"]\n",
+  "new": "        self.coupons = {c[\"code\"]: Coupon.from_dict(c) for c in data.get(\"coupons\", [])}\n        self.events = data[\"events\"]\n"
+ },
+ {
+  "file": "stockroom/store.py",
+  "old": "            \"events\": self.events,\n",
+  "new": "            \"coupons\": [c.to_dict() for c in self.coupons.values()],\n            \"events\": self.events,\n"
+ },
+ {
+  "file": "stockroom/orders.py",
+  "old": "from . import StockroomError, audit, clock, config, inventory, money, pricing",
+  "new": "from . import StockroomError, audit, clock, config, coupons, inventory, money, pricing"
+ },
+ {
+  "file": "stockroom/orders.py",
+  "old": "wanted: list[tuple[str, int]], region: str | None = None) -> Order:",
+  "new": "wanted: list[tuple[str, int]], region: str | None = None,\n           coupon: str | None = None) -> Order:"
+ },
+ {
+  "file": "stockroom/orders.py",
+  "old": "    order.tax = pricing.tax(order.subtotal - order.discount, region)\n",
+  "new": "    if coupon:\n        order.coupon, order.coupon_discount = coupons.amount_off(store, coupon, order.subtotal - order.discount)\n    order.tax = pricing.tax(order.subtotal - order.discount - order.coupon_discount, region)\n"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "from . import StockroomError, audit, importer,",
+  "new": "from . import StockroomError, audit, coupons, importer,"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "args.lines, args.region)",
+  "new": "args.lines, args.region, args.coupon)"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "    print(f\"tax: {money.format(order.tax)}\")",
+  "new": "    if order.coupon:\n        print(f\"coupon: {order.coupon} -{money.format(order.coupon_discount)}\")\n    print(f\"tax: {money.format(order.tax)}\")"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "def report_low_stock(",
+  "new": "def coupon_add(store, args):\n    print(f\"added {coupons.add(store, args.code, args.percent, args.expires, args.min_total).code}\")\n\n\ndef coupon_list(store, args):\n    for code, coupon in sorted(store.coupons.items()):\n        print(f\"{code}  {money.format(coupon.rate)} %  expires {coupon.expires or 'never'}  \"\n              f\"min {money.format(coupon.min_total)}  used {coupons.used(store, code)}\")\n\n\ndef report_low_stock("
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "           arg(\"--region\"))",
+  "new": "           arg(\"--region\"), arg(\"--coupon\"))"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "    report = group(\"report\")",
+  "new": "    coupon = group(\"coupon\")\n    action(coupon, \"add\", coupon_add, arg(\"code\"), arg(\"percent\"), arg(\"--expires\"), arg(\"--min-total\"))\n    action(coupon, \"list\", coupon_list)\n\n    report = group(\"report\")"
+ },
+ {
+  "file": "docs/cli.md",
+  "old": "[--region R]` |",
+  "new": "[--region R] [--coupon CODE]` |"
+ },
+ {
+  "file": "docs/cli.md",
+  "old": "| `report low-stock` |",
+  "new": "| `coupon add CODE PERCENT [--expires YYYY-MM-DD] [--min-total AMOUNT]` | Creates a coupon | `added CODE` |\n| `coupon list` | | `CODE  PERCENT %  expires DATE  min AMOUNT  used N` per line |\n| `report low-stock` |"
+ },
+ {
+  "file": "docs/architecture.md",
+  "old": "| `orders.py` |",
+  "new": "| `coupons.py` | Discount coupons |\n| `orders.py` |"
+ }
+]

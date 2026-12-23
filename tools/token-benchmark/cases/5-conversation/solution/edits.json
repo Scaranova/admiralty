@@ -1,0 +1,92 @@
+[
+ {
+  "file": "stockroom/models.py",
+  "old": "    fee: int = 0\n",
+  "new": "    fee: int = 0\n    note: str = \"\"\n"
+ },
+ {
+  "file": "stockroom/orders.py",
+  "old": "region: str | None = None) -> Order:",
+  "new": "region: str | None = None,\n           note: str = \"\") -> Order:"
+ },
+ {
+  "file": "stockroom/orders.py",
+  "old": "    order.discount = pricing.discount(lines)\n",
+  "new": "    order.note = note\n    order.discount = pricing.discount(lines)\n"
+ },
+ {
+  "file": "stockroom/orders.py",
+  "old": "def cancellation_fee(",
+  "new": "def ship_all(store, order_ids: list[int]) -> list[Order]:\n    \"\"\"All or none: every order is checked before the first one ships.\"\"\"\n    for order_id in order_ids:\n        _expect(store.order(order_id), CONFIRMED)\n    return [ship(store, order_id) for order_id in dict.fromkeys(order_ids)]\n\n\ndef cancellation_fee("
+ },
+ {
+  "file": "stockroom/reports.py",
+  "old": "def low_stock(store) ->",
+  "new": "def movements(store, sku: str) -> list[tuple[str, str, int]]:\n    \"\"\"(time, event, quantity) of the stock events of a product.\"\"\"\n    store.product(sku)\n    return [(e[\"at\"], e[\"event\"], e[\"details\"].get(\"quantity\", e[\"details\"].get(\"difference\")))\n            for e in store.events if e[\"event\"].startswith(\"stock.\") and e[\"details\"][\"sku\"] == sku]\n\n\ndef low_stock(store, tag: str | None = None) ->"
+ },
+ {
+  "file": "stockroom/reports.py",
+  "old": "    for product in store.products.values():\n        level",
+  "new": "    for product in store.products.values():\n        if tag is not None and tag not in product.tags:\n            continue\n        level"
+ },
+ {
+  "file": "stockroom/search.py",
+  "old": "            found.append((-sum(scores), product.sku, product))\n    return [product for _, _, product in sorted(found, key=lambda row: row[:2])]",
+  "new": "            exact = product.sku.lower() == query.strip().lower()\n            found.append((not exact, -sum(scores), product.sku, product))\n    return [row[-1] for row in sorted(found, key=lambda row: row[:3])]"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "args.lines, args.region)",
+  "new": "args.lines, args.region, args.note)"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "    print(f\"order {orders.ship(store, args.id).id} shipped\")",
+  "new": "    for order in orders.ship_all(store, args.ids):\n        print(f\"order {order.id} shipped\")\n\n\ndef order_list(store, args):\n    for _, order in sorted(store.orders.items()):\n        if args.status in (None, order.status):\n            print(f\"{order.id}  {order.status}  {order.customer}  {money.format(order.total)}\")"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "    print(f\"region: {order.region}\")\n",
+  "new": "    print(f\"region: {order.region}\")\n    if order.note:\n        print(f\"note: {order.note}\")\n"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "reports.low_stock(store):",
+  "new": "reports.low_stock(store, args.tag):"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "def report_value(",
+  "new": "def report_movements(store, args):\n    for at, event, quantity in reports.movements(store, args.sku):\n        print(f\"{at}  {event}  {quantity}\")\n\n\ndef report_value("
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "           arg(\"--region\"))",
+  "new": "           arg(\"--region\"), arg(\"--note\", default=\"\"))\n    action(order, \"ship\", order_ship, arg(\"ids\", nargs=\"+\", type=int, metavar=\"ID\"))\n    action(order, \"list\", order_list, arg(\"--status\"))"
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "(\"ship\", order_ship), ",
+  "new": ""
+ },
+ {
+  "file": "stockroom/cli.py",
+  "old": "\"low-stock\", report_low_stock)",
+  "new": "\"low-stock\", report_low_stock, arg(\"--tag\"))\n    action(report, \"movements\", report_movements, arg(\"sku\"))"
+ },
+ {
+  "file": "docs/cli.md",
+  "old": "[--region R]` |",
+  "new": "[--region R] [--note TEXT]` |"
+ },
+ {
+  "file": "docs/cli.md",
+  "old": "| `order ship ID` | Takes the goods off the shelf | `order ID shipped` |",
+  "new": "| `order ship ID...` | Takes the goods off the shelf, all orders or none | `order ID shipped` per order |\n| `order list [--status STATUS]` | | `ID  STATUS  CUSTOMER  TOTAL` per line |"
+ },
+ {
+  "file": "docs/cli.md",
+  "old": "| `report low-stock` |",
+  "new": "| `report movements SKU` | Stock events of a product | `TIME  EVENT  QUANTITY` per line |\n| `report low-stock [--tag TAG]` |"
+ }
+]

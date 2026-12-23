@@ -1,0 +1,8 @@
+{
+ "title": "Large job",
+ "turns": [
+  "docs/formats describes nine file formats for products, but only CSV exists. Implement the eight others (tsv, jsonl, ini, xml, fixed, markdown, edi, cards) exactly as their documents say. Each is a module in stockroom/formats, registered under its name and its extension, with a thorough test file of its own that covers the round trip, the exact output and every error the document lists. `product import` and `product export` must work with all of them. Update the status line of each document when its format is done. Standard library only."
+ ],
+ "max_minutes": 90,
+ "max_usd": 30
+}
