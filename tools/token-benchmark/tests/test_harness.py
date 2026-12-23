@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import queue
 import re
 import shutil
 import signal
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import unittest.mock
 import urllib.request
@@ -785,6 +787,34 @@ for t in (s.SOCK_DGRAM, s.SOCK_DGRAM | s.SOCK_CLOEXEC, s.SOCK_RAW):
             self.assertTrue(sides.REFUSED.search(text), text)
         for text in ("python3 -m unittest", "git commit -m push", "rm -rf /tmp/x", "rm -r build"):
             self.assertFalse(sides.REFUSED.search(text), text)
+
+
+class FinalAnswer(unittest.TestCase):
+    """A case with orders is scored on the final answer alone, on every side."""
+
+    def test_what_is_said_on_the_way_does_not_count(self):
+        side = sides.Plain(types.SimpleNamespace(quiet=0))
+        side.guard, side._send, side.lines = lambda: None, lambda data: None, queue.Queue()
+        say = lambda text: {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [{"type": "text", "text": text}]}}
+        for event in (say("On the way: a bug."), say("The final answer."), {"type": "result", "subtype": "success", "result": ""}):
+            side.lines.put(event)
+        whole = side.turn("Review it")
+        self.assertIn("On the way", whole)
+        self.assertEqual(tb.scored({"orders_min": 1}, side, [whole]), ["The final answer."])
+        self.assertEqual(tb.scored({}, side, [whole]), [whole])
+
+    def test_the_flagships_last_message_is_her_final_answer(self):
+        folder = Path(tempfile.mkdtemp(prefix="tb-test-", dir="/var/tmp"))
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        with contextlib.closing(sqlite3.connect(folder / "bench.db")) as db, db:
+            db.execute("CREATE TABLE ships (id INTEGER PRIMARY KEY, name TEXT)")
+            db.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, author TEXT, kind TEXT, body TEXT)")
+            db.executemany("INSERT INTO ships VALUES (?, ?)", [(1, "Nagato"), (7, "Yahagi")])
+            db.executemany("INSERT INTO messages (author, kind, body) VALUES (?, 'text', ?)",
+                           [("1", "Yahagi takes it."), ("7", "Her findings."), ("1", "The final answer."), ("7", "A late word.")])
+        side = sides.Fleet.__new__(sides.Fleet)
+        side.database = folder / "bench.db"
+        self.assertEqual(tb.scored({"orders_min": 1}, side, ["all the team said"]), ["The final answer."])
 
 
 class Builds(unittest.TestCase):

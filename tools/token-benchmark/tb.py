@@ -414,19 +414,28 @@ class Job:
         if self.step("looking for a limit", self.limited, ""):
             status, reason = "rate limit", self.limit
         self.step("the answers", lambda: (self.results / "answers.json").write_text(json.dumps(answers, indent=1, ensure_ascii=False)), None)
-        # Cases with orders are scored on the flagship's last word, not on every ship's text. Earlier turns keep the team's text.
-        database = getattr(side, "database", None)      # read before the side's finish copies it: the checks come first
-        if answers and "orders_min" in self.case and isinstance(side, sides.Fleet):
-            scored = answers[:-1] + [self.step("the flagship's last word", lambda: last_word(database.parent), "") if database and database.exists() else ""]
-        else:
-            scored = answers
-        checks = self.step("the checks", lambda: fixture.confined_check(self.case, self.repo, self.commit, scored, self.tmp), []) if self.commit else []
+        # Read before the side's finish copies the fleet's database: the checks come first.
+        read = self.step("the final answer", lambda: scored(self.case, side, answers), [])
+        checks = self.step("the checks", lambda: fixture.confined_check(self.case, self.repo, self.commit, read, self.tmp), []) if self.commit else []
         if self.commit:
             self.step("the patch", lambda: (self.results / "result.patch").write_text(self.git("diff", "--no-ext-diff", "--no-textconv", self.commit) + "\n"), None)
         ending = nothing | self.step("the side's own record", side.finish, {})
         shutil.rmtree(self.tmp, ignore_errors=True)
         ending |= self.step("tidying /tmp", lambda: tidy(SHARED, self.shared, measure.named_in_tmp(self.results)), {})
         return self.record(side, status, reason, settings, answers, checks, swept, ending)
+
+
+def scored(case: dict, side, answers: list[str]) -> list[str]:
+    """What the checks read. In a case with orders the last turn is scored on the final answer alone, the flagship's or a
+    plain session's, so that nothing said on the way counts on either side. answers.json keeps all of it."""
+    if not answers or "orders_min" not in case:
+        return answers
+    if isinstance(side, sides.Fleet):
+        database = getattr(side, "database", None)
+        final = last_word(database.parent) if database and database.exists() else ""
+    else:
+        final = side.final
+    return [*answers[:-1], final]
 
 
 def score_of(checks: list[dict]) -> list[int] | None:

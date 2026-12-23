@@ -52,6 +52,8 @@ for `plain`, to calibrate them.
 
 - **Mechanism met**: at least `orders_min` orders done by ships other than the flagship, who edited nothing herself with Edit or Write (an edit
   through her shell is not seen). Else the run is counted and in no median.
+- **What is scored**: in these cases the final answer alone, the flagship's last message or a plain session's, on every side;
+  `answers.json` keeps all that was said.
 - **Orders**: from `bench.db`, `calls.jsonl` and the sessions' logs, one line per order: rating, think, models and efforts it was worked on, changes of
   model, what the next call wrote to the cache, climbs (the build's own system line `⬆ @X climbs from A to B for order N (trigger)`), messages
   with an effort, messages that sent her back after she had closed it. A step review she makes meanwhile counts for her open order; the
