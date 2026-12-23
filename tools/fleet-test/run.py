@@ -394,6 +394,44 @@ def a_second_daemon_leaves_the_database_alone(f):
     f.api(f"permissions/{id}", {"allow": False})
 
 
+def finish_has_a_plan(f):
+    plan = lambda: f.api("snapshot")["finish_plan"]
+    write = lambda by, **b: f.tell(by, "finish_plan", b)
+    steps = [{"text": "Build <b>it</b>", "operation": "docs", "state": "in progress"}, {"text": "Merge it"}]
+    f.tell("Nagato", "create_operation", {"order": "write the docs", "name": "docs"})
+    assert "error" in write("Nagato", steps=steps) and plan() is None
+    f.order("/finish the docs")
+    f.idle()
+    assert plan()["ship"] == f.id["Nagato"] and plan()["steps"] == []
+    assert "finish_plan" in f.got("Nagato")[-1] and "the docs" in f.got("Nagato")[-1], f.got("Nagato")[-1]
+    assert "error" in write("Mutsu", steps=steps) and plan()["steps"] == []
+    assert write("Nagato", steps=steps) == {"ok": True, "done": "0 of 2"}
+    assert write("Nagato", step=1, state="done")["done"] == "1 of 2"
+    write("Nagato", step=2, state="blocked", why="no slot")
+    docs = next(o["id"] for o in f.api("snapshot")["operations"] if o["name"] == "docs")
+    seen = plan()
+    assert [(s["text"], s["op"], s["state"], s["why"]) for s in seen["steps"]] == [
+        ("Build <b>it</b>", docs, "done", ""), ("Merge it", f.op, "blocked", "no slot")], seen
+    # It outlives a restart, and an operation of it that is deleted.
+    f.stop()
+    f.start()
+    assert plan() == seen
+    f.api(f"operations/{docs}/delete", {})
+    assert write("Nagato", step=2, state="done")["done"] == "2 of 2" and plan()["steps"][0]["name"] == "docs"
+    f.order("/finish again")
+    f.idle()
+    assert plan()["steps"] == [] and plan()["at"] > seen["at"]
+    assert not f.api("finish-plan/dismiss", {"at": seen["at"]})["ok"] and plan()
+    assert f.api("finish-plan/dismiss", {"at": plan()["at"]})["ok"] and plan() is None
+    assert "error" in write("Nagato", steps=steps)
+    # Only a flagship is offered the tool.
+    assert (f.entries("Nagato", "flagship")[0], f.entries("Mutsu", "flagship")[0]) == ("1", "0")
+    for flag in ("1", "0"):
+        hub = subprocess.run([BIN, "mcp", "1", "1"], env={**f.env, "ADMIRALTY_FLAGSHIP": flag}, capture_output=True, text=True, timeout=WAIT,
+                             input='{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}\n')
+        assert ("finish_plan" in hub.stdout) == (flag == "1") and "send_message" in hub.stdout
+
+
 def text_is_no_verdict_without_the_switch(f):
     f.order("@Mutsu go", ["approve", RM])
     id = pending(f)
@@ -517,7 +555,7 @@ TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE
          (a_reminder_after_a_compaction_repeats_the_request, {**ON, "FAKE_JUDGE_CONTEXT": "50000", "FAKE_VERDICTS": '["hm", "REFUSE {id}: no need"]'}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (finish_has_a_plan, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 
 
