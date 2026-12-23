@@ -306,7 +306,7 @@ async fn recon(app: Arc<App>, o: Operation, dir: String, prompt: String) {
     show(&app, scout, o.id, "docked", "").await;
     match answer {
         Ok(a) => app.post_aside(o.id, scout.id, &a).await,
-        Err(e) => app.post(o.id, "system", "text", &format!("The recon failed: {e}")).await,
+        Err(e) => { app.post(o.id, "system", "text", &format!("The recon failed: {e}")).await; }
     }
 }
 
@@ -322,7 +322,7 @@ async fn council(app: Arc<App>, o: Operation, question: String, prompt: String) 
         show(app, s, o.id, "docked", "").await;
         match &r {
             Ok(a) => app.post_aside(o.id, s.id, a).await,
-            Err(e) => app.post(o.id, "system", "text", &format!("@{} gave no opinion: {e}", s.name)).await,
+            Err(e) => { app.post(o.id, "system", "text", &format!("@{} gave no opinion: {e}", s.name)).await; }
         }
         r.ok().map(|a| format!("## {}\n{a}", s.name))
     }});
