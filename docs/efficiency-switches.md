@@ -154,7 +154,7 @@ at once: it does not go through the ladder.
 
 The order goes on with her next message, her context kept. The last words of the turn in which she escalated are not sent as a
 report to the order's author, who hears of it when the work ends; another ship who had set off that turn gets her answer.
-If she closes the order in that same turn, nothing goes on: the author gets those words.
+If the order is closed, or given to another ship, before that turn ends, nothing goes on with her: the author gets those words.
 
 The order is worked on at the ceiling until it is done, through a compaction too, and also when it is reassigned. The usual
 rules still pick the model of each message: a lighter one is read on its own model, the Admiral's words on hers, another

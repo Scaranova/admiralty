@@ -542,7 +542,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             app.orders.lock().unwrap().remove(&(ship.id, op));
             let quiet = app.unreported.lock().unwrap().remove(&(ship.id, op));
             let froms = if quiet { String::new() } else { app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default() };
-            let (text, sent) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
+            let (text, sent, climbs) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
             let judged = app.to_judge.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
             app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));
             // Her turn is over, but she still awaits an answer.
@@ -551,9 +551,9 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             auto_compact(app, ship, op).await;
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
             // A ship ordered by another ship reports back on her own: her last words of the
-            // turn go to whoever gave the order, unless she already wrote to her.
+            // turn go to whoever gave the order, unless she already wrote to her or the order goes on (ladder.rs).
             // Several senders when she answered a batch: each ship among them gets the report.
-            for from in froms.split(',').filter(|f| !f.is_empty()) {
+            for from in froms.split(',').filter(|f| !f.is_empty() && !climbs.values().any(|a| a == f)) {
             if from != "Admiral" && !text.is_empty() && !sent.contains(from) {
                 let to = app.db.lock().await.ships().ok().and_then(|v| v.into_iter().find(|x| x.name == from));
                 if let Some(to) = to {

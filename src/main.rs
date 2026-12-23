@@ -75,8 +75,9 @@ pub struct App {
     /// the turn ends, instead of being slipped into it, where the newer message overshadowed the older one.
     pub busy: std::sync::Mutex<std::collections::HashSet<Key>>,
     pub inbox: std::sync::Mutex<HashMap<Key, Vec<(String, String)>>>,
-    /// The current turn: its last text, and the ships it already messaged.
-    pub turn: std::sync::Mutex<HashMap<Key, (String, std::collections::HashSet<String>)>>,
+    /// The current turn: its last text, the ships it already messaged, and the orders that climbed in it with their authors,
+    /// who get no report of it.
+    pub turn: std::sync::Mutex<HashMap<Key, (String, std::collections::HashSet<String>, HashMap<i64, String>)>>,
     pub costs: std::sync::Mutex<HashMap<Key, f64>>,
     /// Spent by the one-shot officers of each operation (reviews, recon, council).
     pub one_shot_costs: std::sync::Mutex<HashMap<i64, f64>>,

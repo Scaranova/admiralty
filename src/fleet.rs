@@ -88,6 +88,15 @@ async fn order_ended(app: &App, op: i64, id: i64, closed_by: Option<i64>) {
     crate::ladder::ended(app, ship, &tasks, op, id);
 }
 
+/// Gives an order to another ship. False: no open order with that number.
+async fn reassign(app: &App, op: i64, id: i64, to: &crate::db::Ship) -> anyhow::Result<bool> {
+    let (before, n) = { let db = app.db.lock().await; (db.tasks(op)?, db.reassign_task(op, id, &to.name)?) };
+    if n == 0 { return Ok(false); }
+    let had = before.iter().find(|t| t["id"] == id).map(|t| s(t, "assignee")).unwrap_or_default();
+    if let Some(x) = ship_by_name(app, had).await.filter(|x| x.id != to.id) { crate::ladder::left(app, x.id, &before, op, id); }
+    Ok(true)
+}
+
 /// Orders waiting on others are handed over once every prerequisite is done.
 async fn release_waiting(app: &Arc<App>, op: i64) {
     let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
@@ -178,8 +187,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         }
         "reassign_task" => {
             let to = ship_by_name(&app, s(&b, "assignee")).await.ok_or_else(|| err("no such ship"))?;
-            let n = app.db.lock().await.reassign_task(op, i(&b, "id"), &to.name).map_err(err)?;
-            if n == 0 { return Ok(Json(json!({"error": "no open order with that id"}))); }
+            if !reassign(&app, op, i(&b, "id"), &to).await.map_err(err)? { return Ok(Json(json!({"error": "no open order with that id"}))); }
             app.post_by(op, me.id, &format!("🔁 Order {} reassigned to @{} by @{}.", i(&b, "id"), to.name, me.name)).await;
             let task = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == i(&b, "id")).unwrap_or_default();
             want(&app, &to, op, &me.name, &task, true);
@@ -224,9 +232,9 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             if !app.allow_chatter(op).await { return Ok(Json(json!({"error": "budget limit reached for this operation; report to the Admiral and wait for orders"}))); }
             match crate::ladder::climb(&app, &me, op, "escalate", s(&b, "reason")).await.map_err(err)? {
                 Some(c) => {
-                    // Her last words of this turn are no report to the author: the order goes on. As if she had written to her
-                    // (send_message above); any other ship who set off this turn still gets her answer.
-                    app.turn.lock().unwrap().entry((ship, op)).or_default().1.insert(c.author.clone());
+                    // Her last words of this turn are no report to the author: the order goes on. Any other ship who set off this
+                    // turn still gets her answer.
+                    app.turn.lock().unwrap().entry((ship, op)).or_default().2.insert(c.order, c.author.clone());
                     // Asked for with the message, so that a lighter one handed over with it does not go before it.
                     app.wanted.lock().unwrap().entry((ship, op)).or_default()
                         .push(agent::Wanted { from: c.author.clone(), model: Some(c.to.clone()), think: None, with: agent::Source::Climb(c.order) });
@@ -444,7 +452,7 @@ pub async fn pins(State(app): S, Path(op): Path<i64>) -> R {
 pub async fn admiral_task(State(app): S, Path((op, id)): Path<(i64, i64)>, Json(b): Json<Value>) -> R {
     if let Some(name) = b["assignee"].as_str() {
         let to = ship_by_name(&app, name).await.ok_or_else(|| err("no such ship"))?;
-        if app.db.lock().await.reassign_task(op, id, &to.name).map_err(err)? == 0 { return Err(err("no open order with that number")); }
+        if !reassign(&app, op, id, &to).await.map_err(err)? { return Err(err("no open order with that number")); }
         let task = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == id).unwrap_or_default();
         app.post(op, "system", "text", &format!("🔁 Order {id} reassigned to @{} by the Admiral.", to.name)).await;
         if task["status"] == "open" {

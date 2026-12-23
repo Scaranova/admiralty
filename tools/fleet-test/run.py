@@ -610,7 +610,7 @@ def stuck_she_climbs(f):
 
 
 def a_climb_stays_in_its_order(f):
-    """Not in another order of hers, nor in the order of the same number of another operation."""
+    """Not in another order of hers."""
     join(f, "Mutsu")
     first = post(f, "Mutsu")
     f.tell("Mutsu", "escalate", {"reason": "stuck"})
@@ -628,14 +628,21 @@ def a_climb_stays_in_its_order(f):
     assert len(climbs(f)) == 2 and f"order {first + 1} " in climbs(f)[1] and models(f, "Mutsu")[5:] == [], (climbs(f), models(f, "Mutsu"))
     f.tell("Mutsu", "escalate", {"reason": "stuck"})
     assert models(f, "Mutsu")[5:] == ["opus"] and f"order {again} " in climbs(f)[2], (climbs(f), models(f, "Mutsu"))
-    f.op = f.api("operations", {"text": "hello", "workdir": f.repo})["id"]
+
+
+def a_cleared_operation_forgets_its_climbs(f):
+    join(f, "Mutsu")
+    n = post(f, "Mutsu")
+    f.tell("Mutsu", "escalate", {"reason": "stuck"})
+    assert models(f, "Mutsu") == ["sonnet", "opus"], models(f, "Mutsu")
+    f.api(f"operations/{f.op}/clear", {})
     f.idle()
     join(f, "Mutsu")
-    n = len(f.got("Mutsu"))
-    while post(f, "Mutsu") < again:
-        pass
+    assert post(f, "Mutsu") == n  # the number is given again
     said(f, "a finding")
-    assert not [t for t in f.got("Mutsu")[n:] if t.startswith("/model")], f.got("Mutsu")[n:]
+    args = f.entries("Mutsu", "args")
+    assert len(args) == 2 and args[1][args[1].index("--model") + 1] == "sonnet" and models(f, "Mutsu") == ["sonnet", "opus"], f.got("Mutsu")
+    assert f.tell("Mutsu", "escalate", {"reason": "stuck"})["ok"] is True and models(f, "Mutsu")[2:] == ["opus"], f.got("Mutsu")
 
 
 def a_climb_leaves_how_hard_she_thinks(f):
@@ -692,6 +699,27 @@ def closed_in_the_same_turn_nothing_goes_on(f):
     said(f, "how far?\nDO: " + json.dumps([["escalate", {"reason": "stuck"}], ["complete_task", {"id": n}], ["say", "closed"]]))
     assert any("[Mutsu] Report: closed" in t for t in f.got("Nagato")[before:]), f.got("Nagato")[before:]
     assert len(climbs(f)) == 1 and not any("goes on" in t for t in f.got("Mutsu")), f.got("Mutsu")
+    # She wrote to the author herself in that turn: no report on top of it.
+    n = post(f, "Mutsu")
+    said(f, "how far?\nDO: " + json.dumps([["escalate", {"reason": "stuck"}], ["send_message", {"to": "Nagato", "text": "by hand"}],
+                                           ["complete_task", {"id": n}], ["say", "twice"]]))
+    got = f.got("Nagato")
+    assert len(climbs(f)) == 2 and any("by hand" in t for t in got) and not any("Report: twice" in t for t in got), got
+
+
+def given_away_in_the_same_turn_nothing_goes_on(f):
+    """By a ship who commands, then by the Admiral on the board. The order stays at its ceiling."""
+    join(f, "Mutsu", "Yahagi")
+    for k, give in enumerate((lambda n: f.tell("Nagato", "reassign_task", {"id": n, "assignee": "Yahagi"}, idle=False),
+                              lambda n: f.api(f"operations/{f.op}/tasks/{n}", {"assignee": "Yahagi"}))):
+        n = post(f, "Mutsu")
+        f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "how far?\nDO: " + json.dumps([["escalate", {"reason": "stuck"}], ["sleep", 3], ["say", "early"]])}, idle=False)
+        f.until(lambda: len(f.entries("Mutsu", "answer")) == k + 1)
+        give(n)
+        f.idle()
+        assert len(climbs(f)) == k + 1 and not any("goes on" in t for t in f.got("Mutsu")), f.got("Mutsu")
+        assert sum("[Mutsu] Report: early" in t for t in f.got("Nagato")) == k + 1, f.got("Nagato")
+    assert models(f, "Mutsu") == ["sonnet"] and models(f, "Yahagi") == ["sonnet", "opus"], (models(f, "Mutsu"), models(f, "Yahagi"))
 
 
 def twice_in_a_turn_is_one_climb(f):
@@ -774,6 +802,7 @@ TESTS += [(test, {**env, **LADDER}) for test, env in TESTS]
 TESTS += [(orders_start_on_their_rating, {}), (orders_start_under_their_rating, LADDER), (no_ladder_as_shipped, {}), (the_ladder_is_explained, LADDER),
           (stuck_she_climbs, LADDER), (stuck_she_climbs, {**ALL, **LADDER}), (a_climb_stays_in_its_order, LADDER), (a_climb_leaves_how_hard_she_thinks, LADDER),
           (the_admiral_breaks_into_a_climb, LADDER), (an_early_report_is_kept_from_the_author_only, LADDER), (twice_in_a_turn_is_one_climb, LADDER), (closed_in_the_same_turn_nothing_goes_on, LADDER),
+          (given_away_in_the_same_turn_nothing_goes_on, LADDER), (a_cleared_operation_forgets_its_climbs, LADDER),
           (no_room_no_climb, LADDER), (failed_reviews_climb, {**LADDER, **FAULTS}), (clean_reviews_do_not_climb, LADDER),
           (clean_reviews_do_not_climb, {**LADDER, "FAKE_OFFICER_SAYS": "SURVIVE: none\nDISMISSED: 1. a guard upstream"}),
           (failed_reviews_as_shipped, FAULTS)]

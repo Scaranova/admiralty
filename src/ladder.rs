@@ -9,9 +9,9 @@ use crate::App;
 use serde_json::Value;
 
 /// Added to every ship's standing rules.
-pub const RULE: &str = "\nStuck on an order (the same test or command still failing after two attempts to fix it, a review finding \
-you could not settle, a choice you cannot make with confidence): call escalate with the reason instead of a third attempt. The \
-rest of the order runs on a stronger model.";
+pub const RULE: &str = "\nStuck on an order (the same test or command still failing after two attempts to fix it, a finding of a \
+full review you could not settle, a choice you cannot make with confidence): call escalate with the reason instead of a third \
+attempt. The rest of the order runs on a stronger model.";
 
 /// Full reviews with findings, of the same order, that make a failure.
 const FAILED_REVIEWS: u32 = 2;
@@ -89,12 +89,17 @@ pub async fn reviewed(app: &App, me: &Ship, op: i64, outcome: &str) -> String {
     }
 }
 
-/// Order `id` is done; `ship` had it. Closed in the turn she escalated: nothing goes on, and the author gets her closing words
-/// after all. Known limit: the whole waiting message goes, with any channel news it carried, which she then never reads.
+/// Order `id` is done; `ship` had it.
 pub fn ended(app: &App, ship: Option<i64>, tasks: &[Value], op: i64, id: i64) {
     app.review_fails.lock().unwrap().remove(&(op, id));
     if !app.climbed.lock().unwrap().remove(&(op, id)) { return; }
-    let Some(ship) = ship else { return };
+    if let Some(ship) = ship { left(app, ship, tasks, op, id); }
+}
+
+/// Order `id` is `ship`'s no more. Done or given to another in the turn she escalated: it does not go on with her, and the
+/// author gets her last words after all. Known limit: the whole waiting message goes, with any channel news it carried, which
+/// she then never reads.
+pub fn left(app: &App, ship: i64, tasks: &[Value], op: i64, id: i64) {
     let author = tasks.iter().find(|t| t["id"] == id).and_then(|t| t["author"].as_str()).unwrap_or_default();
     let (key, line) = ((ship, op), goes_on(id));
     {
@@ -107,7 +112,7 @@ pub fn ended(app: &App, ship: Option<i64>, tasks: &[Value], op: i64, id: i64) {
         if v.is_empty() { inbox.remove(&key); }
     }
     if let Some(v) = app.orders.lock().unwrap().get_mut(&key) { v.retain(|l| !l.contains(&line)); }
-    if let Some(t) = app.turn.lock().unwrap().get_mut(&key) { t.1.remove(author); }
+    if let Some(t) = app.turn.lock().unwrap().get_mut(&key) { t.2.remove(&id); }
 }
 
 /// The operation's orders are gone, and their numbers may be given again.
