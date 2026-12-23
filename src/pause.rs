@@ -188,6 +188,7 @@ do not redo what is finished. If all was finished, just report.";
 }
 
 pub async fn resume(app: &Arc<App>) -> anyhow::Result<String> {
+    let _resuming = app.resuming.lock().await;
     let Some(p) = app.paused.lock().unwrap().take() else { return Ok("The fleet is not paused.".into()) };
     app.asked.lock().unwrap().extend(p.asked.iter().copied());
     app.held.lock().unwrap().extend(p.held.iter().copied());

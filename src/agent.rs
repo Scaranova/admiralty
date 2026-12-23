@@ -387,9 +387,11 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     }
     let line = json!({"type": "user", "message": {"role": "user",
         "content": [{"type": "text", "text": text}]}});
+    // Counted before it is sent: a compaction asked from now on stands behind it.
+    let ahead = app.own_answers.lock().unwrap().get(&key).map_or(0, |v| v.len());
     tx.send(line.to_string()).await?;
     let woken = crate::decisions::in_text(text);
-    if !woken.is_empty() { app.unread.lock().unwrap().entry(key).or_default().extend(woken); }
+    if !woken.is_empty() { app.unread.lock().unwrap().entry(key).or_default().extend(woken.into_iter().map(|id| (id, ahead))); }
     // A report, a permission request or the note of a grant gets no report back, but it does not relieve her of the one
     // she owes: work still running in a shell ends in a later turn of hers.
     if reply_to.is_empty() { app.unreported.lock().unwrap().insert(key); }
@@ -596,7 +598,11 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
 }
 
 /// Takes the oldest line still to be answered by Claude Code itself.
-fn own_answer(app: &App, key: (i64, i64)) -> Option<Own> { app.own_answers.lock().unwrap().get_mut(&key)?.pop_front() }
+fn own_answer(app: &App, key: (i64, i64)) -> Option<Own> {
+    let own = app.own_answers.lock().unwrap().get_mut(&key)?.pop_front()?;
+    for (_, ahead) in app.unread.lock().unwrap().get_mut(&key).into_iter().flatten() { *ahead = ahead.saturating_sub(1); }
+    Some(own)
+}
 
 /// One human line for a tool call.
 pub fn activity(tool: &str, i: &Value) -> String {

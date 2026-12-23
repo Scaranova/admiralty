@@ -57,9 +57,15 @@ pub fn in_text(text: &str) -> Vec<i64> {
 
 /// She writes: what was handed to her before has reached her.
 pub async fn read(app: &App, ship: i64, op: i64) {
-    // A line that Claude Code has still to answer itself (a compaction): what stands behind it has not reached her.
-    if app.own_answers.lock().unwrap().get(&(ship, op)).is_some_and(|v| !v.is_empty()) { return; }
-    let Some(ids) = app.unread.lock().unwrap().remove(&(ship, op)) else { return };
+    // Not what stands behind a line that Claude Code has still to answer itself (a compaction): that has not reached her.
+    let ids: Vec<i64> = {
+        let mut all = app.unread.lock().unwrap();
+        let Some(v) = all.get_mut(&(ship, op)) else { return };
+        let ids = v.iter().filter(|w| w.1 == 0).map(|w| w.0).collect();
+        v.retain(|w| w.1 > 0);
+        ids
+    };
+    if ids.is_empty() { return; }
     let db = app.db.lock().await;
     for id in ids { let _ = db.read_question(id, op, ship); }
 }
@@ -147,7 +153,7 @@ pub async fn answered(app: &App, ship: &Ship, op: i64, text: &str) -> String {
     if let Some(v) = app.orders.lock().unwrap().get_mut(&key) { v.retain(|l| gone(l).is_none()); }
     let handed = app.unread.lock().unwrap().get(&key).cloned().unwrap_or_default();
     let db = app.db.lock().await;
-    ids.extend(db.questions().unwrap_or_default().iter().filter(|q| (q.ship, q.op) == key && !handed.contains(&q.id)).map(|q| q.id).filter(meant));
+    ids.extend(db.questions().unwrap_or_default().iter().filter(|q| (q.ship, q.op) == key && !handed.iter().any(|w| w.0 == q.id)).map(|q| q.id).filter(meant));
     ids.extend(&tagged);
     ids.retain(|id| hers(&db, *id, ship.id, op));
     ids.sort_unstable();
@@ -190,8 +196,12 @@ pub async fn watch(app: Arc<App>, mut unread: Vec<Question>) {
     loop {
         tokio::time::sleep(tick).await;
         // After a first tick: the daemon answers by then, which the hub of a ship she starts needs.
-        for q in std::mem::take(&mut unread) {
-            if let Err(e) = again(&app, &q).await { eprintln!("question {}: {e}", q.id); }
+        if !unread.is_empty() {
+            // Not while /resume hands the lines of a pause back: for a moment they are in neither place.
+            let _resumed = app.resuming.lock().await;
+            for q in std::mem::take(&mut unread) {
+                if let Err(e) = again(&app, &q).await { eprintln!("question {}: {e}", q.id); }
+            }
         }
         let open = app.db.lock().await.questions().unwrap_or_default();
         for q in open {
@@ -243,7 +253,7 @@ async fn again(app: &Arc<App>, q: &Question) -> anyhow::Result<()> {
     if app.holds(q.ship, q.op, ours)
         || app.inbox.lock().unwrap().get(&key).is_some_and(|v| v.iter().any(|(_, l)| ours(l)))
         || app.orders.lock().unwrap().get(&key).is_some_and(|v| v.iter().any(|l| ours(l)))
-        || app.unread.lock().unwrap().get(&key).is_some_and(|v| v.contains(&q.id)) { return Ok(()); }
+        || app.unread.lock().unwrap().get(&key).is_some_and(|v| v.iter().any(|w| w.0 == q.id)) { return Ok(()); }
     let Some(o) = app.db.lock().await.operation(q.op)?.filter(|o| o.status != "done") else { return Ok(()) };
     hand(app, q, &o).await
 }
@@ -264,6 +274,16 @@ async fn hand(app: &Arc<App>, q: &Question, o: &Operation) -> anyhow::Result<()>
         unask(app, &db, q.ship, q.op);
     }
     if let Err(e) = agent::send(app.clone(), ship.clone(), q.op, FROM, &text).await {
+        {
+            let db = app.db.lock().await;
+            // Answered meanwhile.
+            if !db.keep_question(q.id)? { return Ok(()); }
+            mark(app, &db, q.id, "status", json!("open"));
+            mark(app, &db, q.id, "due", json!(0));
+            mark(app, &db, q.id, "must_answer", json!("she could not be woken to decide it"));
+        }
+        app.asked.lock().unwrap().insert((q.ship, q.op));
+        app.state(q.ship, q.op, "waiting", "question to the Admiral");
         app.post(q.op, "system", "text", &format!("⚠ @{} could not be woken to decide her question {} herself ({e}): it waits for you, @Admiral.", ship.name, q.id)).await;
     }
     Ok(())

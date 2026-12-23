@@ -297,6 +297,9 @@ impl Db {
     /// She is woken for it; false when it was closed, or she was woken already.
     pub fn send_question(&self, id: i64) -> Result<bool> { Ok(self.0.execute("UPDATE questions SET sent=1 WHERE id=? AND sent=0", [id])? > 0) }
 
+    /// Her wake-up could not be sent: it waits for him, and no clock or start wakes her for it again.
+    pub fn keep_question(&self, id: i64) -> Result<bool> { Ok(self.0.execute("UPDATE questions SET sent=0, ms_left=NULL WHERE id=?", [id])? > 0) }
+
     /// She has read that she is to decide it: it is over.
     pub fn read_question(&self, id: i64, op: i64, ship: i64) -> Result<()> {
         self.0.execute("DELETE FROM questions WHERE id=? AND op=? AND ship=? AND sent=1", params![id, op, ship])?;
@@ -597,6 +600,8 @@ mod tests {
         assert!(db.send_question(8).unwrap() && !db.send_question(8).unwrap() && db.questions().unwrap()[0].sent);
         db.read_question(8, 2, 4).unwrap();
         assert_eq!(db.questions().unwrap().len(), 1);
+        // A wake-up that could not be sent: it waits for him again.
+        assert!(db.keep_question(8).unwrap() && !db.questions().unwrap()[0].sent && db.send_question(8).unwrap());
         db.read_question(8, 2, 3).unwrap();
         assert!(db.questions().unwrap().is_empty());
         db.add_question(9, 2, 3, None, "").unwrap();
