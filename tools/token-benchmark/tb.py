@@ -54,6 +54,7 @@ WRITABLE = ("plans",)
 # What a file name is made of, the dash last as rules want it. Left out: brackets and the like, which no name that claude loads has.
 LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789._ @+~=,#%&$'-"
 DOUBLED = "measured under the doubled usage valid until 3 January"
+SHARED = Path("/tmp")
 KILLED = "the harness was killed, or the run is still under way"
 OWN_VARIABLES = {"ADMIRALTY_DB", "ADMIRALTY_ADDR", "ADMIRALTY_WORKDIR", "ADMIRALTY_UI"}
 
@@ -148,7 +149,7 @@ def users_defaults() -> dict:
 def setting_of(case: dict, auto: bool, options, version: str) -> dict:
     """Runs are put together, compared or skipped as done only when all of this is the same."""
     return {"model": "free choice" if auto else options.model, "effort": "free choice" if auto else options.effort,
-            "models": MODELS, "claude": version, "case": fixture.digest(case), "user": users_defaults(), "stage": options.stage}
+            "models": MODELS, "claude": version, "case": fixture.digest(case), "user": users_defaults(), "stage": options.stage, "tmp": "open"}
 
 
 def is_free(case: dict, base: str, auto: bool) -> bool:
@@ -163,6 +164,34 @@ def refused(case: dict, base: str) -> str:
     if base == "plain" and "orders_min" in case and "plain_turns" not in case:
         return "about orders between ships: only for builds"
     return ""
+
+
+def stamps(folder: Path) -> dict[str, int]:
+    """Name and time of change of all that lies directly in a folder."""
+    found = {}
+    for entry in os.scandir(folder):
+        try:
+            found[entry.name] = entry.stat(follow_symlinks=False).st_mtime_ns
+        except FileNotFoundError:
+            continue        # of another program, gone meanwhile
+    return found
+
+
+def tidy(folder: Path, before: dict[str, int], named: set[str]) -> dict:
+    """Removes what a run left in the shared /tmp, so that the next one does not find it: only what was not there before
+    and what the run's own calls name, since other programs write there too. What was there before is never removed; it is
+    listed when the run names it and it changed."""
+    left, touched = [], []
+    for name, changed in stamps(folder).items():
+        path = folder / name
+        if name not in named or name.startswith(("tb-", "claude-")):
+            continue
+        if name in before:
+            touched += [name] if changed != before[name] else []
+        elif path.lstat().st_uid == os.getuid():
+            shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
+            left.append(name)
+    return {"tmp_removed": sorted(left), "tmp_touched": sorted(touched)}
 
 
 def all_but(folder: Path, names: tuple = (), start: str = "") -> list[str]:
@@ -230,7 +259,8 @@ class Job:
                                ("confine.py", self.work / "shell/confine.py")):
             shutil.copy(HERE / "lib" / source, target)
             target.chmod(0o755)
-        open_to_all = [str(p) for p in (self.repo, self.work / "home", self.tmp)]
+        # /tmp as on a normal machine: models write their scripts there, and a refusal costs a call and the script again.
+        open_to_all = [str(p) for p in (self.repo, self.work / "home", self.tmp, SHARED)]
         restore = {k: os.environ[k] for k in ("HOME", "DBUS_SESSION_BUS_ADDRESS") if k in os.environ}
         conf = {
             "claude": self.claude, "procs": str(self.results / "procs"), "collector": self.collector.url, "pin": self.pin, "models": MODELS,
@@ -244,6 +274,7 @@ class Job:
         # Started from a session of the live fleet, we carry its marks: neither side may see them.
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ADMIRALTY", "OTEL_", "STOCKROOM_", "TB_"))}
         self.env |= {"PATH": f"{self.bin}:{os.environ['PATH']}", "TB_RUN": self.tag, "TMPDIR": str(self.tmp)}
+        self.shared = stamps(SHARED)
         self.started = time.time()
 
     def confined(self, *folders) -> list[str]:
@@ -363,6 +394,7 @@ class Job:
             self.step("the patch", lambda: (self.results / "result.patch").write_text(self.git("diff", "--no-ext-diff", "--no-textconv", self.commit) + "\n"), None)
         ending = nothing | self.step("the side's own record", side.finish, {})
         shutil.rmtree(self.tmp, ignore_errors=True)
+        ending |= self.step("tidying /tmp", lambda: tidy(SHARED, self.shared, measure.named_in_tmp(self.results)), {})
         return self.record(side, status, reason, settings, answers, checks, swept, ending)
 
 
@@ -535,6 +567,9 @@ def records() -> list[dict]:
         record = json.loads(path.read_text())
         if record["reason"] == KILLED:      # what it had spent by then is in its other files
             record |= measure.summary(path.parent, measure.load(path.parent), {"pin": None, "models": MODELS})
+        if "refused_writes" not in record:      # of a harness that did not count them yet, and counted a helper as a turn
+            procs = measure.processes(path.parent)
+            record |= {"refused_writes": measure.refused_writes(procs), "agent_turns": measure.agent_turns(procs)}
         found.append(record)
     return found
 
@@ -563,7 +598,7 @@ MEASURES = [      # name, value of a run, decimals, whether it is compared
     ("Cache reads", lambda r: r["total"]["read"], 0, True), ("Output", lambda r: r["total"]["output"], 0, True),
     ("Agent turns", lambda r: r["agent_turns"], 0, True), ("Permission requests", lambda r: r["requests"]["total"], 0, True),
     ("- answered by ships", lambda r: r["requests"]["by_ships"], 0, False), ("- answered by the user", lambda r: r["requests"]["by_user"], 0, False),
-    ("- refused", lambda r: r["requests"]["refused"], 0, False), ("Shell commands", lambda r: r["shell_commands"], 0, False),
+    ("- refused", lambda r: r["requests"]["refused"], 0, False), ("Refused writes", lambda r: r["refused_writes"], 0, False), ("Shell commands", lambda r: r["shell_commands"], 0, False),
     ("Ships", lambda r: r["ships"], 0, False), ("Processes", lambda r: r["processes"], 0, False), ("Compactions", lambda r: r["compactions"], 0, False)]
 
 
@@ -740,7 +775,7 @@ def first_table(counted: dict) -> list[str]:
 def marks_of(r: dict) -> list[str]:
     marks = [f"{r['status']}: {r['reason']}"] if r["status"] != "finished" else []
     marks += [c["name"] + (f" ({c['detail']})" if c["detail"] else "") for c in r["checks"] if not c["ok"] and not c["name"].startswith("(info)")]
-    marks += [f"{k}: {r[k]}" for k in ("differences", "processes_without_calls", "unsplit_calls", "api_errors", "notes", "uncommitted", "orders_left_open") if r.get(k)]
+    marks += [f"{k}: {r[k]}" for k in ("differences", "processes_without_calls", "unsplit_calls", "api_errors", "notes", "uncommitted", "orders_left_open", "refused_writes", "tmp_touched") if r.get(k)]
     marks += [f"{name}: {value}" for name, value in (("not all calls can be checked", unusual(r)), ("price differs", price_differs(r))) if value]
     marks += [f"merge refused: {m['branch']}" for m in r.get("merges", []) if not m["ok"]]
     if r["setting"]["effort"] != "free choice" and (odd := [e for e in r["efforts"] if "haiku" not in e and not e.endswith(f" {r['setting']['effort']}")]):
@@ -781,7 +816,7 @@ def tables(runs: list[dict]) -> str:
     for text, group in sorted(settings.items()):
         s = json.loads(text)
         user = ", ".join(f"{k} {v or 'not set'}" for k, v in (s.get("user") or {}).items())
-        out += [f"## {s['model']}, effort {s['effort']}, Claude Code {s['claude']}" + (f", stage {s['stage']}" if s.get("stage") else ""), "",
+        out += [f"## {s['model']}, effort {s['effort']}, Claude Code {s['claude']}" + (f", stage {s['stage']}" if s.get("stage") else "") + ("" if s.get("tmp") else ", /tmp closed to the runs"), "",
                 "Aliases and helpers: " + ", ".join(f"{a} = {m}" for a, m in s["models"].items()) + "." + (f" The user's own settings: {user}." if user else ""), ""]
         fleets = sorted({json.dumps(r["fleet"]) for r in group if r.get("fleet")})
         if len(fleets) > 1:

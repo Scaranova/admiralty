@@ -196,7 +196,7 @@ class Fleet(Side):
                          "ADMIRALTY_WORKDIR": str(job.repo), "ADMIRALTY_UI": job.build["ui"],
                          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"} | job.build["switches"]
         # The daemon runs commands of the ships too (proofs, merges): it is confined like them.
-        self.process = subprocess.Popen([*job.confined(job.repo, job.work / "home", database.parent, job.tmp, job.results, job.config),
+        self.process = subprocess.Popen([*job.confined(job.repo, job.work / "home", database.parent, job.tmp, "/tmp", job.results, job.config),
                                          job.build["binary"], "serve"], cwd=job.work, env=env,
                                         stdin=subprocess.DEVNULL, stdout=open(job.results / "daemon.log", "ab"),
                                         stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=tied())

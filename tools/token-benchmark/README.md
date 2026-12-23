@@ -173,7 +173,7 @@ flagship, who takes an extra turn. That is a real cost of `after` and is counted
 
 | Process | Can write in |
 |---|---|
-| Every command a session runs | the repository, the run's own home (worktrees) and temporary folder, `~/.claude/shell-snapshots` and `session-env` |
+| Every command a session runs | `/tmp`, the repository, the run's own home (worktrees) and temporary folder, `~/.claude/shell-snapshots` and `session-env` |
 | `claude` itself | the same, and `~/.claude`: it renews the login and writes its session logs there |
 | `claude`'s file tools (Edit, Write) | the same, but in `~/.claude` only the project folders of the run (its memory) and `plans`: deny rules close everything else, there or not, such as a new `CLAUDE.md` or `rules/` |
 | The daemon | the same as `claude`, and the run's database and results |
@@ -181,8 +181,14 @@ flagship, who takes an extra turn. That is a real cost of `after` and is counted
 
 The same confinement refuses connections to port 7341, signals to processes outside, `sudo`, and every Unix socket: Docker, systemd,
 D-Bus, the keyring and the other `claude` sessions of the machine are out of reach. Landlock does not cover those, a system call filter
-(seccomp) does. A job that needs a Unix socket would fail; no case does. A command that writes elsewhere, plain
-`/tmp` included, gets "Permission denied"; `TMPDIR` names a folder below `/tmp` that is removed after the run.
+(seccomp) does. A job that needs a Unix socket would fail; no case does. A command that writes elsewhere
+gets "Permission denied"; `Refused writes` counts these. `TMPDIR` names a folder below `/tmp` that is removed after the run.
+
+`/tmp` itself is the machine's, shared with other programs. After a run the harness removes from it only what is new and named in the run's
+own calls (`tmp_removed`); a file of before that the run names and that changed is reported (`tmp_touched`). A private `/tmp` per run would
+be cleaner, but needs user namespaces, which this machine refuses. Up to commit 598c9f4 `/tmp` was closed: a refused session
+wrote its script a second time, which cost a call and its output. This hit 16 of the first 49 runs. Those runs have another setting (no `tmp`), so they are never
+pooled with later ones.
 
 It does not cover: reading (a session can read the disk, these files included; nothing points there, and `procs/*/stdout.log` would show
 it), the mode and times of files that exist, and the network apart from that port. It guards against
