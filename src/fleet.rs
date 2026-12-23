@@ -514,8 +514,10 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     let sup = if o.kind == "dm" { None } else { supervisor(&app, &me, &o).await };
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, mut rx) = oneshot::channel();
-    app.pending.lock().await.insert(id, (tx, op, me.id, s(&b, "tool_name").to_string(), sup.as_ref().map(|x| x.id)));
     let summary = agent::activity(s(&b, "tool_name"), &b["input"]);
+    let input: String = b["input"].to_string().chars().take(6000).collect();
+    let request = format!("{PERMISSION_HEAD}{id} from @{}: {summary}\n{why}Tool: {}\nInput: {input}", me.name, s(&b, "tool_name"));
+    app.pending.lock().await.insert(id, (tx, op, me.id, s(&b, "tool_name").to_string(), sup.as_ref().map(|x| x.id), request.clone()));
     let to = sup.as_ref().map(|x| x.name.clone()).unwrap_or_else(|| "Admiral".into());
     let body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending", "to": to});
     let msg = app.db.lock().await.add_message(op, &me.id.to_string(), "permission", &body.to_string(), crate::now(), 0).map_err(err)?;
@@ -523,20 +525,17 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     app.state(me.id, op, "waiting", &format!("asks @{to}: {summary}"));
     match &sup {
         Some(x) => {
-            let input: String = b["input"].to_string().chars().take(6000).collect();
             let text = if crate::switches::on(crate::switches::ONE_CALL_VERDICT) {
-                format!("{PERMISSION_HEAD}{id} from @{}: {summary}\n{why}Tool: {}\nInput: {input}\n\
-                You answer it in the Admiral's place. {} \
+                format!("{request}\nYou answer it in the Admiral's place. {} \
                 Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
-                scope or outside its working directories. {PERMISSION_TAIL}", me.name, s(&b, "tool_name"), crate::verdict::form(id))
-            } else { format!("{PERMISSION_HEAD}{id} from @{}: {summary}\n{why}Tool: {}\nInput: {input}\n\
+                scope or outside its working directories. {PERMISSION_TAIL}", crate::verdict::form(id))
+            } else { format!("{request}\n\
                 You answer it in the Admiral's place: call answer_permission with id {id} and allow true or false \
                 (always true to grant this tool to her for the rest of the operation, reason to explain a refusal \
                 or to add a note to a grant: she receives the reason, not what you write afterwards, and reads \
                 a grant's note only after her current turn, so a grant cannot be conditional: refuse instead). \
                 Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
-                scope or outside its working directories. {PERMISSION_TAIL}",
-                me.name, s(&b, "tool_name")) };
+                scope or outside its working directories. {PERMISSION_TAIL}") };
             crate::deliver(app.clone(), x.clone(), op, &me.name, &text).await.map_err(err)?;
         }
         None => notify(&format!("{} requests permission", me.name), &summary),
@@ -560,7 +559,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
 
 /// The Admiral's buttons.
 pub async fn decide(State(app): S, Path(id): Path<i64>, Json(b): Json<Value>) -> R {
-    let (tx, op, ship, tool, _) = app.pending.lock().await.remove(&id).ok_or_else(|| err("no such request"))?;
+    let (tx, op, ship, tool, ..) = app.pending.lock().await.remove(&id).ok_or_else(|| err("no such request"))?;
     if b["always"] == true { app.db.lock().await.approve_always(op, ship, &tool).map_err(err)?; }
     let _ = tx.send((b["allow"] == true || b["always"] == true, "Denied by the Admiral.".into()));
     Ok(Json(json!({"ok": true})))
@@ -572,7 +571,7 @@ async fn answer_permission(app: Arc<App>, me: crate::db::Ship, b: Value) -> R {
     let mut pending = app.pending.lock().await;
     let Some(p) = pending.get(&id) else { return Ok(Json(json!({"error": "no such request: already answered, or by the Admiral"}))) };
     if p.4 != Some(me.id) { return Ok(Json(json!({"error": "this request is not addressed to you"}))); }
-    let (tx, op, ship, tool, _) = pending.remove(&id).unwrap();
+    let (tx, op, ship, tool, ..) = pending.remove(&id).unwrap();
     drop(pending);
     let allow = b["allow"] == true || b["always"] == true;
     if b["always"] == true { app.db.lock().await.approve_always(op, ship, &tool).map_err(err)?; }
@@ -604,13 +603,16 @@ pub async fn text_verdicts(app: &App, me: &crate::db::Ship, op: i64, text: &str)
     }
 }
 
-/// Her turn is over: what she was asked and left unanswered is asked once more.
+/// Her turn is over: what she was asked and left unanswered is asked once more, in full if she was compacted since.
 pub async fn unanswered(app: &App, me: &crate::db::Ship, op: i64) -> Option<String> {
     let asked = app.to_judge.lock().unwrap().remove(&(me.id, op))?;
     let pending = app.pending.lock().await;
-    let left: Vec<i64> = asked.iter().filter(|a| !a.again).map(|a| a.id)
-        .filter(|id| pending.get(id).is_some_and(|p| p.4 == Some(me.id) && p.1 == op)).collect();
-    (!left.is_empty()).then(|| crate::verdict::reminder(&left))
+    let compacted = app.compacted.lock().unwrap().contains(&(me.id, op));
+    let left: Vec<_> = asked.iter().filter(|a| !a.again).filter_map(|a| pending.get(&a.id).map(|p| (a.id, p)))
+        .filter(|(_, p)| p.4 == Some(me.id) && p.1 == op).collect();
+    let ids: Vec<i64> = left.iter().map(|(id, _)| *id).collect();
+    let texts: Vec<String> = left.iter().filter(|_| compacted).map(|(_, p)| p.5.clone()).collect();
+    (!ids.is_empty()).then(|| crate::verdict::reminder(&ids, &texts))
 }
 
 /// The repository around a directory: its top, and the folder that holds the fleet's worktrees of it.

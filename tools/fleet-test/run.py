@@ -268,6 +268,16 @@ def a_loose_verdict_does_not(f):
     assert len(asked) == 2 and "Still waiting" in asked[1], asked
 
 
+def a_reminder_after_a_compaction_repeats_the_request(f):
+    f.order("@Nagato go", ["context", 1000])
+    f.idle()
+    # The turn that leaves the request unanswered also crosses the compaction threshold.
+    assert f.tell("Mutsu", "approve", RM)["allow"] is False
+    asked = [t for t in f.got("Nagato") if "GRANT" in t]
+    assert len(asked) == 2 and "Still waiting" in asked[1], asked
+    assert f.got("Nagato").count("/compact") == 1 and "Permission request" in asked[1] and "rm x" in asked[1], asked
+
+
 def nothing_else_grants(f):
     """Two unusable answers from the supervisor, then the right words from another ship and from herself, unasked."""
     f.order("@Mutsu go", ["approve", RM])
@@ -369,6 +379,7 @@ TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE
          (compaction_as_shipped, {}), (compaction_waits_for_the_end_of_an_order, {"ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
          (a_text_verdict_grants, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}),
          (a_loose_verdict_does_not, {**ON, "FAKE_VERDICTS": '["I would GRANT {id}", "REFUSE {id}: no need"]'}),
+         (a_reminder_after_a_compaction_repeats_the_request, {**ON, "FAKE_JUDGE_CONTEXT": "50000", "FAKE_VERDICTS": '["hm", "REFUSE {id}: no need"]'}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
          (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),

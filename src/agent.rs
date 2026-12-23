@@ -632,7 +632,7 @@ mod tests {
         assert!(judges(&format!("[Akagi] {request}")));
         assert!(judges(&format!("(For information, no order to you:\n[Atago] ok)\n[Akagi] {request}")));
         assert!(judges(&format!("2 messages reached you:\n\n1. [Nagato] Report: ok\n\n2. [Akagi] {request}")));
-        let again = crate::verdict::reminder(&[7]);
+        let again = crate::verdict::reminder(&[7], &[]);
         assert!(judges(&again) && judges(&format!("2 messages reached you:\n\n1. {again}\n\n2. [Nagato] a light errand")));
         assert!(!judges("[Admiral] what did the STEP REVIEW of @Musashi say?"));
         assert!(!judges("[Admiral] Was the Permission request granted?"));

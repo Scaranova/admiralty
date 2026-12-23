@@ -53,7 +53,7 @@ pub struct App {
     pub worktrees: std::sync::Mutex<HashMap<Key, String>>,
     pub locks: Mutex<HashMap<String, (String, i64)>>,
     /// Permission requests held: (answer and reason, operation, ship, tool, supervisor who answers, None = the Admiral).
-    pub pending: Mutex<HashMap<i64, (oneshot::Sender<(bool, String)>, i64, i64, String, Option<i64>)>>,
+    pub pending: Mutex<HashMap<i64, (oneshot::Sender<(bool, String)>, i64, i64, String, Option<i64>, String)>>,
     /// Operations already told that their budget is spent, since the last order of the Admiral.
     pub budget_warned: Mutex<HashSet<i64>>,
     /// Ship-to-ship messages per operation since its last progress (see chatter.rs).

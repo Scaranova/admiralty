@@ -43,7 +43,7 @@ A supervisor answers a request with a line of text, instead of a tool call follo
   pending with her in that operation. One line about any other request, and none of the lines counts.
 - Requests that reach her together are answered in one message. Together with anything else, they ask for `answer_permission`
   instead: words about the other messages would void the lines.
-- What her turn leaves unanswered is asked once more, then waits; after ten minutes the Admiral is called, as before.
+- What her turn leaves unanswered is asked once more (with the whole request if she was compacted meanwhile), then waits; after ten minutes the Admiral is called, as before.
 - `answer_permission` still works, and remains the way to grant `always` or to add a note to a grant.
 
 Not tried with a real model: how often a supervisor writes the line as asked. A line she does not get right costs a turn.

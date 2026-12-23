@@ -81,6 +81,8 @@ for line in sys.stdin:
     asked = re.search(r"(?:Permission request |Still waiting for your verdict: )(\d+)", text)
     if asked and verdicts:
         said = verdicts.pop(0).replace("{id}", asked[1])
+        if "FAKE_JUDGE_CONTEXT" in os.environ:
+            out(type="assistant", message={"model": "fake", "usage": {"input_tokens": int(os.environ["FAKE_JUDGE_CONTEXT"])}, "content": []})
     spend(10)
     out(type="assistant", message={"model": "fake", "content": [{"type": "text", "text": said}]})
     result(1, said)

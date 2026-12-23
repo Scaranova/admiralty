@@ -47,19 +47,22 @@ pub fn by_tool(message: &str) -> String {
         m.replace(&form(a.id), &format!("Call answer_permission with id {} and allow true or false, with the reason of a refusal.", a.id)))
 }
 
-/// Asks once more for those her turn left unanswered.
-pub fn reminder(ids: &[i64]) -> String {
+/// Asks once more for those her turn left unanswered. `texts`: the requests themselves, when a compaction may have
+/// taken them from her.
+pub fn reminder(ids: &[i64], texts: &[String]) -> String {
     let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
-    format!("[Admiralty] {AGAIN}{}. {AGAIN_FORM} Without it the Admiral is asked.", ids.join(", "))
+    let texts: String = texts.iter().map(|t| format!("\n\n{t}")).collect();
+    format!("[Admiralty] {AGAIN}{}. {AGAIN_FORM} Without it the Admiral is asked.{texts}", ids.join(", "))
 }
 
 /// The requests in a message to a supervisor, however many were gathered in it.
 pub fn requests(text: &str) -> Vec<Asked> {
+    let old: Vec<i64> = text.split(AGAIN).skip(1).flat_map(|t| t.split('.').next().unwrap_or("").split(", ").filter_map(|n| n.parse().ok())).collect();
+    // A reminder may repeat its requests: they are not new for that.
     let new = text.split(crate::fleet::PERMISSION_HEAD).skip(1)
-        .filter_map(|t| { let (id, rest) = t.split_once(' ')?; rest.starts_with("from @").then(|| id.parse().ok())? }).map(|id| Asked { id, again: false });
-    let old = text.split(AGAIN).skip(1).flat_map(|t| t.split('.').next().unwrap_or("").split(", ").filter_map(|n| n.parse().ok()))
-        .map(|id| Asked { id, again: true });
-    new.chain(old).collect()
+        .filter_map(|t| { let (id, rest) = t.split_once(' ')?; rest.starts_with("from @").then(|| id.parse().ok())? })
+        .filter(|id| !old.contains(id)).map(|id| Asked { id, again: false });
+    new.chain(old.iter().map(|id| Asked { id: *id, again: true })).collect()
 }
 
 #[cfg(test)]
@@ -84,15 +87,18 @@ mod tests {
         let t = by_tool(&format!("[Akagi] Permission request 7 from @Akagi: ls\nInput: x\nYou answer it. {} Grant what she needs.", form(7)));
         assert_eq!(t, "[Akagi] Permission request 7 from @Akagi: ls\nInput: x\nYou answer it. Call answer_permission with id 7 and allow true or false, \
 with the reason of a refusal. Grant what she needs.");
-        let r = by_tool(&reminder(&[5, 6]));
+        let r = by_tool(&reminder(&[5, 6], &[]));
         assert!(!r.contains("GRANT") && r.contains("5, 6. Call answer_permission for each."), "{r}");
         assert_eq!(by_tool("[Nagato] build"), "[Nagato] build");
     }
 
     #[test]
     fn requests_are_found_in_a_batch() {
-        let t = format!("3 messages…\n1. {}\n2. [Mutsu] Permission request 7 from @Mutsu: ls\n3. [Yahagi] Permission request 8 from @Yahagi: x", reminder(&[5, 6]));
+        let t = format!("3 messages…\n1. {}\n2. [Mutsu] Permission request 7 from @Mutsu: ls\n3. [Yahagi] Permission request 8 from @Yahagi: x", reminder(&[5, 6], &[]));
         assert_eq!(requests(&t).iter().map(|a| (a.id, a.again)).collect::<Vec<_>>(), [(7, false), (8, false), (5, true), (6, true)]);
         assert!(requests("Permission request granted. Permission request x from @a").is_empty());
+        let whole = reminder(&[5], &["Permission request 5 from @Mutsu: ls\nTool: Bash".into()]);
+        assert!(whole.ends_with("\n\nPermission request 5 from @Mutsu: ls\nTool: Bash"));
+        assert_eq!(requests(&whole), [Asked { id: 5, again: true }]);
     }
 }
