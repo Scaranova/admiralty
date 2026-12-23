@@ -97,11 +97,14 @@ fn missed<'a>(msgs: &'a [Message], me: i64, seen: i64, asides: &HashSet<i64>, au
         && (m.author != me.to_string() || asides.contains(&m.id))).collect()
 }
 
-/// The context that goes with a message to `to`: the whole situation when she joins, else what she missed.
+/// The context that goes with a message to `to`: the whole situation when she joins, else what she missed; and what is new
+/// in the rest of Admiralty.
 pub async fn for_delivery(app: &App, to: &Ship, o: &Operation, joined: bool, from: &str, text: &str) -> anyhow::Result<String> {
     // A report answers her own order and may come often: it stays bare.
     if joined && text.starts_with("Report:") { return Ok(String::new()); }
     let standing = if joined { String::new() } else { situation(app, Some(o)).await? };
+    if !joined { app.told.lock().unwrap().remove(&(to.id, o.id)); }
+    let elsewhere = crate::elsewhere::news(app, to, o, from == "Admiral" && crate::elsewhere::commands(to, o)).await?;
     let asides = app.asides.lock().unwrap().clone();
     let db = app.db.lock().await;
     let (ships, msgs) = (db.ships()?, db.messages(o.id)?);
@@ -116,6 +119,8 @@ pub async fn for_delivery(app: &App, to: &Ship, o: &Operation, joined: bool, fro
     if !tail.is_empty() {
         parts.push(format!("{}\n{}", if joined { "Said in this channel since your last message" } else { "Last messages of the channel" }, tail.join("\n")));
     }
+    // Last, next to the order it is to be compared with.
+    if !elsewhere.is_empty() { parts.push(elsewhere); }
     Ok(if parts.is_empty() { String::new() } else { format!("(For information, no order to you:\n{})\n", parts.join("\n\n")) })
 }
 

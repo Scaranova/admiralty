@@ -164,7 +164,10 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
                        "shells": app.shells_line(x.id, op), "last_message": last, "workdir": wt.get(&(x.id, op)),
                        "model": app.models.lock().unwrap().get(&(x.id, op)), "think": app.thinks.lock().unwrap().get(&(x.id, op))})
             }).collect();
-            json!({"operation": db.operation(op).map_err(err)?, "fleet": roster, "admiral_plan_usage": app.usage_line()})
+            let runs: Vec<String> = crate::elsewhere::run_lines(&db, op).map_err(err)?.into_iter().map(|(_, l)| l).collect();
+            let mut v = json!({"operation": db.operation(op).map_err(err)?, "fleet": roster, "admiral_plan_usage": app.usage_line()});
+            if !runs.is_empty() { v["declared_runs"] = json!(runs); }
+            v
         }
         "post_task" => json!({"id": post_one(&app, &me, op, &b).await?}),
         // Several orders in one call: one flagship turn instead of one per order.
@@ -217,6 +220,8 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             }
             json!({"ok": n > 0})
         }
+        "declare_run" => crate::elsewhere::declare(&app, &me, op, &b).await.map_err(err)?,
+        "end_run" => crate::elsewhere::end(&app, &me, op, &b).await.map_err(err)?,
         "lock_file" => {
             let mut l = app.locks.lock().await;
             let path = s(&b, "path").to_string();
@@ -303,11 +308,19 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             json!({"id": id, "name": name, "note": "The operation's channel name may be refined in a few seconds."})
         }
         "list_operations" => {
-            let ops = app.db.lock().await.operations().map_err(err)?;
+            let (ops, runs) = {
+                let db = app.db.lock().await;
+                (db.operations().map_err(err)?, crate::elsewhere::run_lines(&db, op).map_err(err)?)
+            };
             let mut folders: Vec<String> = ops.iter().filter(|o| !o.folder.is_empty()).map(|o| o.folder.clone()).collect();
             folders.sort_by_key(|f| f.to_lowercase()); folders.dedup();
             json!({"folders": folders, "operations": ops.into_iter()
-                .map(|o| json!({"name": o.name, "kind": o.kind, "status": o.status, "folder": o.folder})).collect::<Vec<_>>()})
+                .map(|o| {
+                    let mut v = json!({"name": o.name, "kind": o.kind, "status": o.status, "folder": o.folder});
+                    let here: Vec<&String> = runs.iter().filter(|r| r.0 == o.id).map(|r| &r.1).collect();
+                    if !here.is_empty() { v["declared_runs"] = json!(here); }
+                    v
+                }).collect::<Vec<_>>()})
         }
         "move_operation" | "rename_operation" | "reopen_operation" => {
             let o = find_op(&*app.db.lock().await, s(&b, "name")).filter(|o| o.kind == "op").ok_or_else(|| err("no such operation"))?;

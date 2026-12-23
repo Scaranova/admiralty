@@ -12,6 +12,7 @@ mod commands;
 mod compaction;
 mod context;
 mod db;
+mod elsewhere;
 mod files;
 mod fleet;
 mod guard;
@@ -115,6 +116,8 @@ pub struct App {
     pub to_judge: std::sync::Mutex<HashMap<Key, Vec<verdict::Asked>>>,
     /// Compacted since her last message.
     pub compacted: std::sync::Mutex<HashSet<Key>>,
+    /// What each ship was last told of the other operations (see elsewhere.rs).
+    pub told: std::sync::Mutex<HashMap<Key, elsewhere::Told>>,
     /// The effort (--effort) set_effort gave a ship, true while no order has asked for another since.
     pub set_efforts: std::sync::Mutex<HashMap<Key, (String, bool)>>,
     /// The effort her session runs at.
@@ -504,6 +507,7 @@ pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
         app.wanted.lock().unwrap().remove(&(s, op));
         app.given.lock().unwrap().remove(&(s, op));
         app.meters.lock().unwrap().remove(&(s, op));
+        app.told.lock().unwrap().remove(&(s, op));
         app.states.lock().unwrap().remove(&(s, op));
         app.asked.lock().unwrap().remove(&(s, op));
         app.costs.lock().unwrap().remove(&(s, op));
@@ -562,6 +566,7 @@ pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     app.inbox.lock().unwrap().remove(&(ship, op));  // stopped on purpose: nothing waits for her
     app.wanted.lock().unwrap().remove(&(ship, op));
     app.given.lock().unwrap().remove(&(ship, op));
+    app.told.lock().unwrap().remove(&(ship, op));  // it may have been in what waited
     let name = app.db.lock().await.ship(ship).map_err(err)?.map(|s| s.name).unwrap_or_default();
     app.post(op, "system", "text", &format!("⚓ {name} recalled to port by {by}.")).await;
     Ok(Json(json!({"ok": pid.is_some()})))
@@ -597,7 +602,7 @@ async fn serve() -> anyhow::Result<()> {
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), set_efforts: Default::default(), thinks: Default::default(), home,
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), home,
     });
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));

@@ -135,10 +135,11 @@ fn help(which: &str) -> String {
 async fn status(app: &App) -> anyhow::Result<String> {
     let db = app.db.lock().await;
     let (ships, states) = (db.ships()?, app.states.lock().unwrap().clone());
+    let runs = crate::elsewhere::run_lines(&db, 0)?;
     let mut s = vec![];
     for o in db.operations()?.into_iter().filter(|o| o.status != "done") {
         let here: Vec<_> = ships.iter().filter_map(|x| states.get(&(x.id, o.id)).map(|st| (x, st))).collect();
-        if o.kind == "dm" && here.iter().all(|(_, st)| matches!(st.0.as_str(), "standby" | "docked")) && !ships.iter().any(|x| app.shells_line(x.id, o.id).is_some()) { continue; }
+        if o.kind == "dm" && here.iter().all(|(_, st)| matches!(st.0.as_str(), "standby" | "docked")) && !ships.iter().any(|x| app.shells_line(x.id, o.id).is_some()) && !runs.iter().any(|r| r.0 == o.id) { continue; }
         let open = db.tasks(o.id)?.iter().filter(|t| t["status"] != "done").count();
         s.push(format!("**{}**{}", if o.kind == "dm" { format!("Direct line {}", o.name) } else { format!("#{}", o.name) },
                        if open > 0 { format!(" · {open} open order{}", if open > 1 { "s" } else { "" }) } else { String::new() }));
@@ -148,6 +149,7 @@ async fn status(app: &App) -> anyhow::Result<String> {
             s.push(format!("- @{}: {st}{}", x.name, if detail.is_empty() { String::new() } else { format!(" · {detail}") }));
         }
         for x in &ships { if let Some(l) = app.shells_line(x.id, o.id) { s.push(format!("- @{}: {l}", x.name)); } }
+        s.extend(runs.iter().filter(|r| r.0 == o.id).map(|r| r.1.clone()));
     }
     let plan = format!("{}**Plan usage**: {}", if app.paused_at().is_some() { "⏸ **Fleet paused**: `/resume` takes up the work.\n" } else { "" }, app.usage_line());
     Ok(if s.is_empty() { format!("No operation under way.\n\n{plan}") } else { format!("{}\n\n{plan}", s.join("\n")) })

@@ -500,11 +500,65 @@ def shell_output_is_short(f):
     assert f.entries("Nagato", "env") == [{"BASH_MAX_OUTPUT_LENGTH": "10000"}]
 
 
+def a_run_elsewhere_is_told(f):
+    """What another operation is at reaches the flagship with the Admiral's next order, once."""
+    b = f.api("operations", {"text": "hello there", "workdir": f.repo})["id"]
+    got = lambda ship: [v["got"] for v in map(json.loads, open(f.log)) if v["ship"] == f.id[ship] and v["op"] == b and "got" in v]
+    f.until(lambda: got("Nagato"))
+    f.idle()
+
+    def say(text, ship="Nagato"):
+        """The Admiral's words in operation b, as the ship receives them."""
+        n = len(got(ship))
+        f.api(f"operations/{b}/messages", {"text": f"@{ship} {text}"})
+        f.until(lambda: len(got(ship)) > n)
+        return got(ship)[-1]
+
+    says = lambda *a: (say(*a), f.idle())[0]
+    assert "ELSEWHERE" not in got("Nagato")[0] + says("all quiet")
+    bench = {"what": "round 3", "disturbed_by": "builds, tests", "minutes": 60}
+    r = f.tell("Nagato", "declare_run", bench)
+    assert r["run"] == 1 and "run 1 in this operation, @Nagato: round 3." in r["elsewhere"], r
+    f.order("@Nagato go on")
+    f.idle()
+    assert "ELSEWHERE" not in f.got("Nagato")[-1], "her own run was in the answer to declare_run"
+    t = says("build it")
+    assert t.startswith("[Admiral] (For information, no order to you:") and t.endswith("build it") and "ELSEWHERE IN ADMIRALTY" in t, t
+    assert "run 1 in #" in t and "round 3. Since " in t and "Disturbed by: builds, tests" in t and "at work" not in t, t
+    assert "ELSEWHERE" not in says("again")
+    # Whoever joins is told, and all of them again after a compaction or a restart.
+    assert "SITUATION" in says("join", "Yahagi") and "run 1 in #" in got("Yahagi")[0] and "ELSEWHERE" not in says("go on", "Yahagi")
+    f.api(f"operations/{b}/compact", {})
+    f.idle()
+    assert "run 1 in #" in says("go on") and "run 1 in #" in says("go on", "Yahagi")
+    f.stop()
+    f.start()
+    assert "run 1 in #" in says("go on") and "run 1 in #" in says("go on", "Yahagi")
+    # A ship at work: to those who command only.
+    f.order("@Mutsu work", ["sleep", 2])
+    f.until(lambda: any(s["state"] == "thinking" and s["ship"] == f.id["Mutsu"] for s in f.api("snapshot")["states"]))
+    assert "ELSEWHERE" not in say("go on", "Yahagi")
+    t = say("go on")
+    assert "Other operations at work:\n- #" in t and "(same directory as here): @Mutsu at work" in t and "run 1" not in t, t
+    f.idle()
+    assert "Other operations at work: none any more." in says("go on")
+    f.tell("Nagato", "declare_run", {**bench, "what": "round 4", "id": 1})
+    assert "run 1 in #" in says("go on") and "round 4" in got("Nagato")[-1]
+    assert "round 4" in f.tell("Nagato", "fleet_status", {})["declared_runs"][0]
+    f.tell("Nagato", "end_run", {})
+    assert "Declared runs, not to be disturbed: none any more." in says("go on")
+    assert not f.sql("SELECT * FROM runs")
+    f.tell("Nagato", "declare_run", bench)
+    assert [len(o.get("declared_runs", [])) for o in f.tell("Nagato", "list_operations", {})["operations"]] == [0, 1]
+    f.tell("Nagato", "close_operation", {"summary": "done"})
+    assert not f.sql("SELECT * FROM runs") and "ELSEWHERE" not in says("go on")
+
+
 ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "COMPACT_BY_DEBT", "COMPACT_AT_EXPIRY",
                                        "CACHE_5M", "CACHE_BY_ROLE", "SMALL_OUTPUT")}
 
 # Each test, with the switches its daemon runs with.
-TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE_5M": "1"}),
+TESTS = [(a_run_elsewhere_is_told, {}), (cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE_5M": "1"}),
          (cache_follows_the_role, {"ADMIRALTY_CACHE_BY_ROLE": "1"}), (shell_output_is_short, {"ADMIRALTY_SMALL_OUTPUT": "1"}),
          (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1", "ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
          (a_closed_operation_is_not_compacted, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compactions_are_written_down_as_shipped, {}),
