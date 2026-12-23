@@ -64,8 +64,9 @@ a web UI, and an optional desktop window.
   rest. Without an answer in 15 to 30 minutes (the card shows the time) she decides it herself, by your earlier orders
   and what the operation is for, and reports what she did and how to undo it; a later answer overrides her. Dangerous
   decisions (lost data, rewritten history, a push, secrets, money, other people…) and plans wait for you for ever, and
-  silence never grants a permission. Anything you write to her closes her open question; the time stands still during a pause.
-  A wake-up she had not read when Admiralty stopped is sent again at the next start.
+  silence never grants a permission. What you write to her closes all her open questions, an answer on a card only that
+  one; the time stands still during a pause. A wake-up she had not read when Admiralty stopped is sent again at the next
+  start.
 - **Pictures in the chat**: a PNG, JPEG, GIF, WebP or AVIF a ship sends with `send_file` shows in the chat; a click
   opens it full screen (Esc or a click beside it closes, ← → go through the channel's pictures, a click on a large
   one shows it at full size). The type is read from the file's bytes; SVG and anything else stay downloads. A ship can send up to 10

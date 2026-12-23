@@ -219,12 +219,18 @@ fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::futur
             app.inbox.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default()
         };
         if mail.is_empty() { return; }
-        let mut to: Vec<String> = vec![];
-        for name in mail.iter().flat_map(|(r, _)| r.split(',')) { if !name.is_empty() && !to.iter().any(|t| t == name) { to.push(name.into()); } }
+        let to = recipients(&mail);
         let text = batch(&mail, crate::switches::on(crate::switches::ONE_CALL_VERDICT));
         app.orders.lock().unwrap().insert((ship.id, op), mail.iter().map(|m| m.1.clone()).collect());
         let _ = say(app.clone(), ship, op, &to.join(","), &text).await;
     })
+}
+
+/// Who gets the report of a turn that answers this mail (those to report to, the line): each name once.
+fn recipients(mail: &[(String, String)]) -> Vec<String> {
+    let mut to: Vec<String> = vec![];
+    for name in mail.iter().flat_map(|(r, _)| r.split(',')) { if !name.is_empty() && !to.iter().any(|t| t == name) { to.push(name.into()); } }
+    to
 }
 
 /// The escorts review, and a repository's rules may be in a skill: they keep that tool.
@@ -472,13 +478,17 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
         reader_app.procs.lock().await.remove(&(ship.id, op));
         reader_app.own_answers.lock().unwrap().remove(&(ship.id, op));
         // What she had not read is not read by the process that follows her.
-        reader_app.unread.lock().unwrap().remove(&(ship.id, op));
+        let unread = reader_app.unread.lock().unwrap().remove(&(ship.id, op));
         // Gone mid-turn: a pause repeats her orders when she wakes (the waiting ones are among them); otherwise
         // what waited is handed to a fresh process now.
         if reader_app.paused_at().is_some() {
             reader_app.busy.lock().unwrap().remove(&(ship.id, op));
             reader_app.inbox.lock().unwrap().remove(&(ship.id, op));
-        } else { flush(reader_app.clone(), ship.clone(), op).await; }
+        } else {
+            // A wake-up lost with her process is sent again, once.
+            for (id, _) in unread.into_iter().flatten() { reader_app.lost.lock().unwrap().entry(id).or_insert(true); }
+            flush(reader_app.clone(), ship.clone(), op).await;
+        }
         reader_app.pids.lock().unwrap().remove(&(ship.id, op));
         reader_app.set_followed((ship.id, op), vec![]);
         reader_app.state(ship.id, op, "docked", "");
@@ -787,7 +797,13 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
 
 #[cfg(test)]
 mod tests {
-    use super::{at_least, authors, batch, breaks_in, judges, lasting, next_level, open_orders, reply_target, with_context, Authors};
+    use super::{at_least, authors, batch, breaks_in, judges, lasting, next_level, open_orders, recipients, reply_target, with_context, Authors};
+
+    #[test]
+    fn each_name_gets_the_report_once() {
+        let mail: Vec<(String, String)> = ["Nagato,Admiral", "", "Nagato", "Mutsu,Nagato"].iter().map(|r| (r.to_string(), String::new())).collect();
+        assert_eq!(recipients(&mail), ["Nagato", "Admiral", "Mutsu"]);
+    }
 
     #[test]
     fn the_model_is_that_of_the_work_she_is_on() {

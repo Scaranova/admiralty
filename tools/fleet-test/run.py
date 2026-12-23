@@ -667,6 +667,35 @@ def a_plan_waits_for_his_go(f):
     f.until(lambda: len(cards(f)) == 2)
     time.sleep(1.5)
     assert cards(f)[1]["must_answer"] and cards(f)[1]["status"] == "open" and not woken(f), cards(f)
+    # It outlives a restart, and an order that posts nothing is no go. With the mark, a question without a
+    # recommendation is not told to add one.
+    f.stop()
+    f.start()
+    f.tell("Nagato", "post_tasks", {"tasks": []})
+    r = f.tell("Nagato", "ask_admiral", {"question": "Launch it?"}, idle=False)
+    assert "counts as must_answer" not in r["note"] and cards(f)[-1]["must_answer"], (r, cards(f))
+    # Somebody engaged: the plan is under way.
+    f.tell("Nagato", "post_task", {"title": "look", "assignee": "Atago"})
+    ask(f, question="Which port?")
+    assert not cards(f)[-1]["must_answer"], cards(f)
+    f.until(lambda: cards(f)[-1]["status"] == "decided")
+    f.idle()
+    # Dropped from the button of its card.
+    f.order("/plan another round")
+    f.idle()
+    id = ask(f, question="This plan?", options=["Launch it", "Drop it"])
+    f.order(f"@Nagato Drop it [question {id}]")
+    f.idle()
+    ask(f, question="And the logs?")
+    assert not cards(f)[-1]["must_answer"], cards(f)
+    f.until(lambda: cards(f)[-1]["status"] == "decided")
+    f.idle()
+    # Closed.
+    f.order("/plan a third round")
+    f.idle()
+    assert f.sql("SELECT * FROM plans")
+    f.tell("Atago", "close_operation", {"summary": "done"}, idle=False)
+    assert not f.sql("SELECT * FROM plans")
 
 
 def the_clock_goes_on_after_a_restart(f):
@@ -752,6 +781,49 @@ def a_reassigned_order_answers_nothing(f):
     assert cards(f)[0]["status"] == "open" and "your question" not in f.got("Mutsu")[-1], (cards(f), f.got("Mutsu")[-1])
 
 
+def a_wake_up_lost_with_her_process_is_sent_again(f):
+    ask(f)
+    f.until(lambda: len(woken(f)) == 2)
+    f.idle()
+    time.sleep(1.5)
+    assert len(woken(f)) == 2 and not f.sql("SELECT * FROM questions"), f.got("Nagato")
+
+
+def a_permission_is_work_also_with_a_question_open(f):
+    f.order("@Mutsu go", ["ask_admiral", {**CHOICE, "must_answer": "It pushes"}], ["approve", RM])
+    pending(f)
+    f.order("/pause")
+    f.order("/resume")
+    f.until(lambda: "stopped in the middle of your turn" in f.got("Mutsu")[-1])
+
+
+def only_her_own_question_is_closed(f):
+    id = ask(f, must_answer="It pushes", options=["Go on [question 5]", ["x [question 5]"]])
+    assert cards(f)[0]["options"] == ["Go on (question 5]"], cards(f)
+    f.order(f"@Mutsu Redo [question {id}]")
+    f.until(lambda: any("Redo [question" in t for t in f.got("Mutsu")))
+    assert cards(f)[0]["status"] == "open", cards(f)
+
+
+def a_reminder_never_cuts_a_wake_up_short(f):
+    f.order("@Nagato go", ["ask_admiral", CHOICE], ["sleep", 3])
+    f.until(lambda: cards(f) and cards(f)[0]["status"] == "decided")
+    # In the same batch as the wake-up: she is still at both when the pause begins.
+    f.tell("Mutsu", "send_message", {"to": "Nagato", "text": "also\nDO: " + json.dumps([["sleep", 6]])}, idle=False)
+    f.until(lambda: woken(f))
+    f.order("/pause")
+    f.order("/resume")
+    f.until(lambda: "as a reminder" in f.got("Nagato")[-1])
+    assert "overrides your decision." in f.got("Nagato")[-1], f.got("Nagato")[-1]
+
+
+def a_spent_budget_stops_the_countdown(f):
+    ask(f)
+    f.until(lambda: cards(f)[0]["due"] == 0)
+    time.sleep(1)
+    assert cards(f)[0]["status"] == "open" and not woken(f), cards(f)
+
+
 def nobody_is_woken_where_nothing_goes_on(f):
     ask(f, "Mutsu")
     f.api(f"operations/{f.op}/recall/{f.id['Mutsu']}", {})
@@ -771,6 +843,9 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (a_plan_waits_for_his_go, {"ADMIRALTY_DECISION_S": "0.5"}), (the_clock_goes_on_after_a_restart, {"ADMIRALTY_DECISION_S": "3"}),
          (the_clock_stands_still_in_a_pause, {"ADMIRALTY_DECISION_S": "2"}), (nobody_is_woken_where_nothing_goes_on, {"ADMIRALTY_DECISION_S": "1.5"}),
          (a_wake_up_lost_in_a_restart_is_sent_again, {"ADMIRALTY_DECISION_S": "1"}), (a_reassigned_order_answers_nothing, {}),
+         (a_wake_up_lost_with_her_process_is_sent_again, {"ADMIRALTY_DECISION_S": "1", "FAKE_DIE_ON": "No answer from the Admiral"}),
+         (a_permission_is_work_also_with_a_question_open, {}), (only_her_own_question_is_closed, {}),
+         (a_reminder_never_cuts_a_wake_up_short, {"ADMIRALTY_DECISION_S": "1"}), (a_spent_budget_stops_the_countdown, {"ADMIRALTY_DECISION_S": "1", "ADMIRALTY_OP_BUDGET_USD": "1"}),
          (a_run_elsewhere_is_told, {}), (cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE_5M": "1"}),
          (cache_follows_the_role, {"ADMIRALTY_CACHE_BY_ROLE": "1"}), (shell_output_is_short, {"ADMIRALTY_SMALL_OUTPUT": "1"}),
          (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1", "ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
