@@ -389,6 +389,8 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     let line = json!({"type": "user", "message": {"role": "user",
         "content": [{"type": "text", "text": text}]}});
     tx.send(line.to_string()).await?;
+    let woken = crate::decisions::in_text(text);
+    if !woken.is_empty() { app.unread.lock().unwrap().entry(key).or_default().extend(woken); }
     // A report, a permission request or the note of a grant gets no report back, but it does not relieve her of the one
     // she owes: work still running in a shell ends in a later turn of hers.
     if reply_to.is_empty() { app.unreported.lock().unwrap().insert(key); }
@@ -463,6 +465,8 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
         let _ = child.wait().await;
         reader_app.procs.lock().await.remove(&(ship.id, op));
         reader_app.own_answers.lock().unwrap().remove(&(ship.id, op));
+        // What she had not read is not read by the process that follows her.
+        reader_app.unread.lock().unwrap().remove(&(ship.id, op));
         // Gone mid-turn: a pause repeats her orders when she wakes (the waiting ones are among them); otherwise
         // what waited is handed to a fresh process now.
         if reader_app.paused_at().is_some() {
@@ -504,6 +508,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
         // The answer to a /model line is Claude Code's, not hers.
         Some("assistant") if v["message"]["model"] == "<synthetic>" => {}
         Some("assistant") => {
+            if v["parent_tool_use_id"].is_null() { crate::decisions::read(app, ship.id, op).await; }
             // Context size of this turn: what the model read (fresh, cached, newly cached).
             let u = &v["message"]["usage"];
             let ctx = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]

@@ -68,6 +68,12 @@ impl App {
         found
     }
 
+    /// Whether /resume has a line for her that `it` knows.
+    pub fn holds(&self, ship: i64, op: i64, it: impl Fn(&str) -> bool) -> bool {
+        self.paused.lock().unwrap().as_ref().is_some_and(|p| p.ships.iter().any(|s| (s.ship, s.op) == (ship, op) && s.orders.iter().any(|l| it(l)))
+            || p.mail.iter().any(|m| (m.ship, m.op) == (ship, op) && it(&format!("[{}] {}", m.from, m.text))))
+    }
+
     /// An operation cleared or deleted, or a ship recalled, during the pause: nothing to resume there.
     pub async fn forget_paused(&self, op: i64, ship: Option<i64>) {
         {
@@ -166,7 +172,7 @@ fn wake(s: &Stopped, minutes: i64) -> String {
     t += "Files on disk are as you left them, but a command cut short may have left things half done, and /tmp may be empty. \
 First check where the work stands (git status, your files, the outputs), then carry on from there: start again what was lost and is still needed, \
 do not redo what is finished. If all was finished, just report.";
-    if !s.orders.is_empty() { t += &format!("\nThe orders you were on, as a reminder:\n{}", s.orders.iter().map(|o| clip(o)).collect::<Vec<_>>().join("\n")); }
+    if !s.orders.is_empty() { t += &format!("\nThe orders you were on, as a reminder:\n{}", s.orders.iter().map(|o| clip(&crate::decisions::bare(o))).collect::<Vec<_>>().join("\n")); }
     t
 }
 

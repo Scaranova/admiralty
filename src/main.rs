@@ -76,6 +76,8 @@ pub struct App {
     /// the turn ends, instead of being slipped into it, where the newer message overshadowed the older one.
     pub busy: std::sync::Mutex<std::collections::HashSet<Key>>,
     pub inbox: std::sync::Mutex<HashMap<Key, Vec<(String, String)>>>,
+    /// Questions whose wake-up is in her process, and not yet seen to be read (decisions.rs).
+    pub unread: std::sync::Mutex<HashMap<Key, Vec<i64>>>,
     /// The current turn: its last text, and the ships it already messaged.
     pub turn: std::sync::Mutex<HashMap<Key, (String, std::collections::HashSet<String>)>>,
     pub costs: std::sync::Mutex<HashMap<Key, f64>>,
@@ -603,19 +605,19 @@ async fn serve() -> anyhow::Result<()> {
     let app = Arc::new(App {
         paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
-        pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
+        pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), unread: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
         files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), home,
     });
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
     // Questions asked before a restart still wait for him.
-    let open = app.db.lock().await.questions()?;
+    let (unread, open): (Vec<_>, Vec<_>) = app.db.lock().await.questions()?.into_iter().partition(|q| q.sent);
     for q in open {
         app.asked.lock().unwrap().insert((q.ship, q.op));
         app.state(q.ship, q.op, "waiting", "question to the Admiral");
     }
-    tokio::spawn(decisions::watch(app.clone()));
+    tokio::spawn(decisions::watch(app.clone(), unread));
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))
         .route("/api/usage/refresh", post(refresh_usage))

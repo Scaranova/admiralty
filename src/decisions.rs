@@ -1,6 +1,7 @@
 //! Questions to the Admiral (ask_admiral). One with a recommendation waits 15 to 30 minutes; without an answer by then, the
 //! ship is woken, once, to decide it herself. One that must be answered waits for ever. Only the time in which he could
 //! answer and she could act counts: neither a pause, nor the time Admiralty is stopped. Permission requests are no questions.
+//! A question stays in the database until she is seen to have read that wake-up: one lost with a restart is sent again.
 
 use crate::db::{Db, Operation, Question, Ship};
 use crate::{agent, now, App};
@@ -41,6 +42,25 @@ fn woken(line: &str) -> Option<i64> {
         .split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
+/// The wake-up without the context put before it: a reminder cuts long messages short.
+pub fn bare(line: &str) -> String {
+    match woken(line).and_then(|_| line.find(HEAD)) { Some(at) => format!("[{FROM}] {}", &line[at..]), None => line.into() }
+}
+
+/// The questions a message wakes her for, also one that repeats or gathers other messages.
+pub fn in_text(text: &str) -> Vec<i64> {
+    text.split(HEAD).skip(1).filter_map(|t| t.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()).collect()
+}
+
+/// She writes: what was handed to her before has reached her.
+pub async fn read(app: &App, ship: i64, op: i64) {
+    // A line that Claude Code has still to answer itself (a compaction): what stands behind it has not reached her.
+    if app.own_answers.lock().unwrap().get(&(ship, op)).is_some_and(|v| !v.is_empty()) { return; }
+    let Some(ids) = app.unread.lock().unwrap().remove(&(ship, op)) else { return };
+    let db = app.db.lock().await;
+    for id in ids { let _ = db.read_question(id, op, ship); }
+}
+
 fn clip(t: &str) -> String {
     if t.chars().count() > QUESTION_CHARS { t.chars().take(QUESTION_CHARS).collect::<String>() + "…" } else { t.into() }
 }
@@ -57,7 +77,7 @@ fn mark(app: &App, db: &Db, id: i64, field: &str, value: Value) {
 
 /// She no longer awaits him, unless another question of hers does.
 fn unask(app: &App, db: &Db, ship: i64, op: i64) {
-    if !db.questions().unwrap_or_default().iter().any(|q| (q.ship, q.op) == (ship, op)) { app.asked.lock().unwrap().remove(&(ship, op)); }
+    if !db.questions().unwrap_or_default().iter().any(|q| (q.ship, q.op) == (ship, op) && !q.sent) { app.asked.lock().unwrap().remove(&(ship, op)); }
 }
 
 pub async fn ask(app: &Arc<App>, me: &Ship, op: i64, b: &Value) -> anyhow::Result<Value> {
@@ -113,8 +133,9 @@ pub async fn answered(app: &App, ship: &Ship, op: i64, text: &str) -> String {
         }
     }
     if let Some(v) = app.orders.lock().unwrap().get_mut(&key) { v.retain(|l| gone(l).is_none()); }
+    let handed = app.unread.lock().unwrap().get(&key).cloned().unwrap_or_default();
     let db = app.db.lock().await;
-    ids.extend(db.questions().unwrap_or_default().iter().filter(|q| (q.ship, q.op) == key).map(|q| q.id).filter(meant));
+    ids.extend(db.questions().unwrap_or_default().iter().filter(|q| (q.ship, q.op) == key && !handed.contains(&q.id)).map(|q| q.id).filter(meant));
     ids.extend(&tagged);
     ids.sort_unstable();
     ids.dedup();
@@ -147,10 +168,15 @@ pub async fn close(app: &App, op: i64, ship: Option<i64>) {
 }
 
 /// Counts the time of the open questions. What is left is kept in the database, so that it goes on after a restart.
-pub async fn watch(app: Arc<App>) {
+/// `unread`: the wake-ups an earlier run sent that she was not seen to read.
+pub async fn watch(app: Arc<App>, mut unread: Vec<Question>) {
     let tick = Duration::from_millis(if test_wait().is_some() { 100 } else { 10_000 });
     loop {
         tokio::time::sleep(tick).await;
+        // After a first tick: the daemon answers by then, which the hub of a ship she starts needs.
+        for q in std::mem::take(&mut unread) {
+            if let Err(e) = again(&app, &q).await { eprintln!("question {}: {e}", q.id); }
+        }
         let open = app.db.lock().await.questions().unwrap_or_default();
         for q in open {
             if let Err(e) = count(&app, &q, tick.as_millis() as i64).await { eprintln!("question {}: {e}", q.id); }
@@ -159,7 +185,7 @@ pub async fn watch(app: Arc<App>) {
 }
 
 async fn count(app: &Arc<App>, q: &Question, tick: i64) -> anyhow::Result<()> {
-    let Some(left) = q.left else { return Ok(()) };
+    let Some(left) = q.left.filter(|_| !q.sent) else { return Ok(()) };
     let Some(o) = app.db.lock().await.operation(q.op)? else { return Ok(()) };
     let runs = o.status != "done" && app.paused_at().is_none() && !app.held.lock().unwrap().contains(&q.op);
     let left = if runs { left - tick } else { left };
@@ -186,6 +212,24 @@ again with must_answer. Then report to @Admiral: what you decided, why, and how 
 async fn wake(app: &Arc<App>, q: &Question, o: &Operation) -> anyhow::Result<()> {
     // The budget is spent: the operation awaits him anyway.
     if !app.allow_chatter(q.op).await { return Ok(()); }
+    hand(app, q, o).await
+}
+
+/// Woken before a restart and not seen to read it: what waited in memory is gone, so she is woken again.
+async fn again(app: &Arc<App>, q: &Question) -> anyhow::Result<()> {
+    let key = (q.ship, q.op);
+    let ours = |l: &str| woken(l) == Some(q.id);
+    // A pause has kept it for /resume, or /resume has handed it over meanwhile.
+    if app.holds(q.ship, q.op, ours)
+        || app.inbox.lock().unwrap().get(&key).is_some_and(|v| v.iter().any(|(_, l)| ours(l)))
+        || app.orders.lock().unwrap().get(&key).is_some_and(|v| v.iter().any(|l| ours(l)))
+        || app.unread.lock().unwrap().get(&key).is_some_and(|v| v.contains(&q.id)) { return Ok(()); }
+    let Some(o) = app.db.lock().await.operation(q.op)?.filter(|o| o.status != "done") else { return Ok(()) };
+    hand(app, q, &o).await
+}
+
+/// Sends her the wake-up.
+async fn hand(app: &Arc<App>, q: &Question, o: &Operation) -> anyhow::Result<()> {
     let (ship, card) = {
         let db = app.db.lock().await;
         (db.ship(q.ship)?.ok_or_else(|| anyhow::anyhow!("no such ship"))?, card(&db, q.id))
@@ -195,7 +239,7 @@ async fn wake(app: &Arc<App>, q: &Question, o: &Operation) -> anyhow::Result<()>
     {
         let db = app.db.lock().await;
         // Answered or closed at this very moment.
-        if !db.close_question(q.id)? { return Ok(()); }
+        if !(if q.sent { db.questions()?.iter().any(|x| x.id == q.id) } else { db.send_question(q.id)? }) { return Ok(()); }
         mark(app, &db, q.id, "status", json!("decided"));
         unask(app, &db, q.ship, q.op);
     }
@@ -239,5 +283,8 @@ mod tests {
         assert_eq!(woken(&format!("[Admiralty] {t}")), Some(12));
         assert_eq!(woken(&format!("[Admiralty] (For information, no order to you:\nnews)\n{t}")), Some(12));
         for l in [format!("[Admiral] {t}"), format!("[Nagato] {t}"), "[Admiralty] Still waiting".into()] { assert_eq!(woken(&l), None, "{l}"); }
+        assert_eq!(bare(&format!("[Admiralty] (For information:\nnews)\n{t}")), format!("[Admiralty] {t}"));
+        assert_eq!(bare("[Admiral] redo"), "[Admiral] redo");
+        assert_eq!(in_text(&format!("2 messages:\n1. [Admiralty] {t}\n2. [Admiralty] {HEAD}14, and")), [12, 14]);
     }
 }
