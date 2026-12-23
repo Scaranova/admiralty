@@ -21,7 +21,7 @@ later, with whatever else was said, when she next receives one.
 
 ## `ADMIRALTY_SHORT_TOOLS`: a short tool list
 
-Ships start with `--tools Bash,Read,Edit,Write,ToolSearch,TaskStop,WebFetch,WebSearch`; the escorts keep `Skill`
+Ships start with `--tools Bash,Read,Edit,Write,ToolSearch,TaskStop,WebFetch,WebSearch,CronCreate,CronDelete`; the escorts keep `Skill`
 too, since a repository's review rules may be in a skill. The one-shot reviews have their own list and are not touched.
 What goes: subagents, notebooks, plans, schedules, workflows.
 
