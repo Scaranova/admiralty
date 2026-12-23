@@ -2,5 +2,9 @@
  "before": {"ref": "3e5c143", "switches": {}},
  "after": {"ref": "3a602956129ac9b9c2660da5c9d055920c9119b5",
            "switches": {"ADMIRALTY_NAMED_NO_START": "1", "ADMIRALTY_SHORT_TOOLS": "1", "ADMIRALTY_ONE_CALL_VERDICT": "1",
-                        "ADMIRALTY_COMPACT_ON_ORDER_END": "1", "ADMIRALTY_CACHE_5M": "1"}}
+                        "ADMIRALTY_COMPACT_ON_ORDER_END": "1", "ADMIRALTY_CACHE_5M": "1"}},
+ "v120": {"ref": "e6c3d646171d13db7c21aa141dd562e00a1b6c6b",
+           "switches": {"ADMIRALTY_SHORT_TOOLS": "1", "ADMIRALTY_CACHE_5M": "1", "ADMIRALTY_COMPACT_BY_DEBT": "1", "ADMIRALTY_COMPACT_AT_EXPIRY": "1", "ADMIRALTY_ONE_CALL_VERDICT": "1"}},
+ "v120ladder": {"ref": "e6c3d646171d13db7c21aa141dd562e00a1b6c6b",
+           "switches": {"ADMIRALTY_SHORT_TOOLS": "1", "ADMIRALTY_CACHE_5M": "1", "ADMIRALTY_COMPACT_BY_DEBT": "1", "ADMIRALTY_COMPACT_AT_EXPIRY": "1", "ADMIRALTY_ONE_CALL_VERDICT": "1", "ADMIRALTY_LADDER": "1"}}
 }
