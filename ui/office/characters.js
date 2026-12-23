@@ -506,6 +506,102 @@ export const DESIGNS = {
     } },
 };
 
+// ---------- one accessory each, from the life of the real ship ----------
+// Sources are given with each; "less certain" marks what we could not confirm for that very ship.
+const ACCESSORIES = {
+  // A bale of rice: Nagato carried relief supplies to the survivors of the Great Kanto earthquake, 1923.
+  // Source: Wikipedia, "Japanese battleship Nagato". Less certain: that rice was among her own cargo (it was in the general relief).
+  nagato(b) {
+    b.cyl('hips', '#dcbc72', [-0.25, 0.93, 0.13], [0.19, 0.27, 0.19], [0, 0, Math.PI / 2], 10);
+    for (const x of [-0.33, -0.25, -0.17]) b.cyl('hips', '#7a5426', [x, 0.93, 0.13], [0.202, 0.022, 0.202], [0, 0, Math.PI / 2], 10);
+  },
+  // A bottle of ramune, the marble in its neck: Yamato had a machine aboard that made the lemonade for her crew.
+  // Source: trafficnews.jp/post/87863 (Yamato-class fittings); City of Hiroshima, "Yamato Ramune Soda".
+  yamato(b) {
+    b.as(1, () => {
+      b.cyl('hips', '#7fd6d8', [0.12, 0.95, 0.185], [0.085, 0.16, 0.085]);
+      b.cyl('hips', '#7fd6d8', [0.12, 1.06, 0.185], [0.05, 0.08, 0.05]);
+      b.ball('hips', WHITE, [0.12, 1.045, 0.205], [0.042, 0.042, 0.042]);
+      b.cyl('hips', '#2f6fd0', [0.12, 1.11, 0.185], [0.062, 0.03, 0.062]);
+    });
+    b.cyl('hips', WHITE, [0.12, 0.945, 0.185], [0.09, 0.06, 0.09]); // label
+  },
+  // A coil of hemp-palm rope: screens of it hid Musashi on her slipway at Nagasaki.
+  // Source: trafficnews.jp/post/101031 (palm-rope blinds round the slip).
+  musashi(b) {
+    for (const [y, k] of [[1.13, 0.94], [1.085, 0.94]]) b.within([0, y, 0], [0, 0, 0.66], () => b.add('torso', RING(), '#a9793f', [0, 0, 0], [0.84 * k, 0.72 * k, 0.4], [Math.PI / 2, 0, 0]));
+  },
+  // A radiation counter: steel raised from Mutsu's wreck, made before the atomic age, shields delicate radiation measurements.
+  // Source: trafficnews.jp/post/134302 ("Mutsu iron").
+  mutsu(b) {
+    b.box('torso', '#4a2f1c', [0.02, 1.25, 0.135], [0.03, 0.42, 0.015], [-0.05, 0, -0.62]); // strap
+    b.box('torso', '#f0c93a', [-0.11, 1.08, 0.18], [0.17, 0.13, 0.09]);
+    b.cyl('torso', WHITE, [-0.13, 1.09, 0.228], [0.085, 0.012, 0.085], [Math.PI / 2, 0, 0], 10);
+    b.box('torso', RED, [-0.122, 1.1, 0.237], [0.01, 0.045, 0.008], [0, 0, -0.5]);
+    b.cyl('torso', DARK, [-0.11, 1.165, 0.18], [0.03, 0.14, 0.03], [0, 0, Math.PI / 2], 6); // probe, clipped on top
+  },
+  // A staff officer's gold cords: Atago was Vice-Admiral Kurita's flagship when she was lost, 23 October 1944.
+  // Source: US Naval History and Heritage Command, H-Gram 038-1.
+  atago(b) {
+    for (const [x, y, z, h, r] of [[-0.185, 1.33, 0.115, 0.16, 0.12], [-0.135, 1.255, 0.14, 0.12, 1.15], [-0.155, 1.355, 0.125, 0.13, 0.75], [-0.085, 1.315, 0.145, 0.09, 1.2]]) b.cyl('torso', GOLD, [x, y, z], [0.026, h, 0.026], [0, 0, r], 6);
+    for (const x of [-0.075, -0.045]) b.cyl('torso', GOLD, [x, 1.24, 0.155], [0.02, 0.09, 0.02], [0, 0, 0], 6); // the tagged ends
+  },
+  // A signal lamp: Yahagi led Destroyer Squadron 2 on the last sortie, April 1945, under Rear-Admiral Komura and Captain Hara.
+  // Source: US Naval History and Heritage Command, H-Gram 044-3. The lamp itself is our symbol of that command.
+  yahagi(b) {
+    b.cyl('torso', PLATE, [0.09, 1.1, 0.185], [0.16, 0.13, 0.16], [Math.PI / 2, 0, 0], 10);
+    b.cyl('torso', '#fff3b8', [0.09, 1.1, 0.254], [0.135, 0.014, 0.135], [Math.PI / 2, 0, 0], 10);
+    for (const y of [-0.03, 0, 0.03]) b.box('torso', GUN, [0.09, 1.1 + y, 0.263], [0.13, 0.01, 0.01]); // shutter
+    b.box('torso', DARK, [0.09, 1.2, 0.18], [0.05, 0.05, 0.03]);
+  },
+  // An anchor: Yukikaze came through the war, served China as Tan Yang, and her anchor is kept at Etajima.
+  // Source: trafficnews.jp/post/114641.
+  yukikaze(b) {
+    b.within([-0.1, 0.8, 0.2], [0, 0, 0.12], () => {
+      b.cyl('hips', GOLD, [0, 0, 0], [0.032, 0.24, 0.032], [0, 0, 0], 6);
+      b.cyl('hips', GOLD, [0, 0.07, 0], [0.026, 0.14, 0.026], [0, 0, Math.PI / 2], 6);
+      b.add('hips', RING(), GOLD, [0, 0.14, 0], [0.075, 0.075, 0.075]);
+      for (const s of [1, -1]) b.box('hips', GOLD, [s * 0.05, -0.1, 0], [0.12, 0.032, 0.032], [0, 0, s * 0.6]);
+    });
+  },
+  // A stopwatch: Shimakaze ran 40.9 knots on her trials, April 1943.
+  // Source: Wikipedia, "Japanese destroyer Shimakaze (1942)".
+  shimakaze(b) {
+    for (const s of [1, -1]) b.box('torso', DARK, [s * 0.05, 1.29, 0.145], [0.012, 0.2, 0.012], [-0.05, 0, -s * 0.4]); // cord
+    b.cyl('torso', GOLD, [0, 1.13, 0.16], [0.15, 0.035, 0.15], [Math.PI / 2, 0, 0], 12);
+    b.cyl('torso', WHITE, [0, 1.13, 0.176], [0.12, 0.012, 0.12], [Math.PI / 2, 0, 0], 12);
+    b.box('torso', RED, [0.014, 1.147, 0.185], [0.012, 0.055, 0.008], [0, 0, -0.65]);
+    b.box('torso', GOLD, [0, 1.215, 0.16], [0.03, 0.03, 0.025]);
+  },
+  // Landing lamps, green and red: Japanese carriers guided their pilots down the glide path by light.
+  // Source: trafficnews.jp/post/661278. Less certain: the colours, and Akagi's own fit; no source we read names her.
+  akagi(b) {
+    for (const [s, c] of [[1, '#2fdc86'], [-1, '#ff4433']]) {
+      b.box('hips', DARK, [s * 0.12, 0.98, 0.16], [0.12, 0.13, 0.07]);
+      b.cyl('hips', c, [s * 0.12, 0.98, 0.2], [0.095, 0.02, 0.095], [Math.PI / 2, 0, 0], 10);
+      b.box('hips', GUN, [s * 0.12, 1.05, 0.185], [0.13, 0.018, 0.12]);
+    }
+  },
+  // A 28-tube rocket launcher, the 12 cm anti-aircraft weapon put on carriers in 1944.
+  // Source: navweaps.com, "12 cm AA Rocket". Less certain: that Zuikaku had eight; only one list (dewiki.de) says so.
+  zuikaku(b) {
+    b.within([0.37, 0.98, -0.08], [-0.3, 0.12, 0], () => {
+      b.box('hips', '#6b8560', [0, 0, 0], [0.27, 0.17, 0.24]);
+      for (let i = 0; i < 28; i++) b.box('hips', DARK, [(i % 7 - 3) * 0.036, ((i / 7 | 0) - 1.5) * 0.038, 0.122], [0.024, 0.026, 0.01]);
+      b.box('hips', GUN, [-0.08, -0.12, 0], [0.24, 0.07, 0.1]);
+    });
+  },
+  // The handwheel of a watertight door: Shinano sailed with many of hers not yet fitted, and sank on 29 November 1944.
+  // Source: Wikipedia, "Japanese aircraft carrier Shinano".
+  shinano(b) {
+    b.within([0.27, 0.93, 0.12], [0, 0.25, 0], () => {
+      b.add('hips', RING(), RED, [0, 0, 0], [0.27, 0.27, 0.2]);
+      for (const r of [0, Math.PI / 3, -Math.PI / 3]) b.box('hips', RED, [0, 0, 0], [0.21, 0.024, 0.024], [0, 0, r]);
+      b.cyl('hips', GOLD, [0, 0, 0.012], [0.055, 0.04, 0.055], [Math.PI / 2, 0, 0], 6);
+    });
+  },
+};
+
 // A ship we do not know: the look of her role, in her colour.
 const ROLE_STYLE = {
   flagship: { hat: 'peaked', hatColor: WHITE, coatTo: 0.36, turrets: 3, height: 1.05 },
@@ -520,7 +616,7 @@ const validColor = c => /^#[0-9a-f]{6}$/i.test(c || '');
 
 function designFor(ship) {
   const key = String(ship.name || '').toLowerCase();
-  if (Object.hasOwn(DESIGNS, key)) return { ...BASE, ...DESIGNS[key] };
+  if (Object.hasOwn(DESIGNS, key)) return { ...BASE, ...DESIGNS[key], accessory: ACCESSORIES[key] };
   const style = Object.hasOwn(ROLE_STYLE, ship.role) ? ROLE_STYLE[ship.role] : ROLE_STYLE.destroyer;
   const h = hash(key);
   const accent = validColor(ship.color) ? ship.color : '#48a9c9';
@@ -569,7 +665,7 @@ function acquire(key, design) {
   if (!e) {
     const b = new Builder();
     body(b, design);
-    design.gear?.(b);
+    design.gear?.(b); design.accessory?.(b);
     geometries.set(key, e = { geo: b.build(), refs: 0 });
   }
   e.refs++;
