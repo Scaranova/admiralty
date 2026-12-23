@@ -70,6 +70,15 @@ for line in sys.stdin:
             # A slow one, in which she also writes something that answers no line sent after it.
             if "FAKE_COMPACT_S" in os.environ:
                 out(type="assistant", message={"model": "fake", "content": [{"type": "text", "text": "still at the turn before"}]})
+            # One that goes wrong: Claude Code answers with an error, or her process dies in it (once).
+            ends, died = os.environ.get("FAKE_COMPACT_ENDS"), f"{os.environ['FAKE_LOG']}.died-{ship}"
+            if ends == "dies" and not os.path.exists(died):
+                open(died, "w").close()
+                os._exit(1)
+            if ends == "fails":
+                out(type="result", session_id=sid, num_turns=0, duration_ms=5, is_error=True, result="compaction failed", usage={},
+                    total_cost_usd=total["costUSD"], modelUsage={"fake": total})
+                continue
             out(type="system", subtype="compact_boundary", compact_metadata={"trigger": "manual", "pre_tokens": context, "duration_ms": 200})
             spend(5)
         out(type="assistant", message={"model": "<synthetic>", "content": [{"type": "text", "text": "done"}]})

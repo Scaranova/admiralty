@@ -122,7 +122,7 @@ pub fn command(app: Arc<App>, ship: Ship, op: i64, cmd: &str)
             }
         };
         if cmd == "/compact" {
-            app.own_answers.lock().unwrap().entry((ship.id, op)).or_default().push_back(Own::Compaction);
+            app.own_answers.lock().unwrap().entry((ship.id, op)).or_default().push_back(Own::Compaction { behind: false });
             app.compacted.lock().unwrap().insert((ship.id, op));
             app.meters.lock().unwrap().entry((ship.id, op)).or_default().compacted(false);
         }
@@ -256,9 +256,9 @@ pub enum Source { Board, Message, Climb(i64) }
 /// The effort Claude Code picks itself when nobody chose one.
 const AUTO: &str = "auto";
 
-/// A line that Claude Code answers itself.
+/// A line that Claude Code answers itself. `behind`: a message was sent after the /compact, and she has not answered it yet.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Own { Switch, Compaction }
+pub enum Own { Switch, Compaction { behind: bool } }
 
 /// Who wrote the message at hand.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -417,7 +417,7 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     let line = json!({"type": "user", "message": {"role": "user",
         "content": [{"type": "text", "text": format!("{news}{text}")}]}});
     // Counted before it is sent: a compaction asked from now on stands behind it.
-    let ahead = app.own_answers.lock().unwrap().get(&key).map_or(0, |v| v.len());
+    let ahead = behind_compactions(&app, key, true);
     tx.send(line.to_string()).await?;
     claim.2 = false;
     let woken = crate::decisions::in_text(text);
@@ -589,7 +589,10 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
         }
         Some("result") if v["num_turns"].as_u64().unwrap_or(0) == 0 && own_answer(app, (ship.id, op)).is_some_and(|own| {
             // A compaction with a message sent behind it: she is at work on that one. A switch always has one.
-            own == Own::Switch || app.turn.lock().unwrap().contains_key(&(ship.id, op))
+            let at_work = own != Own::Compaction { behind: false };
+            // Else her turn ends here, without words of hers: those written meanwhile (a subagent's) are nobody's report.
+            if !at_work { app.turn.lock().unwrap().remove(&(ship.id, op)); }
+            at_work
         }) => {
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
         }
@@ -600,6 +603,8 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             let quiet = app.unreported.lock().unwrap().remove(&(ship.id, op));
             let froms = if quiet { String::new() } else { app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default() };
             let (text, sent, climbs) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
+            // What was sent before this end may have been answered in this turn (the Admiral breaking in).
+            behind_compactions(app, (ship.id, op), false);
             let judged = app.to_judge.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
             app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));
             let asked = app.asked.lock().unwrap().contains(&(ship.id, op));
@@ -636,6 +641,14 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
         }
         _ => {}
     }
+}
+
+/// Notes whether a message stands behind the compactions still to be answered; how many lines Claude Code has yet to answer.
+fn behind_compactions(app: &App, key: (i64, i64), sent: bool) -> usize {
+    let mut own = app.own_answers.lock().unwrap();
+    let Some(lines) = own.get_mut(&key) else { return 0 };
+    for l in lines.iter_mut() { if let Own::Compaction { behind } = l { *behind = sent; } }
+    lines.len()
 }
 
 /// Takes the oldest line still to be answered by Claude Code itself.

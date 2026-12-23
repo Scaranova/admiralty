@@ -927,6 +927,19 @@ def a_compaction_ahead_of_a_wake_up_does_not_count_as_read(f):
     assert not f.sql("SELECT * FROM questions"), f.got("Nagato")
 
 
+def mail_that_waits_for_a_compaction_is_delivered(f):
+    """However the /compact ends, and with a subagent's words in it, which are no report."""
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "first"})
+    f.api(f"operations/{f.op}/compact", {})
+    f.until(lambda: "/compact" in f.got("Mutsu"))
+    time.sleep(0.3)
+    f.order("@Mutsu the next order")
+    assert "the next order" not in f.got("Mutsu")[-1], "it did not wait"
+    f.until(lambda: "the next order" in f.got("Mutsu")[-1] and states(f, "Mutsu") == ["standby"])
+    assert sum("the next order" in t for t in f.got("Mutsu")) == 1, f.got("Mutsu")
+    assert not any("still at the turn before" in t for t in f.got("Nagato")), f.got("Nagato")
+
+
 def nobody_is_woken_where_nothing_goes_on(f):
     ask(f, "Mutsu")
     f.api(f"operations/{f.op}/recall/{f.id['Mutsu']}", {})
@@ -1225,6 +1238,7 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (a_wake_up_lost_with_her_process_is_sent_again, {"ADMIRALTY_DECISION_S": "1", "FAKE_DIE_ON": "No answer from the Admiral"}),
          (a_wake_up_that_cannot_start_her_waits_for_him, {"ADMIRALTY_DECISION_S": "3"}),
          (a_compaction_ahead_of_a_wake_up_does_not_count_as_read, {"ADMIRALTY_DECISION_S": "1.5", "FAKE_COMPACT_S": "3", "FAKE_DIE_ON": "No answer from the Admiral"}),
+         *[(mail_that_waits_for_a_compaction_is_delivered, {"FAKE_COMPACT_S": "1.5", "FAKE_COMPACT_ENDS": e}) for e in ("well", "fails", "dies")],
          (a_permission_is_work_also_with_a_question_open, {}), (only_her_own_question_is_closed, {}),
          (a_reminder_never_cuts_a_wake_up_short, {"ADMIRALTY_DECISION_S": "1"}), (a_spent_budget_stops_the_countdown, {"ADMIRALTY_DECISION_S": "1", "ADMIRALTY_OP_BUDGET_USD": "1"}),
          (a_run_elsewhere_is_told, {}), (cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE_5M": "1"}),
