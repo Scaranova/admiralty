@@ -52,6 +52,16 @@ pub struct Run {
     pub ends: i64,
 }
 
+/// A question to the Admiral that is still open (see decisions.rs); `id` is its message.
+#[derive(Clone)]
+pub struct Question {
+    pub id: i64,
+    pub op: i64,
+    pub ship: i64,
+    /// Milliseconds until she decides herself; none: it waits for ever.
+    pub left: Option<i64>,
+}
+
 /// A finished turn as Claude Code reports it. `totals`: per model, input, cache written, cache read, output, and dollars.
 #[derive(Default)]
 pub struct Spending {
@@ -84,6 +94,7 @@ CREATE TABLE IF NOT EXISTS pins(msg INTEGER PRIMARY KEY, op INTEGER, by TEXT, at
 CREATE TABLE IF NOT EXISTS sessions(ship INTEGER, op INTEGER, session_id TEXT, PRIMARY KEY(ship, op));
 CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY AUTOINCREMENT, op INTEGER, ship INTEGER, what TEXT, disturbed_by TEXT,
   at INTEGER, ends INTEGER);
+CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY, op INTEGER, ship INTEGER, ms_left INTEGER);
 CREATE TABLE IF NOT EXISTS reviewed(ship INTEGER, op INTEGER, head TEXT, PRIMARY KEY(ship, op));
 CREATE TABLE IF NOT EXISTS spending(id INTEGER PRIMARY KEY, at INTEGER, ship INTEGER, op INTEGER, session TEXT, kind TEXT,
   model TEXT, input INTEGER, cache_write INTEGER, cache_read INTEGER, output INTEGER, usd REAL, calls INTEGER, ms INTEGER);
@@ -211,7 +222,7 @@ impl Db {
     /// Forget an operation's conversation: messages, tasks and the ships' sessions.
     pub fn clear_operation(&self, op: i64) -> Result<()> {
         // "Always" grants belong to this conversation: a later operation with the same number must not inherit them.
-        for t in ["messages", "tasks", "sessions", "seen", "approvals", "pins", "runs"] {
+        for t in ["messages", "tasks", "sessions", "seen", "approvals", "pins", "runs", "questions"] {
             self.0.execute(&format!("DELETE FROM {t} WHERE op=?"), [op])?;
         }
         Ok(())
@@ -251,6 +262,26 @@ impl Db {
         let mut s = self.0.prepare("SELECT id,op,ship,what,disturbed_by,at,ends FROM runs ORDER BY id")?;
         let v = s.query_map([], |r| Ok(Run { id: r.get(0)?, op: r.get(1)?, ship: r.get(2)?, what: r.get(3)?, disturbed_by: r.get(4)?,
             at: r.get(5)?, ends: r.get(6)? }))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    pub fn add_question(&self, id: i64, op: i64, ship: i64, left: Option<i64>) -> Result<()> {
+        self.0.execute("INSERT INTO questions(id,op,ship,ms_left) VALUES(?,?,?,?)", params![id, op, ship, left])?;
+        Ok(())
+    }
+
+    pub fn set_question_left(&self, id: i64, left: i64) -> Result<()> {
+        self.0.execute("UPDATE questions SET ms_left=? WHERE id=?", params![left, id])?;
+        Ok(())
+    }
+
+    /// False when it was closed already.
+    pub fn close_question(&self, id: i64) -> Result<bool> { Ok(self.0.execute("DELETE FROM questions WHERE id=?", [id])? > 0) }
+
+    /// The open questions of all operations.
+    pub fn questions(&self) -> Result<Vec<Question>> {
+        let mut s = self.0.prepare("SELECT id,op,ship,ms_left FROM questions ORDER BY id")?;
+        let v = s.query_map([], |r| Ok(Question { id: r.get(0)?, op: r.get(1)?, ship: r.get(2)?, left: r.get(3)? }))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
 
@@ -523,6 +554,18 @@ mod tests {
         db.end_run(ids[2]).unwrap();
         assert!(left().is_empty());
         assert!(db.add_run(ops[2], 1, "again", "", 5, 9).unwrap() > ids[2], "the number of an ended run must not come back");
+    }
+
+    #[test]
+    fn a_question_is_closed_once() {
+        let db = Db::open(":memory:").unwrap();
+        db.add_question(7, 1, 3, Some(900)).unwrap();
+        db.add_question(8, 2, 3, None).unwrap();
+        db.set_question_left(7, 800).unwrap();
+        assert_eq!(db.questions().unwrap().iter().map(|q| (q.id, q.op, q.ship, q.left)).collect::<Vec<_>>(), [(7, 1, 3, Some(800)), (8, 2, 3, None)]);
+        assert!(db.close_question(7).unwrap() && !db.close_question(7).unwrap());
+        db.clear_operation(2).unwrap();
+        assert!(db.questions().unwrap().is_empty());
     }
 
     #[test]

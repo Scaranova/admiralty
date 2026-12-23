@@ -12,6 +12,7 @@ mod commands;
 mod compaction;
 mod context;
 mod db;
+mod decisions;
 mod elsewhere;
 mod files;
 mod fleet;
@@ -497,6 +498,7 @@ pub async fn remove_operation(app: &App, op: i64) -> anyhow::Result<()> {
 
 pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
     app.forget_paused(op, None).await;
+    decisions::close(app, op, None).await;
     let ships = app.db.lock().await.session_ships(op)?;
     let running: Vec<i64> = app.procs.lock().await.keys().filter(|k| k.1 == op).map(|k| k.0).collect();
     for s in ships.into_iter().chain(running) {
@@ -560,6 +562,7 @@ async fn recall(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
 
 pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     app.forget_paused(op, Some(ship)).await;
+    decisions::close(&app, op, Some(ship)).await;
     let pid = app.pids.lock().unwrap().remove(&(ship, op));
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
@@ -606,6 +609,13 @@ async fn serve() -> anyhow::Result<()> {
     });
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
+    // Questions asked before a restart still wait for him.
+    let open = app.db.lock().await.questions()?;
+    for q in open {
+        app.asked.lock().unwrap().insert((q.ship, q.op));
+        app.state(q.ship, q.op, "waiting", "question to the Admiral");
+    }
+    tokio::spawn(decisions::watch(app.clone()));
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))
         .route("/api/usage/refresh", post(refresh_usage))

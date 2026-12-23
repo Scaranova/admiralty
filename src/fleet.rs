@@ -272,14 +272,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
                 json!({"message": m.id, "author": who(&m.author), "pinned_by": who(&by), "text": body.chars().take(400).collect::<String>()})
             }).collect::<Vec<_>>())
         }
-        "ask_admiral" => {
-            let body = json!({"question": s(&b, "question"), "options": b["options"].as_array().cloned().unwrap_or_default(), "ship": me.name});
-            app.post(op, &ship.to_string(), "question", &body.to_string()).await;
-            app.asked.lock().unwrap().insert((ship, op));
-            app.state(ship, op, "waiting", "question to the Admiral");
-            notify(&format!("{} — question for the Admiral", me.name), s(&b, "question"));
-            json!({"ok": true, "note": "The Admiral's answer will arrive as a message. End your turn now."})
-        }
+        "ask_admiral" => crate::decisions::ask(&app, &me, op, &b).await.map_err(err)?,
         "set_effort" => {
             let t = crate::models::think_of(&json!({"think": s(&b, "think")})).ok_or_else(|| err("think: low, medium, high, xhigh or max"))?;
             // Another ship's effort is a command: the flagship's or a battleship's.
@@ -385,6 +378,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
                 find_op(&*app.db.lock().await, s(&b, "name")).filter(|o| o.kind == "op").ok_or_else(|| err("no such operation"))?.id
             };
             app.db.lock().await.set_operation_status(target, "done").map_err(err)?;
+            crate::decisions::close(&app, target, None).await;
             app.post(target, "system", "text", &format!("🏁 Mission accomplished — @{}: {}", me.name, s(&b, "summary"))).await;
             app.emit(json!({"kind": "operations"}));
             notify("Mission accomplished", s(&b, "summary"));

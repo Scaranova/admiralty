@@ -54,6 +54,20 @@ impl App {
         Ok(true)
     }
 
+    /// Takes the lines that `gone` knows out of what she is told at /resume; returns what it found.
+    pub async fn unsay(&self, ship: i64, op: i64, gone: impl Fn(&str) -> Option<i64>) -> Vec<i64> {
+        let mut found = vec![];
+        {
+            let mut g = self.paused.lock().unwrap();
+            let Some(p) = g.as_mut() else { return found };
+            let mut keep = |l: &str| match gone(l) { Some(x) => { found.push(x); false } None => true };
+            for s in p.ships.iter_mut().filter(|s| (s.ship, s.op) == (ship, op)) { s.orders.retain(|l| keep(l)); }
+            p.mail.retain(|m| (m.ship, m.op) != (ship, op) || keep(&format!("[{}] {}", m.from, m.text)));
+        }
+        if !found.is_empty() { let _ = self.save_pause().await; }
+        found
+    }
+
     /// An operation cleared or deleted, or a ship recalled, during the pause: nothing to resume there.
     pub async fn forget_paused(&self, op: i64, ship: Option<i64>) {
         {

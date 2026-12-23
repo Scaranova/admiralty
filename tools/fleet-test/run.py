@@ -554,11 +554,172 @@ def a_run_elsewhere_is_told(f):
     assert not f.sql("SELECT * FROM runs") and "ELSEWHERE" not in says("go on")
 
 
+CHOICE = {"question": "Redo the runs?", "options": ["Redo", "Go on"], "recommended": "Redo: the data must be right"}
+
+
+def cards(f):
+    return [json.loads(b) for b, in f.sql("SELECT body FROM messages WHERE kind='question' ORDER BY id")]
+
+
+def woken(f, ship="Nagato"):
+    return [t for t in f.got(ship) if "No answer from the Admiral to your question" in t]
+
+
+def ask(f, ship="Nagato", **k):
+    """She asks and ends her turn; the number of the question."""
+    r = f.tell(ship, "ask_admiral", {**CHOICE, **k}, idle=False)
+    time.sleep(0.3)
+    return r["question"]
+
+
+def states(f, ship):
+    return [s["state"] for s in f.api("snapshot")["states"] if s["ship"] == f.id[ship]]
+
+
+def a_question_without_an_answer_is_decided_once(f):
+    r = f.tell("Nagato", "ask_admiral", CHOICE, idle=False)
+    assert "you are woken at about" in r["note"], r
+    card = cards(f)[0]
+    assert card["status"] == "open" and card["due"] > time.time() * 1000 and not card["must_answer"] and states(f, "Nagato") == ["waiting"], card
+    f.until(lambda: woken(f))
+    f.idle()
+    assert "Redo: the data must be right" in woken(f)[0] and cards(f)[0]["status"] == "decided"
+    time.sleep(2.5)
+    assert len(woken(f)) == 1
+    # The answer that comes late, from the button of the card.
+    f.order(f"@Nagato Go on [question {r['question']}]")
+    f.idle()
+    assert "his answer overrides your decision" in f.got("Nagato")[-1] and "Go on [question" in f.got("Nagato")[-1], f.got("Nagato")[-1]
+    assert cards(f)[0]["status"] == "answered"
+    # What another ship decides is reported to the ship who had ordered the work.
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "work\nDO: " + json.dumps([["ask_admiral", CHOICE]])}, idle=False)
+    f.until(lambda: woken(f, "Mutsu"))
+    f.until(lambda: len([t for t in f.got("Nagato") if t.startswith("[Mutsu] Report:")]) == 2)
+
+
+def an_answer_in_time_stops_the_clock(f):
+    a, b = ask(f), ask(f, question="And the graphs?")
+    f.order(f"@Nagato Redo [question {a}]")
+    f.until(lambda: "Redo [question" in f.got("Nagato")[-1])
+    assert f"this answers your question {a}, " in f.got("Nagato")[-1] and "overrides" not in f.got("Nagato")[-1], f.got("Nagato")[-1]
+    # Only the one he named: the other goes on.
+    assert [c["status"] for c in cards(f)] == ["answered", "open"]
+    f.until(lambda: woken(f))
+    f.idle()
+    assert len(woken(f)) == 1 and f"question {b}," in woken(f)[0]
+    # Any words of his to her: she is told to ask again if they do not settle it.
+    c = ask(f)
+    f.order("!@Nagato hold on")
+    f.idle()
+    assert f"your question {c}, " in f.got("Nagato")[-1] and "ask it again" in f.got("Nagato")[-1] and cards(f)[2]["status"] == "closed", f.got("Nagato")[-1]
+    ask(f, "Mutsu")
+    f.order("@Nagato all well?")  # not to her
+    f.until(lambda: woken(f, "Mutsu"))
+    f.idle()
+    assert len(woken(f)) == 1
+
+
+def an_answer_overtakes_the_wake_up(f):
+    """The time is over while she is still in her turn, then he answers: she never reads that she is to decide."""
+    for tag in (True, False):
+        n = len(cards(f))
+        f.order("@Nagato go", ["ask_admiral", CHOICE], ["sleep", 2.5])
+        f.until(lambda: len(cards(f)) > n and cards(f)[-1]["status"] == "decided")
+        id, = f.sql("SELECT MAX(id) FROM messages WHERE kind='question'")[0]
+        f.order(f"@Nagato Redo [question {id}]" if tag else "@Nagato redo them")
+        f.idle()
+        assert not woken(f) and f"question {id}" in f.got("Nagato")[-1] and cards(f)[-1]["status"] == ("answered" if tag else "closed"), f.got("Nagato")
+
+
+def a_dangerous_question_waits_for_ever(f):
+    ask(f, must_answer="It pushes to the public repository")
+    r = f.tell("Nagato", "ask_admiral", {"question": "What now?"}, idle=False)
+    assert "counts as must_answer" in r["note"], r
+    # He spoke to her for the second one: the first is closed. Asked in one turn, both stay.
+    f.order("@Nagato go", ["ask_admiral", {**CHOICE, "must_answer": "It pushes"}], ["ask_admiral", {"question": "What now?"}])
+    f.until(lambda: len(cards(f)) == 4)
+    time.sleep(2)
+    assert not woken(f) and [c["status"] for c in cards(f)] == ["closed", "closed", "open", "open"] and states(f, "Nagato") == ["waiting"], cards(f)
+    assert cards(f)[2]["must_answer"] == "It pushes" and cards(f)[2]["due"] == 0
+    # The same question again, with a recommendation: it takes the place of the first.
+    f.order("@Mutsu go", ["ask_admiral", {"question": "What now?"}], ["ask_admiral", {**CHOICE, "question": "What now?"}])
+    f.until(lambda: woken(f, "Mutsu"))
+    assert [c["status"] for c in cards(f)[4:]] == ["closed", "decided"], cards(f)
+
+
+def a_plan_waits_for_his_go(f):
+    f.order("@Nagato go", ["sleep", 1], ["ask_admiral", CHOICE])
+    f.order("/plan the next round")  # the fleet is held from here on
+    f.until(lambda: cards(f))
+    time.sleep(1.5)
+    assert cards(f)[0]["must_answer"] and cards(f)[0]["status"] == "open" and not woken(f), cards(f)
+
+
+def the_clock_goes_on_after_a_restart(f):
+    ask(f)
+    f.stop()
+    time.sleep(3.5)  # longer than she waits: he could not have answered
+    f.start()
+    assert cards(f)[0]["status"] == "open" and states(f, "Nagato") == ["waiting"]
+    time.sleep(1)
+    assert not woken(f)
+    f.until(lambda: woken(f))
+    f.idle()
+    f.stop()
+    f.start()
+    time.sleep(1)
+    assert len(woken(f)) == 1 and cards(f)[0]["status"] == "decided"
+
+
+def the_clock_stands_still_in_a_pause(f):
+    ask(f)
+    f.order("/pause")
+    time.sleep(3)
+    assert not woken(f) and cards(f)[0]["status"] == "open" and cards(f)[0]["due"] == 0, cards(f)
+    f.order("/resume")
+    f.until(lambda: cards(f)[0]["due"])
+    f.until(lambda: woken(f))
+    f.idle()
+    # Answered during the pause.
+    id = ask(f)
+    f.order("/pause")
+    f.order(f"@Nagato Redo [question {id}]")
+    assert cards(f)[1]["status"] == "answered"
+    f.order("/resume")
+    f.until(lambda: "Redo [question" in f.got("Nagato")[-1])
+    time.sleep(2.5)
+    f.idle()
+    assert len(woken(f)) == 1 and f.got("Nagato")[-1].count("this answers your question") == 1, f.got("Nagato")
+    # The time was over, but she had not read it when the pause began.
+    f.order("@Nagato go", ["ask_admiral", CHOICE], ["sleep", 6])
+    f.until(lambda: len(cards(f)) == 3 and cards(f)[2]["status"] == "decided")
+    f.order("/pause")
+    f.order("@Nagato redo them")
+    f.order("/resume")
+    f.until(lambda: "redo them" in f.got("Nagato")[-1])
+    f.idle()
+    assert len(woken(f)) == 1 and cards(f)[2]["status"] == "closed", f.got("Nagato")
+
+
+def nobody_is_woken_where_nothing_goes_on(f):
+    ask(f, "Mutsu")
+    f.api(f"operations/{f.op}/recall/{f.id['Mutsu']}", {})
+    ask(f)
+    f.tell("Atago", "close_operation", {"summary": "done"}, idle=False)
+    assert [c["status"] for c in cards(f)] == ["closed", "closed"] and not f.sql("SELECT * FROM questions")
+    time.sleep(2)
+    assert not woken(f) and not woken(f, "Mutsu")
+
+
 ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "COMPACT_BY_DEBT", "COMPACT_AT_EXPIRY",
                                        "CACHE_5M", "CACHE_BY_ROLE", "SMALL_OUTPUT")}
 
 # Each test, with the switches its daemon runs with.
-TESTS = [(a_run_elsewhere_is_told, {}), (cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE_5M": "1"}),
+TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S": "2"}), (an_answer_in_time_stops_the_clock, {"ADMIRALTY_DECISION_S": "2.5"}),
+         (an_answer_overtakes_the_wake_up, {"ADMIRALTY_DECISION_S": "1"}), (a_dangerous_question_waits_for_ever, {"ADMIRALTY_DECISION_S": "1"}),
+         (a_plan_waits_for_his_go, {"ADMIRALTY_DECISION_S": "0.5"}), (the_clock_goes_on_after_a_restart, {"ADMIRALTY_DECISION_S": "3"}),
+         (the_clock_stands_still_in_a_pause, {"ADMIRALTY_DECISION_S": "2"}), (nobody_is_woken_where_nothing_goes_on, {"ADMIRALTY_DECISION_S": "1.5"}),
+         (a_run_elsewhere_is_told, {}), (cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE_5M": "1"}),
          (cache_follows_the_role, {"ADMIRALTY_CACHE_BY_ROLE": "1"}), (shell_output_is_short, {"ADMIRALTY_SMALL_OUTPUT": "1"}),
          (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1", "ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
          (a_closed_operation_is_not_compacted, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compactions_are_written_down_as_shipped, {}),

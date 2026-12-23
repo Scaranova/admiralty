@@ -562,6 +562,10 @@ function blocks(L){
     else out.push(line.trim()?`<div>${inline(line)}</div>`:'<div class="gap"></div>')}
   close(0)
   return out.join('')}
+// Under a question: what she recommends, and what happens without an answer.
+const asked=q=>{const rec=q.recommended?`Recommended: ${esc(q.recommended)}<br>`:''
+  return q.status?`<div class="when" style="margin:6px 0 0">${rec}${q.status==='answered'?'✅ Answered':q.status==='closed'?'Closed: no longer waits for you':q.status==='decided'?`⚓ No answer: ${esc(q.ship)} decides it herself and reports. Your answer still overrides.`
+    :q.must_answer?`🔒 Waits for your answer: ${esc(q.must_answer)}`:q.due?`⏳ Without your answer, ${esc(q.ship)} goes on with it at ${new Date(q.due).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}`:'⏸ The time to answer stands still'}</div>`:''}
 function render(m){
   if(m.kind==='activity')return `<div class="act">${esc(m.body)}</div>`
   const me=m.author!=='admiral'&&(m.kind==='question'||/@admiral\b/i.test(m.body))?' me':''
@@ -573,7 +577,7 @@ function render(m){
       ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">✅ Allow</button><button class="ghost" data-perm="${p.id}" data-allow="1" data-always="1" title="Allow ${esc(p.tool)} for this ship in this channel from now on">✅ Always</button><button class="ghost" data-perm="${p.id}" data-allow="0">❌ Deny</button></div>`
       :` — ${p.status==='allowed'?'✅ allowed':p.status==='paused'?'⏸ stopped by the pause':p.status==='expired'?'⌛ expired: Admiralty was restarted':'❌ denied'}${p.reason?` (${esc(p.reason)})`:''}`}</div>`}
   if(m.kind==='question'){const q=JSON.parse(m.body)
-    body=`<div class="box">❓ <div class="md">${md(q.question)}</div><div class="btns">${(Array.isArray(q.options)?q.options:[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`}
+    body=`<div class="box">❓ <div class="md">${md(q.question)}</div><div class="btns">${(Array.isArray(q.options)?q.options:[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)} [question ${m.id}]">${esc(o)}</button>`).join('')}</div>${asked(q)}</div>`}
   if(m.kind==='file'){const f=JSON.parse(m.body),fs=f.files?.length?f.files:[f],many=fs.filter(x=>PIC.test(x.name)).length>1
     // One file box per file; a picture shows instead of its box (the box comes back if the picture cannot be shown).
     const one=(x,k)=>{const z=x.size,pic=PIC.test(x.name),url=`/api/files/${m.id}${k?'?i='+k:''}`
