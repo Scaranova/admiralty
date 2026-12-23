@@ -680,6 +680,15 @@ mod tests {
     }
 
     #[test]
+    fn the_short_list_adds_no_search_tool() {
+        for role in ["destroyer", "escort-lead"] {
+            let list = super::short_tools(role);
+            assert!(["Bash", "ToolSearch", "WebFetch"].iter().all(|t| list.split(',').any(|x| x == *t)) && !list.contains("Grep") && !list.contains("Glob"), "{list}");
+            assert_eq!(list.contains("Skill"), role == "escort-lead");
+        }
+    }
+
+    #[test]
     fn a_review_or_a_verdict_is_not_done_on_a_weaker_model() {
         let (head, tail) = (crate::fleet::PERMISSION_HEAD, crate::fleet::PERMISSION_TAIL);
         let request = format!("{head}7 from @Akagi: ▶ ls\n{tail}");
