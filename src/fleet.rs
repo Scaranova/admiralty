@@ -504,7 +504,8 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     let mut why = String::new();
     if s(&b, "tool_name") == "Bash" {
         let dirs: Vec<String> = [Some(o.workdir.clone()), worktrees_dir(&o.workdir).await].into_iter().flatten().collect();
-        match crate::risk::risk(s(&b["input"], "command"), &dirs) {
+        let cwd = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or_else(|| o.workdir.clone());
+        match crate::risk::risk(s(&b["input"], "command"), &dirs, &cwd) {
             None => return Ok(Json(json!({"allow": true}))),
             Some(w) => why = format!("Why it is asked: {w}\n"),
         }

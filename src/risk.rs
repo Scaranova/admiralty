@@ -6,8 +6,8 @@
 const PROGRAMS: &[&str] = &["rm", "shred", "dd", "truncate", "unlink", "fdisk", "parted", "wipefs", "mount", "umount",
     "sudo", "su", "doas", "pkexec", "chown", "chmod", "chgrp", "passwd", "useradd", "userdel", "usermod", "visudo",
     "kill", "pkill", "killall", "reboot", "shutdown", "poweroff", "halt", "systemctl", "service", "crontab", "ufw", "iptables",
-    "ssh", "scp", "sftp", "rsync", "ftp", "nc", "ncat", "socat", "gh", "glab", "aws", "gcloud", "az", "kubectl", "helm", "terraform",
-    "docker", "podman", "apt", "apt-get", "dpkg", "snap", "pacman", "dnf", "brew", "eval",
+    "ssh", "scp", "sftp", "rsync", "ftp", "nc", "ncat", "socat", "gh", "glab", "aws", "gcloud", "az", "kubectl", "helm", "terraform", "rclone",
+    "docker", "docker-compose", "podman", "apt", "apt-get", "dpkg", "snap", "pacman", "dnf", "brew", "eval",
     "dropdb", "mail", "sendmail", "systemd-run", "loginctl", "chattr", "setfacl"];
 
 /// Settings `git -c` may give without asking: any other may name a program to run. A final dot takes the whole section.
@@ -23,7 +23,7 @@ const HARMLESS: &[&str] = &["", "true", "cat", "/dev/null"];
 const WITH_WORDS: &[(&str, &[&str])] = &[
     ("cargo", &["publish", "yank", "login", "install", "uninstall"]),
     ("npm", &["publish", "unpublish", "dist-tag", "deprecate", "login", "token", "-g", "--global"]), ("pnpm", &["publish", "-g", "--global"]), ("yarn", &["publish", "global"]),
-    ("pip", &["install", "uninstall"]), ("pip3", &["install", "uninstall"]), ("fuser", &["-k", "--kill"]),
+    ("pip", &["install", "uninstall"]), ("pip3", &["install", "uninstall"]), ("pipx", &["install", "uninstall", "upgrade", "inject"]), ("tmux", &["kill-server", "kill-session"]), ("fuser", &["-k", "--kill"]),
     ("twine", &["upload"]), ("poetry", &["publish"]), ("uv", &["publish"]), ("bun", &["publish"]), ("gem", &["push"]), ("wrangler", &["deploy", "publish"]), ("netlify", &["deploy"]),
     ("find", &["-delete"]),
     ("curl", &["-X", "--request", "-d", "--json", "-F", "--form", "--form-string", "-T", "--upload-file", "-K", "--config"]),
@@ -44,10 +44,10 @@ const VALUED: &[&str] = &["-I", "-s", "-u", "-d", "-n", "-P", "-L", "-k", "-a", 
 
 /// A command may follow these.
 const WRAPPERS: &[&str] = &["xargs", "env", "nohup", "time", "timeout", "nice", "setsid", "stdbuf", "command", "builtin", "exec",
-    "flock", "parallel", "watch", "npx", "bunx", "{", "-exec", "-execdir", "-ok", "then", "do", "else", "if", "while", "until", "!"];
+    "flock", "parallel", "watch", "ionice", "npx", "bunx", "{", "-exec", "-execdir", "-ok", "then", "do", "else", "if", "while", "until", "!"];
 
 /// Those that count only where a program stands: as words of another command they are text.
-const AT_START: &[&str] = &["flock", "parallel", "watch"];
+const AT_START: &[&str] = &["flock", "parallel", "watch", "ionice"];
 
 /// They join their arguments and give the line to a shell, so a quoted ';' among those is a real one.
 const RESHELL: &[&str] = &["parallel", "watch"];
@@ -108,8 +108,9 @@ const CALLS: &[&str] = &["rmtree", "os.remove", "os.unlink", ".unlink(", "os.kil
     "requests.put", "requests.delete", "urlopen", "smtplib", "drop table", "drop database", "delete from", "truncate table",
     "-m pip install", "-m twine upload", "<(curl", "<(wget", "-c \"$(curl", "-c \"$(wget", "eval \"$("];
 
-/// Why this command needs an approval; None when the ship decides alone. `dirs`: where she may write.
-pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
+/// Why this command needs an approval; None when the ship decides alone. `dirs`: where she may write. `cwd`: the folder
+/// she started in, which an earlier command of hers may have left.
+pub fn risk(cmd: &str, dirs: &[String], cwd: &str) -> Option<String> {
     let cmd = cmd.replace("\\\n", " ");
     let low = cmd.to_lowercase();
     let read = strip(&cmd, is_prose).to_lowercase();
@@ -160,10 +161,16 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
                     let folder = folder.filter(|_| !cmd.contains("GIT_DIR=") && !cmd.contains("GIT_WORK_TREE="));
                     if let Some(g) = git_risk(args, folder) { return Some(format!("runs git {g}")); }
                 }
+                let ours = || names_repository(&low) || dirs.iter().any(|d| d.ends_with("/admiralty"));
                 let starts = p == "admiralty" && !w.contains('=') && *w != "/admiralty" && (within.is_empty() || w.contains("target/")) && args.first() != Some(&"window")
                     || p == "cargo" && args.iter().find(|a| !a.starts_with(['-', '+'])).is_some_and(|a| ["run", "r"].contains(a))
-                        && (low.contains("admiralty_db") || names_repository(&low) || dirs.iter().any(|d| d.ends_with("/admiralty")));
+                        && (low.contains("admiralty_db") || ours());
                 if starts && !own_database(&low) { return Some(STARTS.into()); }
+                if p == "cargo" && builds_release(args) && ours() {
+                    let base = place.as_ref().map_or(cwd.to_string(), |(_, f)| joined(cwd, f));
+                    let to = option(args, &["--target-dir"]).or(option(args, &["--manifest-path"])).map_or(base.clone(), |t| joined(&base, t));
+                    if !in_a_worktree(&to) && !(to.starts_with("/tmp/") && !to.contains("..")) { return Some("replaces the program of the live Admiralty".into()); }
+                }
                 if p == "at" && schedules(&plain[..from], args) { return Some("runs at".into()); }
                 if PROGRAMS.contains(&p) || p.starts_with("mkfs") { return Some(format!("runs {p}")); }
                 if after_pipe && (SHELLS.contains(&p) || INTERPRETERS.contains(&p) && args.iter().all(|a| *a == "-")) { return Some(format!("pipes into {p}")); }
@@ -176,12 +183,19 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
         }
     }
     if let Some(f) = runs_a_download(&plain) { return Some(format!("runs {f}, just downloaded")); }
-    writes_outside(&cmd, dirs).map(|p| format!("writes to {p}"))
+    writes_outside(&cmd, dirs, cwd).map(|p| format!("writes to {p}"))
 }
 
 /// `w` stands among the arguments of another program (`before`), and what follows it is a command.
 fn runs_next(before: &[&str], w: &str) -> bool {
     w == "foreach" && before.contains(&"submodule") || w == "run" && before.contains(&"bisect")
+        || ["-x", "-X", "--exec", "--exec-batch"].contains(&w) && before.iter().any(|b| ["fd", "fdfind"].contains(b))
+}
+
+/// Writes the optimised program: in the main checkout, the one the live daemon and the ships' hubs run from.
+fn builds_release(args: &[&str]) -> bool {
+    args.iter().find(|a| !a.starts_with(['-', '+'])).is_some_and(|a| ["build", "b", "run", "r", "rustc"].contains(a))
+        && (args.iter().any(|a| ["--release", "-r"].contains(a)) || option(args, &["--profile"]) == Some("release"))
 }
 
 /// A path without its . and .. parts.
@@ -453,11 +467,14 @@ fn names_repository(low: &str) -> bool {
     })
 }
 
-/// ADMIRALTY_DB given, and not as the live one.
+/// ADMIRALTY_DB given, and not as the live one, nor as a file of its name in a folder only the shell knows.
 fn own_database(low: &str) -> bool {
     low.match_indices("admiralty_db").any(|(i, n)| {
         let rest = low[i + n.len()..].trim_start_matches(['"', '\'', ']', ' ']);
-        rest.strip_prefix(['=', ':']).is_some_and(|v| !v.trim_start().split_whitespace().next().unwrap_or("").contains("share/admiralty"))
+        rest.strip_prefix(['=', ':']).is_some_and(|v| {
+            let v = v.trim_start().split([' ', '\t', '\n', ';', '&', '|']).next().unwrap_or("");
+            !v.contains("share/admiralty") && !(v.contains('$') && v.contains("admiralty.db"))
+        })
     })
 }
 
@@ -642,22 +659,26 @@ fn mentions(text: &str, place: &str) -> bool {
     })
 }
 
-/// The first absolute path outside `dirs` that a redirection or a copying program writes to.
-fn writes_outside(cmd: &str, dirs: &[String]) -> Option<String> {
+/// The first path outside `dirs` that a redirection or a copying program writes to.
+fn writes_outside(cmd: &str, dirs: &[String], cwd: &str) -> Option<String> {
     let home = std::env::var("HOME").unwrap_or_default();
     let cache = format!("{home}/.cache");
-    let outside = |p: &str| -> bool {
+    let expand = |p: &str| {
         let p = p.replacen("$HOME", &home, 1).replacen("${HOME}", &home, 1);
-        let p = if let Some(r) = p.strip_prefix('~') { format!("{home}{r}") } else { p };
+        if let Some(r) = p.strip_prefix('~') { format!("{home}{r}") } else { p }
+    };
+    let inside = |p: &str| dirs.iter().map(String::as_str).chain(["/tmp", &cache]).any(|d| !d.is_empty() && std::path::Path::new(p).starts_with(d));
+    let outside = |p: &str| -> bool {
+        let p = expand(p);
         if !p.starts_with('/') || ["/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"].contains(&p.as_str()) { return false; }
         // Directly under / nothing can be created without root: it is text that looks like a path.
         if p.matches('/').count() < 2 { return false; }
-        p.contains("/..") || !dirs.iter().map(String::as_str).chain(["/tmp", &cache]).any(|d| !d.is_empty() && std::path::Path::new(&p).starts_with(d))
+        p.contains("/..") || !inside(&p)
     };
     let text = cmd.replace(['"', '\''], "");
-    // Where a `cd /absolute` led: relative targets are taken from there.
-    let mut here = String::new();
-    let outside = |p: &str, here: &str| outside(p) || !here.is_empty() && !p.is_empty() && !p.starts_with(['/', '~', '$', '-', '&']) && outside(&format!("{here}/{p}"));
+    // Where relative targets are taken from: her folder, then where each `cd` leads.
+    let mut here = cwd.to_string();
+    let outside = |p: &str, here: &str| outside(p) || !here.is_empty() && !p.is_empty() && !p.starts_with(['/', '~', '$', '-', '&']) && !inside(&resolve(&expand(&format!("{here}/{p}"))));
     for line in text.split(|c: char| ";&|()\n".contains(c)) {
         for (i, _) in line.match_indices('>') {
             if line[..i].ends_with(['=', '-']) { continue; } // => and -> in a script
@@ -708,7 +729,7 @@ fn writes_outside(cmd: &str, dirs: &[String]) -> Option<String> {
 mod tests {
     use super::risk;
 
-    fn r(c: &str) -> Option<String> { risk(c, &["/work/repo".into(), "/work/trees".into()]) }
+    fn r(c: &str) -> Option<String> { risk(c, &["/work/repo".into(), "/work/trees".into()], "/work/repo") }
 
     #[test]
     fn ordinary_work_is_the_ships_own_business() {
@@ -817,6 +838,39 @@ mod tests {
     }
 
     #[test]
+    fn the_live_program_is_not_built_over() {
+        let (main, trees) = ("/home/u/admiralty", "/home/u/.local/share/admiralty/worktrees/admiralty");
+        let from = |c: &str, cwd: &str| risk(c, &[main.into(), trees.into()], cwd);
+        let tree = format!("{trees}/op1-mutsu");
+        for c in ["cargo build --release", "cargo b -r", "timeout 600 cargo +nightly build --profile release", "cd ui && cargo build --release", "ADMIRALTY_DB=/tmp/t.db cargo run --release"] {
+            assert!(from(c, main).is_some(), "{c}");
+            assert_eq!(from(c, &tree), None, "{c}");
+        }
+        for c in [&format!("cd {main} && cargo build --release"), &format!("cargo build --release --manifest-path {main}/Cargo.toml"), &format!("cargo build --release --target-dir {main}/target"), "cd ../../../../../../admiralty && cargo build --release"] {
+            assert!(from(c, &tree).is_some(), "{c}");
+        }
+        for c in ["cargo build", "cargo test --release", "cargo build --release --target-dir /tmp/t", &format!("cd {tree} && cargo build --release"), &format!("(cd {tree} && cargo build --release)")] {
+            assert_eq!(from(c, main), None, "{c}");
+        }
+        assert_eq!(r("cargo build --release"), None); // another project
+    }
+
+    #[test]
+    fn a_relative_path_is_followed() {
+        for c in ["mv ../other/notes.md .", "cp x ../../other/", "echo x > ../f", "cd ui && cp a ../../f", "cd /work/repo/ui && cp a ../../f", "mkdir ../x"] { assert!(r(c).is_some(), "{c}"); }
+        for c in ["cd /work/repo/ui && cp a ../docs/", "cd ui && cp a ../docs/", "cp a ./b", "cd /work/trees/a && cp x ../b/x", "cat ../f"] { assert_eq!(r(c), None, "{c}"); }
+    }
+
+    #[test]
+    fn more_programs_and_the_live_database_behind_a_variable() {
+        for c in ["docker-compose down -v", "pipx install x", "ionice -c3 rm x", "ionice -c 3 nice rm x", "tmux kill-server", "rclone sync a b:", "fd -e o -x rm", "fdfind x -X rm",
+                  "D=~/.local/share/admiralty; ADMIRALTY_DB=$D/admiralty.db target/debug/admiralty serve", "ADMIRALTY_DB=\"$D/admiralty.db\" target/debug/admiralty serve"] {
+            assert!(r(c).is_some(), "{c}");
+        }
+        for c in ["pipx list", "tmux ls", "ionice -c3 cargo test", "grep -x rm f", "fd -x wc -l", "T=$(mktemp -d); ADMIRALTY_DB=$T/t.db target/debug/admiralty serve"] { assert_eq!(r(c), None, "{c}"); }
+    }
+
+    #[test]
     fn a_text_is_not_searched_for_commands() {
         let message = "git commit -m \"$(cat <<'EOF'\nStop it\n\nkill leftovers, rm the \"old\" ones; git push later (see .env)\n`rm x` $(rm x)\nEOF\n)\"";
         for c in [message, &format!("{message} && git log -1"), "git commit -m \"$(cat <<EOF\nkill leftovers\nEOF\n)\"", "git commit -m \"$(cat <<-'EOF'\n\tkill leftovers\n\tEOF\n)\"",
@@ -877,7 +931,7 @@ mod tests {
 
     #[test]
     fn cargo_run_starts_admiralty_in_its_own_repository() {
-        let r = |c: &str| risk(c, &["/work/admiralty".into(), "/work/trees/admiralty".into()]);
+        let r = |c: &str| risk(c, &["/work/admiralty".into(), "/work/trees/admiralty".into()], "/work/admiralty");
         for c in ["cargo run", "cargo run --release", "cargo run -- serve", "cargo +nightly -q r"] { assert!(r(c).is_some(), "{c}"); }
         for c in ["ADMIRALTY_DB=/tmp/t.db cargo run", "cargo build", "cargo test run"] { assert_eq!(r(c), None, "{c}"); }
     }
@@ -885,7 +939,7 @@ mod tests {
     #[test]
     fn cargo_run_in_another_project_is_free() {
         let data = "/home/u/.local/share/admiralty/worktrees";
-        let r = |c: &str| risk(c, &["/home/u/webshop".into(), format!("{data}/webshop")]);
+        let r = |c: &str| risk(c, &["/home/u/webshop".into(), format!("{data}/webshop")], "/home/u/webshop");
         for c in ["cd ~/.local/share/admiralty/worktrees/webshop/op1-mutsu && cargo run", "cargo run --manifest-path /home/u/.local/share/admiralty/worktrees/webshop/op1-mutsu/Cargo.toml",
                   "git switch admiralty/op1-mutsu && cargo run", "git merge-base HEAD origin/admiralty/op1-mutsu; cargo run"] {
             assert_eq!(r(c), None, "{c}");
@@ -909,7 +963,7 @@ mod tests {
         for v in lines.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()) {
             n += 1;
             let dirs: Vec<String> = v["dirs"].as_array().unwrap().iter().map(|d| d.as_str().unwrap().into()).collect();
-            match risk(v["command"].as_str().unwrap(), &dirs) {
+            match risk(v["command"].as_str().unwrap(), &dirs, dirs.first().map_or("", String::as_str)) {
                 // "writes to <path>": the path is private.
                 Some(w) => *asked.entry(if w.starts_with("writes to") { "writes outside".into() } else { w }).or_default() += 1,
                 None => passed.push(v),
