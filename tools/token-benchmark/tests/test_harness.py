@@ -787,5 +787,18 @@ for t in (s.SOCK_DGRAM, s.SOCK_DGRAM | s.SOCK_CLOEXEC, s.SOCK_RAW):
             self.assertFalse(sides.REFUSED.search(text), text)
 
 
+class Builds(unittest.TestCase):
+    """--build of a build named in builds.json: its switches stay, and those given are added."""
+
+    def test_a_known_build_keeps_its_switches(self):
+        import argparse
+        plain = tb.builds(argparse.Namespace(build=None))
+        self.assertIn("ADMIRALTY_LADDER", plain["poc"]["switches"])
+        for given in ("poc=abc123", "poc=abc123,ADMIRALTY_EXTRA=1"):
+            found = tb.builds(argparse.Namespace(build=[given]))
+            self.assertEqual(found["poc"]["ref"], "abc123")
+            self.assertEqual(found["poc"]["switches"], plain["poc"]["switches"] | {"ADMIRALTY_EXTRA": "1"} if "EXTRA" in given else plain["poc"]["switches"])
+
+
 if __name__ == "__main__":
     unittest.main()

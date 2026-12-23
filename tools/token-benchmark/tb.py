@@ -69,7 +69,9 @@ def builds(options) -> dict[str, dict]:
     for text in options.build or []:
         name, _, rest = text.partition("=")
         ref, *switches = rest.split(",")
-        found[name] = {"ref": ref, "switches": dict(s.split("=", 1) for s in switches)}
+        # A build of builds.json keeps its switches; those named here are added to them, never in place of them.
+        kept = found.get(name, {}).get("switches", {})
+        found[name] = {"ref": ref, "switches": kept | dict(s.split("=", 1) for s in switches)}
     for name, wanted in found.items():
         if name == "plain" or not name.isalnum():
             raise SystemExit(f"a build cannot be called {name!r}")
@@ -397,7 +399,13 @@ class Job:
         if self.step("looking for a limit", self.limited, ""):
             status, reason = "rate limit", self.limit
         self.step("the answers", lambda: (self.results / "answers.json").write_text(json.dumps(answers, indent=1, ensure_ascii=False)), None)
-        checks = self.step("the checks", lambda: fixture.confined_check(self.case, self.repo, self.commit, answers, self.tmp), []) if self.commit else []
+        # Cases with orders are scored on the flagship's last word, not on every ship's text. Earlier turns keep the team's text.
+        database = getattr(side, "database", None)      # read before the side's finish copies it: the checks come first
+        if answers and "orders_min" in self.case and isinstance(side, sides.Fleet):
+            scored = answers[:-1] + [self.step("the flagship's last word", lambda: last_word(database.parent), "") if database and database.exists() else ""]
+        else:
+            scored = answers
+        checks = self.step("the checks", lambda: fixture.confined_check(self.case, self.repo, self.commit, scored, self.tmp), []) if self.commit else []
         if self.commit:
             self.step("the patch", lambda: (self.results / "result.patch").write_text(self.git("diff", "--no-ext-diff", "--no-textconv", self.commit) + "\n"), None)
         ending = nothing | self.step("the side's own record", side.finish, {})
