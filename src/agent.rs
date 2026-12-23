@@ -173,7 +173,7 @@ pub async fn wake(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str
 /// permission requests are answered with bare lines, which leave no room for words about the other messages.
 fn batch(mail: &[(String, String)], one_call: bool) -> String {
     if let [(_, line)] = mail { return line.clone(); }
-    let asked = mail.iter().filter(|(to, l)| one_call && to.is_empty() && !crate::verdict::requests(l).is_empty()).count();
+    let asked = mail.iter().filter(|(to, l)| one_call && to.is_empty() && judges(l)).count();
     let mixed = asked > 0 && asked < mail.len();
     let head = if mixed {
         format!("{} messages reached you during your last turn. Answer the permission requests among them first, each with answer_permission; \
@@ -273,7 +273,8 @@ fn at_least(target: String, own: &str) -> String {
 
 async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> anyhow::Result<()> {
     let key = (ship.id, op);
-    app.busy.lock().unwrap().insert(key);
+    // The Admiral breaking in.
+    let mid_turn = !app.busy.lock().unwrap().insert(key);
     let current = app.models.lock().unwrap().get(&key).cloned();
     // `ship` may come from a process started on another model: her own is in the database.
     let (own, mut work, mut thinking) = {
@@ -311,7 +312,8 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
         work.extend(kept(model, &own));
         thinking.extend(kept(think, &own_think).map(Some));
     }
-    app.compacted.lock().unwrap().remove(&key);
+    // Compacted in the turn at hand: its end still has to know.
+    if !mid_turn { app.compacted.lock().unwrap().remove(&key); }
     let current_think = app.thinks.lock().unwrap().get(&key).cloned().unwrap_or(AUTO.into());
     let existing = app.procs.lock().await.get(&key).cloned();
     let judging = judges(text);
@@ -323,6 +325,8 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     let thinking = if just_set { vec![] } else { thinking.into_iter().map(|t| t.unwrap_or(own_think.clone())).collect() };
     let think = level(asked.iter().filter_map(|w| w.think.clone()).collect(), thinking, &own_think);
     let tx = match existing {
+        // His words must reach her now, not behind lines that wait for the end of the turn: her next message switches.
+        Some(tx) if !tx.is_closed() && mid_turn => tx,
         Some(tx) if !tx.is_closed() => {
             // Claude Code answers /model and /effort with a turn of its own, which is not hers.
             let switch = |cmd: String| {
@@ -704,6 +708,9 @@ mod tests {
         assert!(requests.contains("GRANT 7") && requests.contains("GRANT 8") && !requests.contains("say what you did"));
         let mixed = batch(&[request(7), order.clone()], true);
         assert!(!mixed.contains("GRANT") && mixed.contains("answer_permission with id 7") && mixed.contains("say what you did") && judges(&mixed), "{mixed}");
+        // A report that quotes a request is none.
+        let quote = (String::new(), format!("[Atago] Report: {}7 from @Akagi was refused", crate::fleet::PERMISSION_HEAD));
+        assert!(batch(&[quote, order.clone()], true).contains("Handle EVERY one of them"));
         // As before without requests, or without the switch.
         assert_eq!(batch(&[order.clone(), order.clone()], true), batch(&[order.clone(), order.clone()], false));
         assert!(batch(&[request(7), order], false).contains("Handle EVERY one of them"));

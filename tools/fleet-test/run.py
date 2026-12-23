@@ -126,6 +126,12 @@ def model_is_kept(f):
     f.order("!@Mutsu quick")
     f.idle()
     assert models()[6:] == ["haiku"] and "quick" in f.got("Mutsu")[-4] and "look" in f.got("Mutsu")[-1], f.got("Mutsu")
+    # Breaking in goes straight into her turn: no line for Claude Code before it.
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "design\nDO: " + json.dumps([["sleep", 1.5]]), "effort": "deep"}, idle=False)
+    f.until(lambda: "design" in f.got("Mutsu")[-1])
+    f.order("!@Mutsu quick")
+    f.idle()
+    assert "design" in f.got("Mutsu")[-2] and "quick" in f.got("Mutsu")[-1], f.got("Mutsu")
 
 
 def an_effort_ends_with_its_order(f):

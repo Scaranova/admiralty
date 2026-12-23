@@ -52,7 +52,8 @@ pub struct App {
     pub states: std::sync::Mutex<HashMap<Key, (String, String)>>,
     pub worktrees: std::sync::Mutex<HashMap<Key, String>>,
     pub locks: Mutex<HashMap<String, (String, i64)>>,
-    /// Permission requests held: (answer and reason, operation, ship, tool, supervisor who answers, None = the Admiral).
+    /// Permission requests held: (answer and reason, operation, ship, tool, supervisor who answers, None = the Admiral,
+    /// the request as she was given it).
     pub pending: Mutex<HashMap<i64, (oneshot::Sender<(bool, String)>, i64, i64, String, Option<i64>, String)>>,
     /// Operations already told that their budget is spent, since the last order of the Admiral.
     pub budget_warned: Mutex<HashSet<i64>>,
@@ -553,6 +554,7 @@ pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     app.procs.lock().await.remove(&(ship, op));
     app.inbox.lock().unwrap().remove(&(ship, op));  // stopped on purpose: nothing waits for her
     app.wanted.lock().unwrap().remove(&(ship, op));
+    app.given.lock().unwrap().remove(&(ship, op));
     let name = app.db.lock().await.ship(ship).map_err(err)?.map(|s| s.name).unwrap_or_default();
     app.post(op, "system", "text", &format!("⚓ {name} recalled to port by {by}.")).await;
     Ok(Json(json!({"ok": pid.is_some()})))
