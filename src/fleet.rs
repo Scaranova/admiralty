@@ -16,11 +16,13 @@ async fn ship_by_name(app: &App, name: &str) -> Option<crate::db::Ship> {
     app.db.lock().await.ships().ok()?.into_iter().find(|x| x.name.to_lowercase() == n)
 }
 
-/// The model her next order runs on, from the effort its author gave.
 /// The model and the effort of the assignee's next turn, read from an order (or a message) and its `effort` / `think`.
-fn want(app: &App, to: &crate::db::Ship, op: i64, order: &Value) {
-    if let Some(e) = crate::models::effort_of(order) { app.wanted.lock().unwrap().insert((to.id, op), crate::models::for_effort(to, &e)); }
-    if let Some(t) = crate::models::think_of(order) { app.wanted_think.lock().unwrap().insert((to.id, op), t); }
+/// `from`: the author, as her message will name them. An order of the `board` without an effort asks for her own model.
+fn want(app: &App, to: &crate::db::Ship, op: i64, from: &str, order: &Value, board: bool) {
+    let model = crate::models::effort_of(order).or(board.then(String::new)).map(|e| crate::models::for_effort(to, &e));
+    let think = crate::models::think_of(order);
+    if model.is_none() && think.is_none() { return; }
+    app.wanted.lock().unwrap().entry((to.id, op)).or_default().push(agent::Wanted { from: from.into(), model, think, board });
 }
 
 /// One order on the board; handed to its assignee now, or later when its prerequisites are done.
@@ -39,7 +41,7 @@ async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> R
     if after.is_empty() {
         if let Some(to) = ship_by_name(app, assignee).await {
             if to.id != me.id && app.allow_chatter(op).await {
-                want(app, &to, op, b);
+                want(app, &to, op, &me.name, b, true);
                 crate::deliver(app.clone(), to, op, &me.name, &format!("Order {id} for you: {}", s(b, "title"))).await.map_err(err)?;
             }
         }
@@ -58,6 +60,31 @@ pub fn headline(summary: &str, title: &str) -> String {
     if base.chars().count() <= MAX { base } else { format!("{}…", base.chars().take(MAX - 1).collect::<String>().trim_end()) }
 }
 
+/// An order as list_tasks shows it: its headline, and the whole text only to the ship who still has it to do.
+fn board_line(t: &Value, me: &str) -> Value {
+    const NOTE: usize = 200;
+    let done = t["status"] == "done";
+    let mut v = json!({"id": t["id"], "order": headline(s(t, "summary"), s(t, "title")), "status": t["status"], "assignee": t["assignee"]});
+    let note = s(t, "note");
+    if !note.is_empty() { v["note"] = if note.chars().count() > NOTE { json!(note.chars().take(NOTE).collect::<String>() + "…") } else { json!(note) }; }
+    if !done {
+        for k in ["author", "after", "effort", "think"] { if !s(t, k).is_empty() { v[k] = t[k].clone(); } }
+        if s(t, "assignee").trim_start_matches('@').eq_ignore_ascii_case(me) { v["text"] = t["title"].clone(); }
+    }
+    v
+}
+
+/// Remembers that the order's ship is done with it (the one who closed it, when it was nobody's).
+async fn order_ended(app: &App, op: i64, id: i64, closed_by: Option<i64>) {
+    let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
+    let assignee = tasks.iter().find(|t| t["id"] == id).map(|t| s(t, "assignee").to_string()).unwrap_or_default();
+    let ship = ship_by_name(app, &assignee).await.map(|x| x.id).or(closed_by);
+    if let Some(x) = ship {
+        app.order_ended.lock().unwrap().insert((x, op));
+        app.given.lock().unwrap().remove(&(x, op));
+    }
+}
+
 /// Orders waiting on others are handed over once every prerequisite is done.
 async fn release_waiting(app: &Arc<App>, op: i64) {
     let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
@@ -72,7 +99,7 @@ async fn release_waiting(app: &Arc<App>, op: i64) {
         app.post(op, "system", "text", &format!("▶ Order {id} released: {head}")).await;
         if let Some(to) = ship_by_name(app, t["assignee"].as_str().unwrap_or("")).await {
             let from = t["author"].as_str().unwrap_or("Admiral").to_string();
-            want(app, &to, op, t);
+            want(app, &to, op, &from, t, true);
             let _ = crate::deliver(app.clone(), to, op, &from, &format!("Order {id} assigned to you (its prerequisites are done): {title}")).await;
         }
     }
@@ -117,7 +144,8 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             }
             app.turn.lock().unwrap().entry((ship, op)).or_default().1.insert(to.name.clone());
             app.post(op, &ship.to_string(), "text", &format!("→ @{}: {}", to.name, s(&b, "text"))).await;
-            want(&app, &to, op, &b);
+            // A report orders nothing: it must not leave its effort to the next order.
+            if !s(&b, "text").starts_with("Report:") { want(&app, &to, op, &me.name, &b, false); }
             crate::deliver(app.clone(), to, op, &me.name, s(&b, "text")).await.map_err(err)?;
             json!({"ok": true})
         }
@@ -151,8 +179,8 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             if n == 0 { return Ok(Json(json!({"error": "no open order with that id"}))); }
             app.post_by(op, me.id, &format!("🔁 Order {} reassigned to @{} by @{}.", i(&b, "id"), to.name, me.name)).await;
             let task = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == i(&b, "id")).unwrap_or_default();
-            want(&app, &to, op, &task);
-            crate::deliver(app.clone(), to, op, &me.name, &format!("Order {} is now yours (reassigned). Check list_tasks.", i(&b, "id"))).await.map_err(err)?;
+            want(&app, &to, op, &me.name, &task, true);
+            crate::deliver(app.clone(), to, op, &me.name, &format!("Order {} is now yours (reassigned): {}", i(&b, "id"), s(&task, "title"))).await.map_err(err)?;
             json!({"ok": true})
         }
         "broadcast" => {
@@ -172,11 +200,18 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             app.emit(json!({"kind": "brief", "op": op}));
             json!({"ok": true})
         }
-        "list_tasks" => json!(app.db.lock().await.tasks(op).map_err(err)?),
+        "list_tasks" => {
+            let tasks = app.db.lock().await.tasks(op).map_err(err)?;
+            match b["id"].as_i64() {
+                Some(id) => tasks.into_iter().find(|t| t["id"] == id).ok_or_else(|| err("no order with that id here"))?,
+                None => json!(tasks.iter().map(|t| board_line(t, &me.name)).collect::<Vec<_>>()),
+            }
+        }
         "complete_task" => {
             let n = app.db.lock().await.complete_task(op, i(&b, "id"), s(&b, "note")).map_err(err)?;
             if n > 0 {
                 app.progress(op);
+                order_ended(&app, op, i(&b, "id"), Some(me.id)).await;
                 app.post_by(op, me.id, &format!("✅ Order {} done by @{}. {}", i(&b, "id"), me.name, s(&b, "note"))).await;
                 release_waiting(&app, op).await;
             }
@@ -250,7 +285,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
                 }
                 ship_by_name(&app, s(&b, "name")).await.ok_or_else(|| err("no such ship"))?
             };
-            app.wanted_think.lock().unwrap().insert((who.id, op), t.clone());
+            app.set_efforts.lock().unwrap().insert((who.id, op), (t.clone(), true));
             if who.id != me.id { app.post_by(op, me.id, &format!("🎚 @{} sets @{}'s effort to {t}.", me.name, who.name)).await; }
             json!({"ok": true, "note": format!("{} thinks at {t} from {} next turn", who.name, if who.id == me.id { "your" } else { "her" }),
                    "admiral_plan_usage": app.usage_line()})
@@ -393,12 +428,13 @@ pub async fn admiral_task(State(app): S, Path((op, id)): Path<(i64, i64)>, Json(
         let task = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == id).unwrap_or_default();
         app.post(op, "system", "text", &format!("🔁 Order {id} reassigned to @{} by the Admiral.", to.name)).await;
         if task["status"] == "open" {
-            want(&app, &to, op, &task);
+            want(&app, &to, op, "Admiral", &task, true);
             crate::deliver(app.clone(), to, op, "Admiral", &format!("Order {id} is now yours: {}", task["title"].as_str().unwrap_or(""))).await.map_err(err)?;
         }
     } else if b["done"] == true {
         if app.db.lock().await.complete_task(op, id, "closed by the Admiral").map_err(err)? > 0 {
             app.progress(op);
+            order_ended(&app, op, id, None).await;
             app.post(op, "system", "text", &format!("✅ Order {id} closed by the Admiral.")).await;
             release_waiting(&app, op).await;
         }
@@ -423,6 +459,49 @@ async fn supervisor(app: &App, me: &crate::db::Ship, o: &crate::db::Operation) -
     pick.cloned()
 }
 
+/// How a permission request handed to a supervisor begins. She answers it with answer_permission, which
+/// returns to the asking ship as her tool result: her closing words are not sent back as a report as well.
+pub const PERMISSION_HEAD: &str = "Permission request ";
+/// And how it ends: both ends are checked, so an order that merely quotes one is not taken for a request.
+pub const PERMISSION_TAIL: &str = "Ask the Admiral (ask_admiral) only if you really cannot judge.";
+
+/// What a request shows of its input, in characters; of a longer one, the first and the last half of that.
+const SHOWN: usize = 20_000;
+
+/// The input whole, or both its ends and how much is missing between them: a command must not be granted for its
+/// beginning alone.
+fn both_ends(input: &str) -> String {
+    let n = input.chars().count();
+    if n <= SHOWN { return input.into(); }
+    let at = |k: usize| input.char_indices().nth(k).map_or(input.len(), |(i, _)| i);
+    format!("{}\n[{} CHARACTERS NOT SHOWN HERE. Unless what you see settles it, refuse and have her write it to a file you can read, or send it in parts.]\n{}",
+        &input[..at(SHOWN / 2)], n - SHOWN, &input[at(n - SHOWN / 2)..])
+}
+
+/// What a supervisor adds to a grant, as the asking ship receives it (a refusal carries its reason itself).
+pub fn grant_note(id: i64, allow: bool, reason: &str) -> Option<String> {
+    let r = reason.trim();
+    (allow && !r.is_empty()).then(|| format!("Report: with the grant of your permission request {id}: {r}"))
+}
+
+/// A file tool at work in the fleet's worktrees (`dir`): reading, and editing for a ship who accepts edits. Links are
+/// followed. What git or Claude Code would run or obey (.git, .claude, .mcp.json…) is still asked for.
+fn file_in(mode: &str, tool: &str, input: &Value, dir: &str) -> bool {
+    let edits = ["Edit", "Write", "NotebookEdit"].contains(&tool);
+    if tool != "Read" && !(edits && mode == "acceptEdits") { return false; }
+    let path = std::path::Path::new(s(input, if tool == "NotebookEdit" { "notebook_path" } else { "file_path" }));
+    if path.components().any(|c| c == std::path::Component::ParentDir) || path.is_symlink() && !path.exists() { return false; }
+    // A new file: its nearest folder that exists.
+    let Some(there) = path.ancestors().find(|p| p.exists()) else { return false };
+    let (Ok(real), Ok(dir)) = (there.canonicalize(), std::path::Path::new(dir).canonicalize()) else { return false };
+    let Ok(inside) = real.strip_prefix(&dir) else { return false };
+    let new = path.strip_prefix(there).unwrap_or(path);
+    !inside.components().chain(new.components()).any(|c| {
+        let c = c.as_os_str().to_string_lossy();
+        c.starts_with('.') && !(c == ".gitignore" || c == ".github")
+    })
+}
+
 /// A permission request. Nagato's are granted at once, and so are the shell
 /// commands risk.rs has nothing against. On a direct line the Admiral decides; elsewhere
 /// the ship's supervisor answers with answer_permission, and the Admiral is only called in when she has
@@ -437,32 +516,38 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     let mut why = String::new();
     if s(&b, "tool_name") == "Bash" {
         let dirs: Vec<String> = [Some(o.workdir.clone()), worktrees_dir(&o.workdir).await].into_iter().flatten().collect();
-        match crate::risk::risk(s(&b["input"], "command"), &dirs) {
+        let cwd = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or_else(|| o.workdir.clone());
+        match crate::risk::risk(s(&b["input"], "command"), &dirs, &cwd) {
             None => return Ok(Json(json!({"allow": true}))),
             Some(w) => why = format!("Why it is asked: {w}\n"),
         }
+    } else if let Some(d) = worktrees_dir(&o.workdir).await {
+        if file_in(&me.permission_mode, s(&b, "tool_name"), &b["input"], &d) { return Ok(Json(json!({"allow": true}))); }
     }
     let sup = if o.kind == "dm" { None } else { supervisor(&app, &me, &o).await };
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, mut rx) = oneshot::channel();
-    app.pending.lock().await.insert(id, (tx, op, me.id, s(&b, "tool_name").to_string(), sup.as_ref().map(|x| x.id)));
     let summary = agent::activity(s(&b, "tool_name"), &b["input"]);
+    let request = format!("{PERMISSION_HEAD}{id} from @{}: {summary}\n{why}Tool: {}\nInput: {}", me.name, s(&b, "tool_name"), both_ends(&b["input"].to_string()));
+    let request = if sup.is_none() { request } else if crate::switches::on(crate::switches::ONE_CALL_VERDICT) {
+        format!("{request}\nYou answer it in the Admiral's place. {} \
+        Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
+        scope or outside its working directories. {PERMISSION_TAIL}", crate::verdict::form(id))
+    } else { format!("{request}\n\
+        You answer it in the Admiral's place: call answer_permission with id {id} and allow true or false \
+        (always true to grant this tool to her for the rest of the operation, reason to explain a refusal \
+        or to add a note to a grant: she receives the reason, not what you write afterwards, and reads \
+        a grant's note only after her current turn, so a grant cannot be conditional: refuse instead). \
+        Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
+        scope or outside its working directories. {PERMISSION_TAIL}") };
+    app.pending.lock().await.insert(id, (tx, op, me.id, s(&b, "tool_name").to_string(), sup.as_ref().map(|x| x.id), request.clone()));
     let to = sup.as_ref().map(|x| x.name.clone()).unwrap_or_else(|| "Admiral".into());
     let body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending", "to": to});
     let msg = app.db.lock().await.add_message(op, &me.id.to_string(), "permission", &body.to_string(), crate::now(), 0).map_err(err)?;
     app.emit(json!({"kind": "message", "message": msg}));
     app.state(me.id, op, "waiting", &format!("asks @{to}: {summary}"));
     match &sup {
-        Some(x) => {
-            let input: String = b["input"].to_string().chars().take(6000).collect();
-            let text = format!("Permission request {id} from @{}: {summary}\n{why}Tool: {}\nInput: {input}\n\
-                You answer it in the Admiral's place: call answer_permission with id {id} and allow true or false \
-                (always true to grant this tool to her for the rest of the operation, reason to explain a refusal). \
-                Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
-                scope or outside its working directories. Ask the Admiral (ask_admiral) only if you really cannot judge.",
-                me.name, s(&b, "tool_name"));
-            crate::deliver(app.clone(), x.clone(), op, &me.name, &text).await.map_err(err)?;
-        }
+        Some(x) => crate::deliver(app.clone(), x.clone(), op, &me.name, &request).await.map_err(err)?,
         None => notify(&format!("{} requests permission", me.name), &summary),
     }
     let answer = match tokio::time::timeout(std::time::Duration::from_secs(600), &mut rx).await {
@@ -484,7 +569,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
 
 /// The Admiral's buttons.
 pub async fn decide(State(app): S, Path(id): Path<i64>, Json(b): Json<Value>) -> R {
-    let (tx, op, ship, tool, _) = app.pending.lock().await.remove(&id).ok_or_else(|| err("no such request"))?;
+    let (tx, op, ship, tool, ..) = app.pending.lock().await.remove(&id).ok_or_else(|| err("no such request"))?;
     if b["always"] == true { app.db.lock().await.approve_always(op, ship, &tool).map_err(err)?; }
     let _ = tx.send((b["allow"] == true || b["always"] == true, "Denied by the Admiral.".into()));
     Ok(Json(json!({"ok": true})))
@@ -496,13 +581,47 @@ async fn answer_permission(app: Arc<App>, me: crate::db::Ship, b: Value) -> R {
     let mut pending = app.pending.lock().await;
     let Some(p) = pending.get(&id) else { return Ok(Json(json!({"error": "no such request: already answered, or by the Admiral"}))) };
     if p.4 != Some(me.id) { return Ok(Json(json!({"error": "this request is not addressed to you"}))); }
-    let (tx, op, ship, tool, _) = pending.remove(&id).unwrap();
+    let (tx, op, ship, tool, ..) = pending.remove(&id).unwrap();
     drop(pending);
     let allow = b["allow"] == true || b["always"] == true;
     if b["always"] == true { app.db.lock().await.approve_always(op, ship, &tool).map_err(err)?; }
     let reason = if allow { String::new() } else { format!("Denied by @{}: {}", me.name, s(&b, "reason")) };
     let _ = tx.send((allow, reason));
+    // A grant has no text of its own in Claude Code: what she adds to it follows as a report, which the
+    // asking ship reads once her turn ends. Recalled or stopped meanwhile, she is not started again for it.
+    let waits = app.procs.lock().await.get(&(ship, op)).is_some_and(|tx| !tx.is_closed());
+    if let Some(note) = grant_note(id, allow, s(&b, "reason")).filter(|_| waits) {
+        if let Some(asker) = app.db.lock().await.ship(ship).map_err(err)? {
+            let _ = crate::deliver(app.clone(), asker, op, &me.name, &note).await;
+        }
+    }
     Ok(Json(json!({"ok": true})))
+}
+
+/// Verdicts written as text by a supervisor, in answer to requests of this operation put to her in this turn.
+pub async fn text_verdicts(app: &App, me: &crate::db::Ship, op: i64, text: &str) {
+    let asked = app.to_judge.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or_default();
+    if asked.is_empty() { return; }
+    let verdicts = crate::verdict::parse(text);
+    // One line about something else than what she was asked, and none of them counts.
+    if verdicts.iter().any(|v| !asked.iter().any(|a| a.id == v.id)) { return; }
+    for v in verdicts {
+        let mut pending = app.pending.lock().await;
+        if !pending.get(&v.id).is_some_and(|p| p.4 == Some(me.id) && p.1 == op) { continue; }
+        let Some((tx, ..)) = pending.remove(&v.id) else { continue };
+        let _ = tx.send((v.refusal.is_none(), v.refusal.map(|r| format!("Denied by @{}: {r}", me.name)).unwrap_or_default()));
+    }
+}
+
+/// Her turn is over: what she was `asked` in it and left unanswered is asked once more, in full if she was compacted since.
+pub async fn unanswered(app: &App, me: &crate::db::Ship, op: i64, asked: &[crate::verdict::Asked]) -> Option<String> {
+    let pending = app.pending.lock().await;
+    let compacted = app.compacted.lock().unwrap().contains(&(me.id, op));
+    let left: Vec<_> = asked.iter().filter(|a| !a.again).filter_map(|a| pending.get(&a.id).map(|p| (a.id, p)))
+        .filter(|(_, p)| p.4 == Some(me.id) && p.1 == op).collect();
+    let ids: Vec<i64> = left.iter().map(|(id, _)| *id).collect();
+    let texts: Vec<String> = left.iter().filter(|_| compacted).map(|(_, p)| p.5.clone()).collect();
+    (!ids.is_empty()).then(|| crate::verdict::reminder(&ids, &texts))
 }
 
 /// The repository around a directory: its top, and the folder that holds the fleet's worktrees of it.
@@ -559,9 +678,40 @@ pub async fn merge(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_long_request_shows_both_ends_and_says_what_is_missing() {
+        use super::{both_ends, SHOWN};
+        let whole = "é".repeat(SHOWN);
+        assert_eq!(both_ends(&whole), whole);
+        let cut = both_ends(&format!("first{}rm -rf last", "é".repeat(SHOWN)));
+        assert!(cut.starts_with("first") && cut.ends_with("rm -rf last") && cut.contains("[16 CHARACTERS NOT SHOWN HERE."), "{cut}");
+        assert_eq!(cut.matches('é').count(), SHOWN - 16);
+    }
+
+    #[test]
     fn an_order_gets_a_short_headline() {
         assert_eq!(super::headline("Fix login", "long text"), "Fix login");
         assert_eq!(super::headline("", "Read test.sh. Then report every line of it"), "Read test.sh");
         assert!(super::headline("", &"word ".repeat(50)).chars().count() <= 80);
+    }
+
+    #[test]
+    fn the_board_is_short_and_gives_a_ship_her_own_orders_whole() {
+        let long = "Build it. ".repeat(300);
+        let t = |status: &str, note: &str| serde_json::json!({"id": 4, "title": long, "summary": "Build it", "assignee": "Mutsu", "status": status,
+            "note": note, "author": "Nagato", "after": "", "effort": "deep", "think": ""});
+        let other = super::board_line(&t("open", ""), "Yamato");
+        assert_eq!(other, serde_json::json!({"id": 4, "order": "Build it", "status": "open", "assignee": "Mutsu", "author": "Nagato", "effort": "deep"}));
+        assert_eq!(super::board_line(&t("open", ""), "Mutsu")["text"], long);
+        let done = super::board_line(&t("done", &"é".repeat(900)), "Mutsu");
+        assert!(done["text"].is_null() && done["note"].as_str().unwrap().chars().count() == 201);
+    }
+
+    #[test]
+    fn what_a_supervisor_adds_to_a_grant_reaches_the_ship() {
+        assert_eq!(super::grant_note(7, true, " keep the output out of git ").as_deref(),
+                   Some("Report: with the grant of your permission request 7: keep the output out of git"));
+        // A bare grant sends nothing; a refusal's reason travels in the refusal itself.
+        assert_eq!(super::grant_note(7, true, "  "), None);
+        assert_eq!(super::grant_note(7, false, "too wide"), None);
     }
 }

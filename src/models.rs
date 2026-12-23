@@ -1,5 +1,6 @@
 //! A model per order, not per ship: whoever assigns an order says how much reasoning it needs, and the ship
-//! keeps her role but works that order on the matching model. No effort given: her own model.
+//! keeps her role but works that order, and what other ships write to her while it is open, on the matching model.
+//! The Admiral's own messages, and all the rest, use her own (agent.rs, next_level).
 
 use crate::db::Ship;
 
@@ -21,7 +22,7 @@ pub fn for_effort(ship: &Ship, effort: &str) -> String {
 /// model or a careful one on a cheap model are both possible.
 pub const THINKS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-/// The order's `think` when given, else the one its effort suggests; none at all leaves the session as it is.
+/// The order's `think` when given, else the one its effort suggests; with none at all, she thinks as hard as her other open orders ask, or as she did before.
 pub fn think_of(v: &serde_json::Value) -> Option<String> {
     let t = v["think"].as_str().map(str::to_lowercase).filter(|t| THINKS.contains(&t.as_str()));
     t.or_else(|| match effort_of(v)?.as_str() { "light" => Some("low".into()), "standard" => Some("medium".into()),

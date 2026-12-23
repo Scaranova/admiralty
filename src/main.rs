@@ -9,6 +9,7 @@
 mod agent;
 mod chatter;
 mod commands;
+mod compaction;
 mod context;
 mod db;
 mod files;
@@ -16,13 +17,16 @@ mod fleet;
 mod guard;
 mod knowledge;
 mod models;
+mod named;
 mod proof;
 mod hub;
 mod pause;
 mod review;
 mod risk;
 mod shells;
+mod switches;
 mod tokens;
+mod verdict;
 mod window;
 
 use axum::extract::ws::{Message as WsMsg, WebSocket, WebSocketUpgrade};
@@ -49,8 +53,9 @@ pub struct App {
     pub states: std::sync::Mutex<HashMap<Key, (String, String)>>,
     pub worktrees: std::sync::Mutex<HashMap<Key, String>>,
     pub locks: Mutex<HashMap<String, (String, i64)>>,
-    /// Permission requests held: (answer and reason, operation, ship, tool, supervisor who answers, None = the Admiral).
-    pub pending: Mutex<HashMap<i64, (oneshot::Sender<(bool, String)>, i64, i64, String, Option<i64>)>>,
+    /// Permission requests held: (answer and reason, operation, ship, tool, supervisor who answers, None = the Admiral,
+    /// the request as she was given it).
+    pub pending: Mutex<HashMap<i64, (oneshot::Sender<(bool, String)>, i64, i64, String, Option<i64>, String)>>,
     /// Operations already told that their budget is spent, since the last order of the Admiral.
     pub budget_warned: Mutex<HashSet<i64>>,
     /// Ship-to-ship messages per operation since its last progress (see chatter.rs).
@@ -63,6 +68,8 @@ pub struct App {
     pub last_text: std::sync::Mutex<(i64, String)>,
     /// Who last gave each ship an order in each operation.
     pub reply_to: std::sync::Mutex<HashMap<Key, String>>,
+    /// Ships whose current turn answers a message that wants no report; `reply_to` holds again for the next one.
+    pub unreported: std::sync::Mutex<HashSet<Key>>,
     /// Ships in the middle of a turn, and what reached them meanwhile (sender, line): handed over together when
     /// the turn ends, instead of being slipped into it, where the newer message overshadowed the older one.
     pub busy: std::sync::Mutex<std::collections::HashSet<Key>>,
@@ -72,13 +79,16 @@ pub struct App {
     pub costs: std::sync::Mutex<HashMap<Key, f64>>,
     /// Spent by the one-shot officers of each operation (reviews, recon, council).
     pub one_shot_costs: std::sync::Mutex<HashMap<i64, f64>>,
-    /// Last commit an escort reviewed, per working ship.
-    pub reviewed: Mutex<HashMap<Key, String>>,
     pub pids: std::sync::Mutex<HashMap<Key, u32>>,
     /// Messages a one-shot officer wrote in a ship's name: the ship's own session does not know them.
     pub asides: std::sync::Mutex<std::collections::HashSet<i64>>,
     /// Per ship and operation: (context tokens at the first turn, at the last turn).
     pub context: std::sync::Mutex<HashMap<Key, (u64, u64)>>,
+    /// The same for the rules of compaction.rs, and what each compaction under way was judged by.
+    pub meters: std::sync::Mutex<HashMap<Key, compaction::Meter>>,
+    pub compacting: std::sync::Mutex<HashMap<Key, (&'static str, compaction::Reading)>>,
+    /// Each ship's last compaction in the database, until her next call shows what it left.
+    pub compaction_rows: std::sync::Mutex<HashMap<Key, i64>>,
     /// The Admiral's plan usage, as the last claude process reported it: {info, at}.
     pub usage: std::sync::Mutex<Value>,
     /// Set while the fleet is paused, and kept in the database.
@@ -90,15 +100,24 @@ pub struct App {
     pub tokens: std::sync::Mutex<tokens::Tokens>,
     /// Where the files handed to the Admiral are kept, beside the database.
     pub files: std::path::PathBuf,
-    /// The model each ship's session runs on now, the one asked for her next order, and the sessions
-    /// whose next turn is the answer to a /model line.
+    /// The model each ship's session runs on now, the one asked for her next order.
     pub models: std::sync::Mutex<HashMap<Key, String>>,
     /// The thread each ship's current turn belongs to (see `post`).
     pub threads: std::sync::Mutex<HashMap<Key, i64>>,
-    pub wanted: std::sync::Mutex<HashMap<Key, String>>,
-    pub switching: std::sync::Mutex<HashMap<Key, u32>>,
-    /// The effort (--effort) wanted for a ship's next turn, and the one her session runs at.
-    pub wanted_think: std::sync::Mutex<HashMap<Key, String>>,
+    pub wanted: std::sync::Mutex<HashMap<Key, Vec<agent::Wanted>>>,
+    /// The model and the effort of the last order she got as a message, off the board, when its author gave them.
+    pub given: std::sync::Mutex<HashMap<Key, (Option<String>, Option<String>)>>,
+    /// Lines Claude Code answers with a result of its own, not a turn of hers, in the order they were sent.
+    pub own_answers: std::sync::Mutex<HashMap<Key, std::collections::VecDeque<agent::Own>>>,
+    /// Ships whose order was marked done since their last turn ended.
+    pub order_ended: std::sync::Mutex<HashSet<Key>>,
+    /// Permission requests put to a supervisor in her current turn, for a text verdict.
+    pub to_judge: std::sync::Mutex<HashMap<Key, Vec<verdict::Asked>>>,
+    /// Compacted since her last message.
+    pub compacted: std::sync::Mutex<HashSet<Key>>,
+    /// The effort (--effort) set_effort gave a ship, true while no order has asked for another since.
+    pub set_efforts: std::sync::Mutex<HashMap<Key, (String, bool)>>,
+    /// The effort her session runs at.
     pub thinks: std::sync::Mutex<HashMap<Key, String>>,
     /// Required on /api/hub: only the hub processes of this daemon's ships know it.
     pub hub_key: String,
@@ -252,7 +271,7 @@ pub fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str)
             app.post(op, "system", "text", &format!("@{caller} calls in @{} ({}) as reinforcement.", to.name, to.class.to_lowercase())).await;
         }
         // A newcomer gets the situation instead of the whole history; the others, what was said since their last message.
-        let mut text = context::for_delivery(&app, &to, &o, joined, &from, &text).await? + &text;
+        let mut text = agent::with_context(&context::for_delivery(&app, &to, &o, joined, &from, &text).await?, &from, &text);
         if from != "Admiral" { text += &app.count_talk(op).await; }
         agent::send(app, to, op, &from, &text).await
     })
@@ -289,6 +308,7 @@ pub async fn probe_usage(app: Arc<App>) {
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         if let Ok(v) = serde_json::from_str::<Value>(line) {
             if v["type"] == "rate_limit_event" { app.set_usage(v["rate_limit_info"].clone()); }
+            if v["type"] == "result" { app.record(0, 0, "usage", false, &v).await; }
         }
     }
 }
@@ -364,7 +384,7 @@ pub async fn new_channel(app: &Arc<App>, workdir: Option<String>, dm: Option<i64
         app.post(id, "system", "text", &format!("{} hoists her flag: she commands the operation.", flagship.name)).await;
         let (a, text) = (app.clone(), title.to_string());
         if !named { tokio::spawn(async move {
-            if let Some(n) = agent::name_operation(&text).await {
+            if let Some(n) = agent::name_operation(&a, id, &text).await {
                 let _ = a.db.lock().await.rename_operation(id, &n);
                 a.emit(json!({"kind": "operations"}));
             }
@@ -404,17 +424,48 @@ pub async fn give_order(app: Arc<App>, op: i64, shown: &str, sent: &str, from: &
         app.db.lock().await.ships().map_err(err)?.into_iter().find(|s| s.name == from).map(|s| s.id.to_string()).unwrap_or("system".into())
     };
     if !shown.is_empty() { app.post(op, &author, "text", shown).await; }
+    let mut not_called = vec![];
+    // What the flagship is told when she gets a message only because someone named in it was not called.
+    let mut copy: Option<(i64, String)> = None;
     let targets: Vec<Ship> = {
         let db = app.db.lock().await;
         let o = db.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
         let ships = db.ships().map_err(err)?;
         let lower = shown.to_lowercase();
         // On a direct line the @ calls nobody: the line is the Admiral's and one ship's.
-        let named: Vec<Ship> = if let Some(t) = to { ships.iter().filter(|s| s.id == t).cloned().collect() } else if o.kind == "dm" { vec![] } else {
+        let only_called = switches::on(switches::NAMED_NO_START).then(|| {
+            let names: Vec<String> = ships.iter().map(|s| s.name.clone()).collect();
+            let called = named::called(shown, &names, from == "Admiral");
+            if to.is_none() && o.kind != "dm" { not_called = named::all(shown, &names).into_iter().filter(|n| !called.contains(n)).collect(); }
+            called
+        });
+        let named: Vec<Ship> = if let Some(t) = to { ships.iter().filter(|s| s.id == t).cloned().collect() } else if o.kind == "dm" { vec![] } else if let Some(c) = &only_called {
+            ships.iter().filter(|s| c.contains(&s.name.to_lowercase())).cloned().collect() } else {
             ships.iter().filter(|s| lower.contains(&format!("@{}", s.name.to_lowercase()))).cloned().collect() };
-        if named.is_empty() { vec![ships.iter().find(|s| s.id == o.flagship).unwrap().clone()] } else { named }
+        let mut targets = named;
+        let flag = ships.iter().find(|s| s.id == o.flagship).unwrap();
+        if targets.is_empty() { targets = vec![flag.clone()]; }
+        // Someone named got no order: "Have @Mutsu build it. @Atago reviews it" must not leave the build to nobody.
+        not_called.retain(|n| !targets.iter().any(|t| t.name.to_lowercase() == *n));
+        if !not_called.is_empty() && !targets.iter().any(|t| t.id == flag.id) {
+            not_called.retain(|n| flag.name.to_lowercase() != *n);
+            let list = |v: Vec<&str>| v.iter().map(|n| format!("@{n}")).collect::<Vec<_>>().join(", ");
+            let got = list(targets.iter().map(|t| t.name.as_str()).collect());
+            let rest = list(ships.iter().filter(|s| not_called.contains(&s.name.to_lowercase())).map(|s| s.name.as_str()).collect());
+            let rest = if rest.is_empty() { rest } else { format!(" Named but not called: {rest}.") };
+            copy = Some((flag.id, format!("\n\n[Also sent to {got}.{rest} You have it as flagship: see to what nobody else has, repeat nothing of theirs.]")));
+            targets.push(flag.clone());
+        }
+        targets
     };
-    for t in targets { deliver(app.clone(), t, op, from, sent).await.map_err(err)?; }
+    if !not_called.is_empty() && from == "Admiral" {
+        let names: Vec<String> = app.db.lock().await.ships().map_err(err)?.into_iter().filter(|s| not_called.contains(&s.name.to_lowercase())).map(|s| s.name).collect();
+        app.post(op, "system", "text", &format!("💤 Named, not called: {}. Begin a line with @Name to call a ship.", names.join(", "))).await;
+    }
+    for t in targets {
+        let sent = match &copy { Some((id, note)) if *id == t.id => format!("{sent}{note}"), _ => sent.to_string() };
+        deliver(app.clone(), t, op, from, &sent).await.map_err(err)?;
+    }
     Ok(())
 }
 
@@ -450,6 +501,9 @@ pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
         if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
         app.procs.lock().await.remove(&(s, op));
         app.inbox.lock().unwrap().remove(&(s, op));  // stopped on purpose: nothing waits for her
+        app.wanted.lock().unwrap().remove(&(s, op));
+        app.given.lock().unwrap().remove(&(s, op));
+        app.meters.lock().unwrap().remove(&(s, op));
         app.states.lock().unwrap().remove(&(s, op));
         app.asked.lock().unwrap().remove(&(s, op));
         app.costs.lock().unwrap().remove(&(s, op));
@@ -491,7 +545,7 @@ pub async fn compact_operation(app: &Arc<App>, op: i64) -> anyhow::Result<bool> 
     if ships.is_empty() { return Ok(false); }
     let names: Vec<String> = ships.iter().map(|s| s.name.clone()).collect();
     app.post(op, "system", "text", &format!("🗜 Compacting the context of {}.", names.join(", "))).await;
-    for s in ships { agent::command(app.clone(), s, op, "/compact").await?; }
+    for s in ships { agent::compact(app, &s, op, "asked").await?; }
     Ok(true)
 }
 
@@ -506,6 +560,8 @@ pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
     app.inbox.lock().unwrap().remove(&(ship, op));  // stopped on purpose: nothing waits for her
+    app.wanted.lock().unwrap().remove(&(ship, op));
+    app.given.lock().unwrap().remove(&(ship, op));
     let name = app.db.lock().await.ship(ship).map_err(err)?.map(|s| s.name).unwrap_or_default();
     app.post(op, "system", "text", &format!("⚓ {name} recalled to port by {by}.")).await;
     Ok(Json(json!({"ok": pid.is_some()})))
@@ -522,6 +578,8 @@ async fn ws(State(app): S, up: WebSocketUpgrade) -> impl IntoResponse {
 }
 
 async fn serve() -> anyhow::Result<()> {
+    // First of all: when another daemon runs, stop here, before the database it works on is touched.
+    let listener = tokio::net::TcpListener::bind(addr()).await?;
     let home = std::env::var("ADMIRALTY_WORKDIR").unwrap_or_else(|_| std::env::var("HOME").unwrap());
     let data = std::env::var("ADMIRALTY_DB").unwrap_or_else(|_| {
         let d = format!("{}/.local/share/admiralty", std::env::var("HOME").unwrap());
@@ -537,9 +595,9 @@ async fn serve() -> anyhow::Result<()> {
     let app = Arc::new(App {
         paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
-        pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
-        costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), switching: Default::default(), wanted_think: Default::default(), thinks: Default::default(), home,
+        pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
+        costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), set_efforts: Default::default(), thinks: Default::default(), home,
     });
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
@@ -571,7 +629,7 @@ async fn serve() -> anyhow::Result<()> {
         .layer(axum::middleware::from_fn_with_state(app.clone(), guard::guard))
         .with_state(app);
     println!("Admiralty listening on {} (local: http://{})", addr(), local_addr());
-    axum::serve(tokio::net::TcpListener::bind(addr()).await?, router).await?;
+    axum::serve(listener, router).await?;
     Ok(())
 }
 

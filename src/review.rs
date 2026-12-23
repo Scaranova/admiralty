@@ -49,17 +49,19 @@ async fn git(dir: &str, args: &[&str]) -> Option<String> {
 }
 
 /// The commits to review: since her last review (a step), or everything since she left the main line.
+/// A commit reviewed but no longer behind her (amended, rebased, another branch): from where the two part, unless the
+/// main line is further on.
 async fn change(app: &App, me: &Ship, op: i64, whole: bool) -> anyhow::Result<Option<Change>> {
     let o = app.db.lock().await.operation(op)?.ok_or_else(|| anyhow::anyhow!("no operation"))?;
     let dir = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or(o.workdir.clone());
     let head = git(&dir, &["rev-parse", "HEAD"]).await.ok_or_else(|| anyhow::anyhow!("not a git repository"))?;
-    let last = if whole { None } else { app.reviewed.lock().await.get(&(me.id, op)).cloned() };
+    let last = if whole { None } else { app.db.lock().await.reviewed(me.id, op)? };
+    let last = match last { Some(c) => git(&dir, &["merge-base", &c, &head]).await, None => None };
+    let main = git(&o.workdir, &["rev-parse", "HEAD"]).await.unwrap_or_default();
+    let left = git(&dir, &["merge-base", &main, &head]).await.unwrap_or_default();
     let from = match last {
-        Some(c) => c,
-        None => {
-            let main = git(&o.workdir, &["rev-parse", "HEAD"]).await.unwrap_or_default();
-            git(&dir, &["merge-base", &main, &head]).await.unwrap_or_default()
-        }
+        Some(c) if left.is_empty() || git(&dir, &["merge-base", "--is-ancestor", &c, &left]).await.is_none() => c,
+        _ => left,
     };
     if from.is_empty() || from == head { return Ok(None); }
     let range = format!("{from}..{head}");
@@ -106,7 +108,7 @@ Your four passes, then disprove. Reply with at most 5 findings, one line each, o
     app.progress(op);
     app.post(op, "system", "text", &format!("🔎 @{} reviews @{}'s step ({}): {summary}", reviewer.name, me.name, c.stat)).await;
     crate::deliver(app.clone(), reviewer, op, &me.name, &order).await.map_err(err)?;
-    app.reviewed.lock().await.insert((me.id, op), c.head);
+    app.db.lock().await.set_reviewed(me.id, op, &c.head).map_err(err)?;
     Ok(Json(json!({"ok": true, "note": "Her findings will arrive as a message. Continue meanwhile."})))
 }
 
@@ -129,18 +131,28 @@ pub async fn request_review(app: Arc<App>, me: Ship, op: i64, summary: &str, tes
         // The operation may have been deleted meanwhile.
         if app.db.lock().await.operation(op).ok().flatten().is_none() { return; }
         let text = match outcome {
-            Ok(t) => { app.reviewed.lock().await.insert((me.id, op), c.head.clone()); t }
+            Ok(t) => { full_review_done(&app, me.id, op, &c).await; t }
             Err(e) => format!("the review could not be completed, the branch is NOT reviewed: {e}"),
         };
         app.post(op, &judge.id.to_string(), "text", &format!("→ @{}: {text}", me.name)).await;
-        // A report wakes the author without becoming an order: she still answers to whoever gave her the work.
-        let boss = app.reply_to.lock().unwrap().get(&(me.id, op)).cloned();
+        // A report wakes the author without becoming an order: she still answers to whoever gave her the work. In the
+        // middle of a turn, the mark is that turn's.
+        let idle = !app.busy.lock().unwrap().contains(&(me.id, op));
         let _ = crate::deliver(app.clone(), me.clone(), op, &judge.name, &format!("Report: full review of your branch.\n{text}\n\
 This is information, not an order: what the Admiral or your flagship told you to do with it comes first. Otherwise check each \
 finding against the code, fix exactly what it asks and nothing more, and say what you fixed, what you left out, and why.")).await;
-        if let Some(b) = boss { app.reply_to.lock().unwrap().insert((me.id, op), b); }
+        if idle { app.unreported.lock().unwrap().remove(&(me.id, op)); }
     });
     Ok(Json(json!({"ok": true, "note": "The findings that survive will arrive as a message. End your turn now."})))
+}
+
+/// The whole branch was read up to `c.head`, as it stood when the review began: a step reviewed since is further on.
+async fn full_review_done(app: &App, ship: i64, op: i64, c: &Change) {
+    let last = app.db.lock().await.reviewed(ship, op).ok().flatten();
+    if let Some(l) = last {
+        if git(&c.dir, &["merge-base", "--is-ancestor", &c.head, &l]).await.is_some() { return; }
+    }
+    if let Err(e) = app.db.lock().await.set_reviewed(ship, op, &c.head) { eprintln!("review marker not saved: {e}"); }
 }
 
 async fn full_review(app: &Arc<App>, me: &Ship, finder: &Ship, judge: &Ship, c: &Change, intent: &str) -> anyhow::Result<String> {

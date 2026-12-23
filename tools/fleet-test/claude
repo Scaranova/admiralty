@@ -1,0 +1,90 @@
+#!/usr/bin/python3 -I
+"""A stand-in for Claude Code: no model, no tokens. It logs what it receives (FAKE_LOG) and answers in stream-json.
+A message whose last line is `DO: [[what, value], ...]` is acted out: say, sleep, later (a shell that ends after so many
+seconds and starts a turn of its own), hub (a tool of the ships' hub)."""
+import http.client, json, os, re, sys, threading, time
+
+args = sys.argv[1:]
+opt = lambda k: args[args.index(k) + 1] if k in args else None
+out = lambda **v: print(json.dumps(v), flush=True)
+
+
+def log(**v):
+    with open(os.environ["FAKE_LOG"], "a") as f:
+        f.write(json.dumps({"ship": ship, "op": op, "pid": os.getpid(), **v}) + "\n")
+
+
+ship = op = 0
+total = {"inputTokens": 0, "cacheCreationInputTokens": 0, "cacheReadInputTokens": 0, "outputTokens": 0, "costUSD": 0.0}
+result = lambda turns, text="": out(type="result", session_id=sid, num_turns=turns, duration_ms=5, is_error=False, result=text,
+                                    usage={"input_tokens": turns}, total_cost_usd=total["costUSD"], modelUsage={"fake": total})
+sid = opt("--resume") or f"fake-{os.getpid()}"
+
+
+def spend(n):
+    for k in total:
+        total[k] += n
+
+
+if opt("--input-format") != "stream-json":
+    log(args=args)
+    time.sleep(float(os.environ.get("FAKE_OFFICER_S", 0)))
+    spend(1)
+    result(1, "RAS")
+    sys.exit()
+ship, op = map(int, json.loads(opt("--mcp-config"))["mcpServers"]["admiralty"]["args"][1:])
+log(args=args, env={k: v for k, v in os.environ.items() if k.startswith("CLAUDE_CODE_") or k == "BASH_MAX_OUTPUT_LENGTH"})
+
+
+def hub(tool, body):
+    c = http.client.HTTPConnection(os.environ["ADMIRALTY_ADDR"], timeout=30)
+    c.request("POST", f"/api/hub/{tool}", json.dumps({**body, "ship": ship, "op": op}),
+              {"Content-Type": "application/json", "x-admiralty-hub": os.environ["ADMIRALTY_HUB_KEY"]})
+    return json.loads(c.getresponse().read())
+
+
+# What a supervisor writes at each request put to her, in turn; {id} is its number.
+verdicts = json.loads(os.environ.get("FAKE_VERDICTS", "[]"))
+context = 0
+
+def shell_ends():
+    """As Claude Code does when a shell in the background ends: a turn that no message began."""
+    out(type="system", subtype="init", session_id=sid)
+    out(type="assistant", message={"model": "fake", "content": [{"type": "text", "text": "the shell has ended"}]})
+    result(1, "the shell has ended")
+
+
+for line in sys.stdin:
+    text = json.loads(line)["message"]["content"][0]["text"]
+    log(got=text)
+    out(type="system", subtype="init", session_id=sid)
+    if text.startswith("/"):
+        if text == "/compact":
+            time.sleep(0.2)
+            out(type="system", subtype="compact_boundary", compact_metadata={"trigger": "manual", "pre_tokens": context, "duration_ms": 200})
+            spend(5)
+        out(type="assistant", message={"model": "<synthetic>", "content": [{"type": "text", "text": "done"}]})
+        result(0, "done")
+        continue
+    last = text.rsplit("\n", 1)[-1]
+    said = "ok"
+    for what, v in json.loads(last.split("DO: ", 1)[1]) if "DO: " in last else []:
+        if what == "say":
+            said = v
+        elif what == "sleep":
+            time.sleep(v)
+        elif what == "later":
+            threading.Timer(v, shell_ends).start()
+        elif what == "context":
+            context = v
+            out(type="assistant", message={"model": "fake", "usage": {"input_tokens": v}, "content": []})
+        else:
+            log(hub=what, answer=hub(what, v))
+    asked = re.search(r"(?:Permission request |Still waiting for your verdict: )(\d+)", text)
+    if asked and verdicts:
+        said = verdicts.pop(0).replace("{id}", asked[1])
+        if "FAKE_JUDGE_CONTEXT" in os.environ:
+            out(type="assistant", message={"model": "fake", "usage": {"input_tokens": int(os.environ["FAKE_JUDGE_CONTEXT"])}, "content": []})
+    spend(10)
+    out(type="assistant", message={"model": "fake", "content": [{"type": "text", "text": said}]})
+    result(1, said)

@@ -27,13 +27,17 @@ fn tools() -> Value {
     let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
     let summary = || json!({"type": "string", "description": "headline of the order for the board, at most 8 words (e.g. \"Fix the login redirect\")"});
     let effort = || json!({"type": "string", "enum": crate::models::EFFORTS,
-        "description": "model the order is worked on: light = Haiku (lookups, renames, mechanical edits), standard = Sonnet (ordinary code, tests), deep = Opus or the ship's own top model (design, hard bugs). Omit for the ship's own model."});
+        "description": "model the order is worked on: light = Haiku (lookups, renames, mechanical edits), standard = Sonnet (ordinary code, tests), deep = Opus or the ship's own top model (design, hard bugs). Omit it on a board order to run that on her own model, on a message to follow the work she is on."});
     let think = || json!({"type": "string", "enum": crate::models::THINKS,
         "description": "how hard the assignee thinks, apart from the model: low = fast (mechanical, obvious), medium = ordinary, high = careful (subtle logic, reviews), xhigh/max = the hardest bugs, proofs, security. Omit to follow effort (light→low, standard→medium, deep→high)."});
+    let few = crate::switches::on(crate::switches::NAMED_NO_START);
+    let (order_calls, post_calls) = if few {
+        ("only the ships the order begins with (@Name, @Name: …) are called in besides, the flagship assigns the others", "or the ships it begins with (@Name: …)")
+    } else { ("ships named with @Name in the order are called in", "or the ships @mentioned in it") };
     json!([
         {"name": "send_message", "description": "Send a message to another ship of the fleet (by name) in this operation; she joins it if needed and receives it as an order or report. Use for handoffs, questions, results. No small talk.",
          "inputSchema": s(json!({"to": {"type": "string"}, "text": {"type": "string"}, "effort": effort(), "think": think()}), &["to", "text"])},
-        {"name": "set_effort", "description": "Set how hard a ship thinks from her next turn on (low, medium, high, xhigh, max): yourself by default; another ship (name) if you are the flagship or a battleship. Lower it for routine work or when the Admiral's plan usage runs high (see fleet_status), raise it before subtle work. An order's think overrides it.",
+        {"name": "set_effort", "description": "Set how hard a ship thinks from her next turn on (low, medium, high, xhigh, max): yourself by default; another ship (name) if you are the flagship or a battleship. Lower it for routine work or when the Admiral's plan usage runs high (see fleet_status), raise it before subtle work. It goes before what her open orders asked for, until a new order asks for an effort.",
          "inputSchema": s(json!({"think": think(), "name": {"type": "string", "description": "another ship's name; omit for yourself"}}), &["think"])},
         {"name": "fleet_status", "description": "Ships in this operation, their state and working directory (worktree), and the whole fleet roster.",
          "inputSchema": s(json!({}), &[])},
@@ -51,7 +55,8 @@ fn tools() -> Value {
          "inputSchema": s(json!({"text": {"type": "string"}, "role": {"type": "string"}}), &["text"])},
         {"name": "set_brief", "description": "Set this operation's brief: objective, key decisions, paths, constraints. Ships joining later get it instead of the whole history; keep it short and current.",
          "inputSchema": s(json!({"text": {"type": "string"}}), &["text"])},
-        {"name": "list_tasks", "description": "This operation's task board.", "inputSchema": s(json!({}), &[])},
+        {"name": "list_tasks", "description": "This operation's task board: headlines, and your own open orders in full. With id: that one order in full.",
+         "inputSchema": s(json!({"id": {"type": "integer"}}), &[])},
         {"name": "complete_task", "description": "Mark a task done with a short note.",
          "inputSchema": s(json!({"id": {"type": "integer"}, "note": {"type": "string"}}), &["id"])},
         {"name": "lock_file", "description": "Reserve a file before editing it so no other ship edits it at the same time. Returns who holds it if taken.",
@@ -83,7 +88,7 @@ fn tools() -> Value {
                                  "tests": {"type": "string", "description": "the tests you ran and their result"}}), &["summary", "tests"])},
         {"name": "checkpoint", "description": "After each meaningful step you COMMITTED in your worktree: an escort reviews just the new commits (the delta since your last checkpoint) and sends you her findings. Keep steps small.",
          "inputSchema": s(json!({"summary": {"type": "string"}}), &["summary"])},
-        {"name": "create_operation", "description": "Open a new operation (channel) and give its first order. The flagship defaults to Nagato; ships named with @Name in the order are called in. Give all the context the new operation needs. Returns its name.",
+        {"name": "create_operation", "description": format!("Open a new operation (channel) and give its first order. The flagship defaults to Nagato; {order_calls}. Give all the context the new operation needs. Returns its name."),
          "inputSchema": s(json!({"order": {"type": "string"}, "name": {"type": "string", "description": "kebab-case, optional"},
                                  "flagship": {"type": "string"}, "workdir": {"type": "string"},
                                  "folder": {"type": "string", "description": "the folder to store it in (an existing one from list_operations, or a new one); the Admiral's choice"}}), &["order"])},
@@ -98,7 +103,7 @@ fn tools() -> Value {
          "inputSchema": s(json!({"name": {"type": "string"}}), &["name"])},
         {"name": "read_operation", "description": "The last messages of another operation (by name), to refer to it.",
          "inputSchema": s(json!({"name": {"type": "string"}, "last": {"type": "integer"}}), &["name"])},
-        {"name": "post_to_operation", "description": "Post a message into another operation; it reaches that operation's flagship, or the ships @mentioned in it.",
+        {"name": "post_to_operation", "description": format!("Post a message into another operation; it reaches that operation's flagship, {post_calls}."),
          "inputSchema": s(json!({"name": {"type": "string"}, "text": {"type": "string"}}), &["name", "text"])},
         {"name": "close_operation", "description": "Close an operation (this one, or another by name): it is marked accomplished and leaves the channel list. Use it for \"close\" orders.",
          "inputSchema": s(json!({"summary": {"type": "string"}, "name": {"type": "string"}}), &["summary"])},
@@ -106,7 +111,7 @@ fn tools() -> Value {
          "inputSchema": s(json!({"name": {"type": "string"}}), &["name"])},
         {"name": "recall_ship", "description": "Stop a ship of this operation (she keeps her session and resumes on her next order).",
          "inputSchema": s(json!({"name": {"type": "string"}}), &["name"])},
-        {"name": "answer_permission", "description": "Answer a permission request a ship under you sent you (you decide in the Admiral's place). always grants that tool to her for the rest of the operation; give a reason when you refuse.",
+        {"name": "answer_permission", "description": "Answer a permission request a ship under you sent you (you decide in the Admiral's place). always grants that tool to her for the rest of the operation; give a reason when you refuse, or to add a note to a grant (she receives the reason, not your later words; a grant's note is read after her current turn, so a grant cannot be conditional: refuse instead).",
          "inputSchema": s(json!({"id": {"type": "integer"}, "allow": {"type": "boolean"}, "always": {"type": "boolean"}, "reason": {"type": "string"}}), &["id", "allow"])},
         {"name": "approve", "description": "Permission prompt (called by Claude Code, not by you).",
          "inputSchema": s(json!({"tool_name": {"type": "string"}, "input": {"type": "object"}}), &["tool_name"])}
