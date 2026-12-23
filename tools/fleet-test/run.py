@@ -297,6 +297,7 @@ def tools_are_few(f):
     f.idle()
     tools = lambda s: (lambda a: a[a.index("--tools") + 1].split(","))(f.entries(s, "args")[0])
     assert "Skill" in tools("Atago") and "Skill" not in tools("Nagato") and "ToolSearch" in tools("Nagato")
+    assert {"CronCreate", "CronDelete"} <= set(tools("Nagato")), tools("Nagato")
     assert "--disable-slash-commands" not in f.entries("Nagato", "args")[0]
 
 

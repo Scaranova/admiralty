@@ -877,7 +877,7 @@ mod tests {
     fn the_short_list_adds_no_search_tool() {
         for role in ["destroyer", "escort-lead"] {
             let list = super::short_tools(role);
-            assert!(["Bash", "ToolSearch", "WebFetch"].iter().all(|t| list.split(',').any(|x| x == *t)) && !list.contains("Grep") && !list.contains("Glob"), "{list}");
+            assert!(["Bash", "ToolSearch", "WebFetch", "CronCreate", "CronDelete"].iter().all(|t| list.split(',').any(|x| x == *t)) && !list.contains("Grep") && !list.contains("Glob"), "{list}");
             assert_eq!(list.contains("Skill"), role == "escort-lead");
         }
     }
