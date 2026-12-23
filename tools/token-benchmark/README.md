@@ -51,8 +51,9 @@ Atago. F3: a new hard bug for Mutsu, given by its symptom, with two causes. F4: 
 its seed lets a format register by its file alone, so that three branches do not collide on one line. F3 and F4 have the same task without the orders
 for `plain`, to calibrate them.
 
-- **Mechanism met**: at least `orders_min` orders done by ships other than the flagship, who edited nothing herself with Edit or Write (an edit
-  through her shell is not seen). Else the run is counted and in no median.
+- **Mechanism met**: at least `orders_min` orders given to ships other than the flagship, done unless the run was stopped by a limit (time,
+  spend, message), and the flagship edited nothing herself with Edit or Write (an edit through her shell is not seen). Else the run is counted
+  and in no median.
 - **What is scored**: in these cases the flagship's own messages to the Admiral from the moment the first order given to
   another ship is done (all of hers when none was), never another ship's; all a plain session said. `answers.json` keeps
   all that was said.

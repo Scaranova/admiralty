@@ -697,7 +697,7 @@ def case_tables(title: str, runs: list[dict]) -> list[str]:
     money = lambda rs: f"{sum(r['total']['usd'] for r in rs) / wins:.3f}" if (wins := sum(r["passed"] for r in rs)) else "-"
     rows = [["Passed", *(f"{sum(r['passed'] for r in rs)}/{len(rs)}" for rs in columns.values())]]
     if probe or least:
-        rows.append([f"Mechanism met ({probe or f'{least} orders done by other ships'})", *(f"{sum(map(met, rs))}/{len(rs)}" for rs in columns.values())])
+        rows.append([f"Mechanism met ({probe or f'{least} orders given to other ships; done unless stopped by a limit'})", *(f"{sum(map(met, rs))}/{len(rs)}" for rs in columns.values())])
         # A run stopped by a limit before its mechanism is shown here, apart: it is in no median.
         if any(r["status"] in LIMITS and not met(r) for r in runs):
             rows.append(["Stopped by a limit without the mechanism (in no median)", *(str(sum(r["status"] in LIMITS and not met(r) for r in rs)) for rs in columns.values())])

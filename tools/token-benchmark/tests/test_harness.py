@@ -521,7 +521,7 @@ class Tables(unittest.TestCase):
 
     def test_a_run_that_did_not_hand_out_its_orders_is_counted_and_in_no_median(self):
         text = tb.tables([*self.campaign(), self.ordered("poc", 99.0, 4) | {"orders_met": False}, self.ordered("after", 2.1, 4)])
-        self.assertIn("| Mechanism met (1 orders done by other ships) | 4/4 | 3/4 |", text)
+        self.assertIn("| Mechanism met (1 orders given to other ships; done unless stopped by a limit) | 4/4 | 3/4 |", text)
         self.assertIn("| USD | 2.100 (2.000-2.200) | 1.200 (1.000-2.300) |", text)
         self.assertIn("| sum of the medians | 3 |", text)
 
