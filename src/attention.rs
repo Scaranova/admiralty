@@ -42,7 +42,7 @@ impl App {
     /// Tells the page that what awaits the Admiral changed.
     pub fn attention_changed(&self) { self.emit(json!({"kind": "attention"})); }
 
-    /// Her question is settled: she was recalled, or a question left by an older version is gone.
+    /// She was recalled: nobody awaits his answer from her any more.
     pub fn answered(&self, key: Key) {
         if self.asked.lock().unwrap().remove(&key) { self.attention_changed(); }
     }

@@ -399,7 +399,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         _ => return Err(err("unknown tool")),
     };
     // The plan is being carried out, somebody is engaged: its questions wait for him no longer than others.
-    if ENGAGE.contains(&tool.as_str()) && r.get("error").is_none() && r["ids"].as_array().is_none_or(|v| !v.is_empty()) {
+    if ENGAGE.contains(&tool.as_str()) && tool != "send_message" && r.get("error").is_none() && r["ids"].as_array().is_none_or(|v| !v.is_empty()) {
         app.db.lock().await.go_given(op).map_err(err)?;
     }
     Ok(Json(r))
