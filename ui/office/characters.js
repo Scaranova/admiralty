@@ -22,6 +22,8 @@ const BONES = [
   ['shinL', 'legL', [0.1, 0.48, 0]],
   ['legR', 'hips', [-0.1, 0.9, 0]],
   ['shinR', 'legR', [-0.1, 0.48, 0]],
+  ['footL', 'shinL', [0.1, 0.08, 0]],
+  ['footR', 'shinR', [-0.1, 0.08, 0]],
   // props, in the hands
   ['pad', 'foreL', [0.25, 0.82, 0.05]],
   ['pen', 'foreR', [-0.25, 0.82, 0.05]],
@@ -162,7 +164,7 @@ function body(b, d) {
       b.box(leg, d.stripe, [s * (wide ? 0.183 : 0.158), 0.69, 0], [0.018, 0.42, 0.04], [0, 0, s * (wide ? 0.05 : -0.035)]);
       if (wide) b.box(shin, d.stripe, [s * 0.19, 0.32, 0], [0.018, 0.32, 0.04], [0, 0, s * 0.03]);
     }
-    b.as(0.5, () => b.box(shin, boots, [s * 0.105, 0.045, 0.04], [0.12, 0.09, 0.25]));
+    b.as(0.5, () => b.box(s > 0 ? 'footL' : 'footR', boots, [s * 0.105, 0.045, 0.04], [0.12, 0.09, 0.25]));
     if (d.coatTo) {                       // coat tails hang on the legs, so that she can walk and sit in them
       b.add(leg, TAPER(0.74, 10), coat, [s * 0.095, 0.71, -0.01], [0.255, 0.46, 0.3]);
       if (d.coatTo < 0.45) b.add(shin, TAPER(0.9, 10), coat, [s * 0.1, (0.52 + d.coatTo) / 2, -0.015], [0.285, 0.52 - d.coatTo, 0.33]);
@@ -515,7 +517,7 @@ const ACCESSORIES = {
     b.cyl('hips', '#dcbc72', [-0.25, 0.93, 0.13], [0.19, 0.27, 0.19], [0, 0, Math.PI / 2], 10);
     for (const x of [-0.33, -0.25, -0.17]) b.cyl('hips', '#7a5426', [x, 0.93, 0.13], [0.202, 0.022, 0.202], [0, 0, Math.PI / 2], 10);
   },
-  // A bottle of ramune, the marble in its neck: Yamato had a machine aboard that made the lemonade for her crew.
+  // A bottle of ramune, the marble in its neck: Yamato reportedly had equipment aboard to make ramune.
   // Source: trafficnews.jp/post/87863 (Yamato-class fittings); City of Hiroshima, "Yamato Ramune Soda".
   yamato(b) {
     b.as(1, () => {
@@ -583,7 +585,7 @@ const ACCESSORIES = {
     }
   },
   // A 28-tube rocket launcher, the 12 cm anti-aircraft weapon put on carriers in 1944.
-  // Source: navweaps.com, "12 cm AA Rocket". Less certain: that Zuikaku had eight; only one list (dewiki.de) says so.
+  // Source: navweaps.com, "12 cm AA Rocket". Six such launchers is the usual figure; eight (dewiki.de) is the outlier. One is drawn.
   zuikaku(b) {
     b.within([0.37, 0.98, -0.08], [-0.3, 0.12, 0], () => {
       b.box('hips', '#6b8560', [0, 0, 0], [0.27, 0.17, 0.24]);
@@ -680,94 +682,201 @@ function release(key) {
 }
 
 // ---------- poses ----------
-// A pose writes rotations (radians) on the bones. Negative x swings a limb forward.
-const { sin, abs, max } = Math;
+// A pose writes rotations (radians) on the upper bones (negative x swings a limb forward) and says where the hips
+// and the feet are (`S`); the legs are then solved, so that a foot on the floor stays there whatever the body does.
+const { sin, cos, abs, max, min, hypot, atan2, acos, PI } = Math;
+const SIDES = [['L', 1], ['R', -1]];
+const THIGH = 0.42, SHIN = 0.4, ANKLE = 0.08, UPPER = 0.26, FORE = 0.27; // lengths between the joints of BONES
+const TOE_Z = 0.165, HEEL_Z = -0.085;                                       // ends of the sole, from the ankle: the foot rolls on them
+const CHAIR = 0.42, KEYS = { y: 0.815, z: 0.42 };                           // metres: seat of the office chairs, hands on the keyboard
+const clamp = (v, a, b) => min(b, max(a, v));
+const smooth = k => k * k * (3 - 2 * k);
 
-function sit(B) {
-  B.hips.position.y = 0.52;
-  for (const s of ['L', 'R']) { B['leg' + s].rotation.x = -1.52; B['shin' + s].rotation.x = 1.52; }
+/** Angles of a two-bone limb (lengths a, c) that reaches `forward` and `down`: [swing of the first, bend of the second]. */
+function reach(a, c, forward, down) {
+  const d = clamp(hypot(forward, down), abs(a - c) + 1e-3, a + c - 1e-4);
+  return [atan2(forward, down), acos(clamp((a * a + d * d - c * c) / (2 * a * d), -1, 1)), PI - acos(clamp((a * a + c * c - d * d) / (2 * a * c), -1, 1))];
+}
+
+function stand(S) {
+  S.x = 0; S.y = 0.895;
+  for (const f of S.feet) f.x = f.y = f.z = f.pitch = 0;
+}
+/** On the office chair, soles on the floor, whatever her height. */
+function sit(S, size) {
+  S.y = CHAIR / size + 0.085;
+  for (const f of S.feet) f.z = 0.38;
+}
+/** Hand of one arm to a point before her shoulder line, the torso leaning by `lean`. */
+function hand(B, S, s, forward, y, lean) {
+  const [to, up, bend] = reach(UPPER, FORE, forward - 0.38 * sin(lean), S.y + 0.08 + 0.38 * cos(lean) - y);
+  B['arm' + s].rotation.x = -(to - up) - lean;
+  B['fore' + s].rotation.x = -bend;
 }
 
 const POSES = {
-  idle(B, t) {
-    B.torso.rotation.z = sin(t * 0.7) * 0.035;
-    B.head.rotation.y = sin(t * 0.43) * 0.5;
+  idle(B, S, t) { // her weight goes from one leg to the other
+    S.x = sin(t * 0.6) * 0.022; S.y -= abs(sin(t * 0.6)) * 0.006;
+    B.torso.rotation.z = -sin(t * 0.6) * 0.035;
+    B.head.rotation.y = sin(t * 0.43) * 0.5 * smooth(abs(sin(t * 0.17)));
     B.armL.rotation.z = 0.08; B.armR.rotation.z = -0.08;
-    B.legL.rotation.z = 0.03; B.legR.rotation.z = -0.03;
   },
-  think(B, t) { // hand to chin, rising dots
+  think(B, S, t) { // hand to chin, rising dots
+    S.x = -0.02;
     B.armR.rotation.set(-0.75, 0, 0.3); B.foreR.rotation.set(-1.95, 0, 0.35);
     B.armL.rotation.set(-0.3, 0, -0.15); B.foreL.rotation.set(-0.5, 0, -1.1);
     B.head.rotation.set(-0.12, 0.15, 0.17 + sin(t * 0.9) * 0.05);
     for (let i = 1; i <= 3; i++) B['dot' + i].scale.setScalar(max(0, sin(t * 3 - i * 0.9)) * 0.7 + 0.45);
   },
-  work(B, t) { // seated, typing
-    sit(B);
-    B.torso.rotation.x = 0.12; B.head.rotation.x = 0.1 + sin(t * 1.3) * 0.04;
-    for (const [s, k, o] of [['L', 1, 0], ['R', -1, Math.PI]]) {
-      B['arm' + s].rotation.set(-0.45, 0, k * 0.05);
-      B['fore' + s].rotation.set(-1.1 + max(0, sin(t * 11 + o)) * 0.22, -k * 0.2, 0);
+  work(B, S, t, size) { // seated, typing: bursts of keys, then a glance at the screen
+    sit(S, size);
+    const lean = 0.14, busy = smooth(clamp(sin(t * 0.8) * 2 + 1.3, 0, 1));
+    B.torso.rotation.x = lean; B.head.rotation.x = 0.04 + busy * 0.12; B.head.rotation.y = 0.12 * (1 - busy);
+    for (const [s, k] of SIDES) {
+      const key = max(0, sin(t * 13 + (k > 0 ? 0 : 2.4))) * busy, along = sin(t * 2.3 + k) * 0.02 * busy;
+      hand(B, S, s, KEYS.z / size, (KEYS.y + key * 0.03) / size, lean);
+      B['arm' + s].rotation.z = k * 0.03; B['fore' + s].rotation.z = -k * 0.32 + along * 3;
     }
   },
-  review(B, t) { // seated, chart held up, pen marking
-    sit(B);
+  review(B, S, t, size) { // seated, chart held up, pen marking
+    sit(S, size);
     B.torso.rotation.x = 0.05;
     B.head.rotation.set(0.22, 0.12 + sin(t * 1.6) * 0.14, 0);
     B.armL.rotation.set(-0.75, 0, 0); B.foreL.rotation.set(-1.45, -0.35, 0);
     B.armR.rotation.set(-0.6, 0, 0); B.foreR.rotation.set(-1.2 + sin(t * 7) * 0.08, 0.5 + sin(t * 3.5) * 0.15, 0);
     B.pad.scale.setScalar(1.25); B.pen.scale.setScalar(1);
   },
-  attention(B, t) { // waving high, hopping on her toes
+  attention(B, S, t) { // waving high, hopping: knees bend, both feet leave the floor, she lands softly
+    const h = sin(t * 7), air = max(0, h) * 0.07;
     B.armR.rotation.set(0, 0, -2.6 + sin(t * 7) * 0.3); B.foreR.rotation.z = -0.35 + sin(t * 7 + 1) * 0.45;
-    B.armL.rotation.z = 0.12;
+    B.armL.rotation.z = 0.12 + max(0, h) * 0.2;
     B.head.rotation.x = -0.12;
-    B.hips.position.y += abs(sin(t * 3.5)) * 0.06;
+    S.y += h > 0 ? air : h * 0.045;
+    for (const f of S.feet) { f.y = air; f.pitch = max(0, h) * 0.45; }
   },
-  wait(B, t) { // arms crossed, tapping foot
+  wait(B, S, t) { // arms crossed, weight on one leg, the other foot tapping its toe
+    S.x = 0.03; S.y -= 0.012;
     B.armL.rotation.set(-0.35, 0, -0.12); B.foreL.rotation.set(-0.95, 0, -1.35);
     B.armR.rotation.set(-0.45, 0, 0.12); B.foreR.rotation.set(-0.85, 0, 1.35);
-    B.head.rotation.y = sin(t * 0.6) * 0.25;
-    B.legR.rotation.x = -0.14; B.shinR.rotation.x = 0.1 + max(0, sin(t * 6)) * 0.14;
+    B.torso.rotation.z = -0.04;
+    B.head.rotation.set(0.04, sin(t * 0.6) * 0.3, 0.05);
+    S.feet[1].z = 0.12; S.feet[1].x = -0.03;
+    S.feet[1].pitch = -max(0, sin(t * 7)) * 0.38 * smooth(clamp(sin(t * 0.9) * 2 + 1, 0, 1)); // three or four taps, a rest
   },
-  damaged(B, t) { // slumped, swaying, smoke overhead
-    B.hips.position.y = 0.84;
+  damaged(B, S, t) { // slumped, swaying, smoke overhead
+    S.y = 0.83; S.x = sin(t * 1.4) * 0.02;
     B.torso.rotation.set(0.42, 0, sin(t * 1.4) * 0.09);
     B.head.rotation.set(0.35, 0, 0.2);
     B.armL.rotation.set(-0.45, 0, 0.1); B.armR.rotation.set(-0.3, 0, -0.1);
-    B.legL.rotation.x = B.legR.rotation.x = -0.38; B.shinL.rotation.x = B.shinR.rotation.x = 0.72;
+    S.feet[0].z = 0.05; S.feet[1].z = -0.04;
     for (let i = 1; i <= 3; i++) {
       const k = (t * 0.45 + i / 3) % 1;
-      const s = B['smoke' + i];
-      s.scale.setScalar(sin(k * Math.PI) * 1.2);
-      s.position.y = 1.7 + k * 0.65;
+      const o = B['smoke' + i];
+      o.scale.setScalar(sin(k * PI) * 1.2);
+      o.position.y = 1.7 + k * 0.65;
     }
   },
-  talk(B, t) { // open gestures, nodding
-    B.armL.rotation.set(-0.45 + sin(t * 3.1) * 0.25, 0, 0.2); B.foreL.rotation.set(-1.1 + sin(t * 4.3) * 0.4, -0.3, 0);
-    B.armR.rotation.set(-0.5 + sin(t * 2.6 + 2) * 0.25, 0, -0.2); B.foreR.rotation.set(-1.15 + sin(t * 3.7 + 1) * 0.4, 0.3, 0);
-    B.head.rotation.set(sin(t * 6) * 0.08, sin(t * 1.5) * 0.15, 0);
+  talk(B, S, t) { // one hand speaks, then the other; she nods at the end of a sentence
+    const turn = smooth(clamp(sin(t * 1.1) * 1.5 + 0.5, 0, 1)), beat = sin(t * 4.3);
+    for (const [s, k] of SIDES) {
+      const on = k > 0 ? turn : 1 - turn;
+      B['arm' + s].rotation.set(-0.2 - on * (0.35 + beat * 0.12), 0, k * (0.1 + on * 0.12));
+      B['fore' + s].rotation.set(-0.55 - on * (0.75 + sin(t * 4.3 + 0.9) * 0.3), 0, -k * 0.25 + on * k * 0.45);
+    }
+    S.x = (turn - 0.5) * 0.03;
+    B.torso.rotation.y = (turn - 0.5) * 0.16;
+    B.head.rotation.set(max(0, sin(t * 2.2)) * sin(t * 8) * 0.09, (turn - 0.5) * -0.25, 0);
   },
 };
 
 // How she stands at rest, over the idle pose.
 const STANCES = {
-  behind(B) { for (const [s, k] of [['L', 1], ['R', -1]]) { B['arm' + s].rotation.set(0.45, 0, k * 0.16); B['fore' + s].rotation.set(-0.1, 0, -k * 0.75); } },
-  akimbo(B) { for (const [s, k] of [['L', 1], ['R', -1]]) { B['arm' + s].rotation.set(0.15, 0, k * 0.72); B['fore' + s].rotation.set(-0.35, 0, -k * 1.5); } B.legL.rotation.z = 0.12; B.legR.rotation.z = -0.12; },
-  hip(B) { B.armR.rotation.set(0.1, 0, -0.68); B.foreR.rotation.set(-0.35, 0, 1.45); B.hips.rotation.z = 0.05; B.legL.rotation.z = -0.02; },
-  ready(B) { B.torso.rotation.x = 0.14; B.head.rotation.x = -0.12; for (const [s, k] of [['L', 1], ['R', -1]]) { B['arm' + s].rotation.set(0.3, 0, k * 0.22); B['fore' + s].rotation.x = -0.9; } B.legL.rotation.x = -0.16; B.legR.rotation.x = 0.12; B.shinL.rotation.x = 0.1; },
-  clasped(B) { for (const [s, k] of [['L', 1], ['R', -1]]) { B['arm' + s].rotation.set(-0.3, 0, -k * 0.02); B['fore' + s].rotation.set(-0.5, 0, -k * 0.85); } },
+  behind(B) { for (const [s, k] of SIDES) { B['arm' + s].rotation.set(0.45, 0, k * 0.16); B['fore' + s].rotation.set(-0.1, 0, -k * 0.75); } },
+  akimbo(B, S) { for (const [s, k] of SIDES) { B['arm' + s].rotation.set(0.15, 0, k * 0.72); B['fore' + s].rotation.set(-0.35, 0, -k * 1.5); } S.feet[0].x = 0.09; S.feet[1].x = -0.09; S.y -= 0.01; },
+  hip(B, S) { B.armR.rotation.set(0.1, 0, -0.68); B.foreR.rotation.set(-0.35, 0, 1.45); S.x += 0.02; S.feet[1].x = -0.03; },
+  ready(B, S) { B.torso.rotation.x = 0.14; B.head.rotation.x = -0.12; for (const [s, k] of SIDES) { B['arm' + s].rotation.set(0.3, 0, k * 0.22); B['fore' + s].rotation.x = -0.9; } S.y = 0.875; S.feet[0].z = 0.12; S.feet[1].z = -0.1; S.feet[1].pitch = 0.2; },
+  clasped(B) { for (const [s, k] of SIDES) { B['arm' + s].rotation.set(-0.3, 0, -k * 0.02); B['fore' + s].rotation.set(-0.5, 0, -k * 0.85); } },
 };
 
-function walkPose(B, t) {
-  const w = t * 8;
-  for (const [s, o, k] of [['L', 0, 1], ['R', Math.PI, -1]]) {
-    B['leg' + s].rotation.x = sin(w + o) * 0.55;
-    B['shin' + s].rotation.x = max(0, -Math.cos(w + o)) * 0.9;
-    B['arm' + s].rotation.set(-sin(w + o) * 0.45, 0, k * 0.07);
-    B['fore' + s].rotation.x = -0.3;
+/** Upper body and hips of the walk; her feet belong to `createGait`. */
+function walkPose(B, S, g) {
+  const p = g.phase * PI * 2, run = g.run;
+  for (const [s, k] of SIDES) {                 // each arm goes with the opposite leg
+    B['arm' + s].rotation.set(0.05 + k * cos(p) * (0.4 + run * 0.25), 0, k * 0.09);
+    B['fore' + s].rotation.x = -0.3 - run * 0.85 + k * cos(p) * 0.15;
   }
-  B.torso.rotation.x = 0.07;
-  B.hips.position.y += abs(Math.cos(w)) * 0.04;
+  B.torso.rotation.set(0.05 + run * 0.09, -cos(p) * 0.09, 0);
+  B.head.rotation.x = -0.03 - run * 0.05;
+  S.y = 0.85 - cos(p * 2 - PI * 2 * g.duty) * 0.02 * (run * 2 - 0.7); // walking she rises over the planted foot, running between two
+}
+
+/** Her steps, from the ground she truly covers (and the turns she makes): a planted foot stays where it is on the floor,
+ *  the other flies to where the next step will need it. Stopping, she brings her feet home with a last step each. */
+function createGait() {
+  const feet = [1, -1].map(side => ({ side, x: 0, z: 0, lift: 0, pitch: 0, air: false, ready: true, q: 0, from: null }));
+  const settled = f => hypot(f.x, f.z) < 0.01;
+  const g = { phase: 0, sink: 0, run: 0, duty: 0.6, feet, step, home };
+  let vx = 0, vz = 0, vyaw = 0, active = false;
+  function home() { g.sink = 0; vx = vz = vyaw = 0; active = false; for (const f of feet) Object.assign(f, { x: 0, z: 0, lift: 0, pitch: 0, air: false, ready: true, q: 0 }); }
+  /** She moved by (dx, dz) metres in her own axes, at her own scale, and turned by `yaw`, in `dt` seconds. */
+  function step(dx, dz, yaw, dt) {
+    const k = 1 - Math.exp(-dt * 20);
+    vx += (dx / dt - vx) * k; vz += (dz / dt - vz) * k; vyaw += (yaw / dt - vyaw) * k;
+    const speed = hypot(vx, vz), pace = speed + abs(vyaw) * 0.2, moving = pace > 0.15;
+    g.run = clamp((speed - 1.4) / 2.1, 0, 1); g.duty = 0.62 - g.run * 0.24;
+    if (!active && !moving && feet.every(settled)) return;
+    if (!active) { active = true; g.phase = g.duty; } // the left foot leaves first
+    const rate = moving ? max(1.6, speed * g.duty / 0.54) : 2.8;
+    g.phase = (g.phase + rate * dt) % 1;
+    const c = cos(yaw), n = sin(yaw);
+    // What stays put on the floor while she moves by (dx, dz): a planted sole, or a spot the foot aims at or leaves from.
+    const slide = (p, side) => { const x = side * 0.1 + p.x - dx, z = p.z - dz; p.x = x * c - z * n - side * 0.1; p.z = x * n + z * c; };
+    feet.forEach((f, i) => {
+      const p = (g.phase + i * 0.5) % 1;
+      const far = hypot(f.x, f.z), other = feet[1 - i];
+      if (p < g.duty) f.ready = true;
+      if (f.air && f.q >= 1) { f.air = false; f.lift = 0; }
+      else if (!f.air && ((p >= g.duty && f.ready && (moving || !settled(f))) || (far > 0.36 && !other.air) || far > 0.5)) { // her turn, or left too far behind
+        f.air = true; f.ready = false; f.q = 0; f.from = { x: f.x, z: f.z, pitch: f.pitch };
+      }
+      if (f.air) {
+        const q = f.q = min(1, f.q + dt * rate / (1 - g.duty)), air = (1 - g.duty) / rate, ahead = moving ? g.duty / rate * 0.42 : 0;
+        // Its path on the floor eases in and out (no speed at lift-off, none at touchdown), so it neither jerks nor skids.
+        // Her hips cover vx * air * q of the way meanwhile, so the hip-local position takes that back out.
+        // The last fifth of the swing it stays over its landing spot while it comes down, so it touches down still.
+        const e = smooth(min(1, q / 0.8)), reach = air + ahead;
+        f.x = f.from.x + (vx * reach - f.from.x) * e - vx * air * q; f.z = f.from.z + (vz * reach - f.from.z) * e - vz * air * q;
+        f.lift = sin(PI * q) * (0.045 + g.run * 0.09);
+        f.pitch = f.from.pitch * (1 - q) ** 2 + g.run * 0.7 * sin(PI * q) * (1 - q);
+      } else {
+        slide(f, f.side);
+        f.pitch = clamp((-f.z - 0.06) * 1.9, 0, 0.7);  // the heel comes up behind her, the toes hold
+      }
+    });
+    if (!moving && feet.every(f => !f.air && settled(f))) home();
+  }
+  return g;
+}
+
+/** Bends both legs so that the hips and the feet are where the pose and the gait want them. */
+function solveLegs(B, S, g) {
+  // The hips sink rather than pull a planted foot off its place, and rise again without a jerk.
+  let sink = 0;
+  for (let i = 0; i < 2; i++) {
+    const f = S.feet[i], w = g.feet[i], away = hypot(f.z + w.z, f.x + w.x - S.x);
+    if (!w.air) sink = max(sink, S.y - (f.y + ANKLE + w.pitch * 0.13 + Math.sqrt(max(0.05, (THIGH + SHIN - 0.004) ** 2 - away ** 2))));
+  }
+  g.sink = max(sink, g.sink - 0.008);
+  S.y -= g.sink;
+  B.hips.position.x = S.x; B.hips.position.y = S.y;
+  SIDES.forEach(([s], i) => {
+    const f = S.feet[i], w = g.feet[i], pitch = f.pitch + w.pitch, c = cos(pitch), n = sin(pitch), pivot = pitch > 0 ? TOE_Z : HEEL_Z;
+    const x = f.x + w.x - S.x, z = f.z + w.z + pivot + ANKLE * n - pivot * c, y = f.y + w.lift + ANKLE * c + pivot * n;
+    const [to, up, bend] = reach(THIGH, SHIN, z, hypot(S.y - y, x)), side = atan2(x, S.y - y);
+    B['leg' + s].rotation.set(-(to + up), 0, side, 'ZXY');
+    B['shin' + s].rotation.x = bend;
+    B['foot' + s].rotation.set(pitch + to + up - bend, 0, -side, 'XZY');
+  });
 }
 
 // ---------- characters ----------
@@ -795,23 +904,64 @@ function fromGeometry(ship) {
   object3d.add(mesh);
 
   const B = Object.fromEntries(bones.map(b => [b.name, b]));
+  const S = { x: 0, y: 0, feet: [{}, {}] }, gait = createGait();
   let activity = 'idle', walking = false, disposed = false;
   let t = (hash(String(ship.name)) % 100) / 10; // so that they do not move in step
+  // A change of pose starts from the one she shows: `past` keeps it, `k` goes from 0 to 1.
+  const past = { q: bones.map(() => new THREE.Quaternion()), scale: bones.map(() => 1), y: bones.map(() => 0), S: null };
+  let k = 1, place = null, unmoved = 0, footing = null;
 
-  function pose() {
+  function pose(t) {
     bones.forEach((b, i) => { b.position.copy(rest[i]); b.rotation.set(0, 0, 0); b.scale.setScalar(1); });
     for (const n of PROPS) B[n].scale.setScalar(0);
     B.torso.scale.setScalar(1 + sin(t * 1.8) * 0.008); // breathing
-    if (walking) walkPose(B, t);
-    else { POSES[activity](B, t); if (activity === 'idle') STANCES[design.stance]?.(B); }
+    stand(S);
+    if (walking) walkPose(B, S, gait);
+    else { POSES[activity](B, S, t, design.height); if (activity === 'idle') STANCES[design.stance]?.(B, S); }
+    if (k < 1) {
+      const e = smooth(k), mix = (a, b) => a + (b - a) * e;
+      bones.forEach((b, i) => { b.quaternion.slerpQuaternions(past.q[i], b.quaternion.clone(), e); b.scale.setScalar(mix(past.scale[i], b.scale.x)); });
+      S.x = mix(past.S.x, S.x); S.y = mix(past.S.y, S.y);
+      S.feet.forEach((f, i) => { for (const n of ['y', 'pitch']) f[n] = mix(past.S.feet[i][n], f[n]); });
+    }
+    // Another footing (she sits, spreads her legs): each foot stays where it is until it steps to its new place.
+    if (footing) S.feet.forEach((f, i) => { gait.feet[i].x += footing[i].x - f.x; gait.feet[i].z += footing[i].z - f.z; });
+    footing = S.feet.map(f => ({ x: f.x, z: f.z }));
+    solveLegs(B, S, gait);
   }
-  pose();
+  function change(next) {
+    const before = walking ? 'walk' : activity;
+    next();
+    if (disposed || before === (walking ? 'walk' : activity)) return;
+    bones.forEach((b, i) => { past.q[i].copy(b.quaternion); past.scale[i] = b.scale.x; });
+    past.S = structuredClone(S);
+    k = 0;
+  }
+  /** Where she went since the last frame, in her own axes: the scene moves her, her feet follow. */
+  function follow(dt) {
+    object3d.updateWorldMatrix(true, false);
+    const e = object3d.matrixWorld.elements, now = { x: e[12], z: e[14], yaw: atan2(e[8], e[10]) }, was = place || now;
+    place = now;
+    const dx = now.x - was.x, dz = now.z - was.z, c = cos(now.yaw), n = sin(now.yaw), size = design.height * design.bulk;
+    if (hypot(dx, dz) > dt * 8 + 0.02) { footing = null; return gait.home(); } // put elsewhere, not walked there
+    unmoved = walking && hypot(dx, dz) < 1e-5 ? unmoved + dt : 0;
+    if (unmoved > 0.15) return gait.step(0, 1.4 * dt, 0, dt); // walking on the spot (the test page)
+    gait.step((dx * c - dz * n) / size, (dx * n + dz * c) / size, atan2(sin(now.yaw - was.yaw), cos(now.yaw - was.yaw)), dt);
+  }
+  pose(t);
 
   return {
     object3d,
-    setActivity(name) { activity = Object.hasOwn(POSES, name) ? name : 'idle'; if (!disposed) pose(); },
-    setWalking(on) { walking = !!on; if (!disposed) pose(); },
-    update(dt) { if (disposed) return; t += dt; pose(); },
+    setActivity(name) { change(() => { activity = Object.hasOwn(POSES, name) ? name : 'idle'; }); },
+    setWalking(on) { change(() => { walking = !!on; }); },
+    /** `dt` 0 is reduced motion: the pose at once, at rest, without a transition. */
+    update(dt) {
+      if (disposed) return;
+      if (!(dt > 0)) { k = 1; place = footing = null; gait.home(); pose(0); return; }
+      t += dt; k = min(1, k + dt / 0.32);
+      follow(dt);
+      pose(t);
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
