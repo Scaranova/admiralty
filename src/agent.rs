@@ -495,7 +495,10 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
             reader_app.inbox.lock().unwrap().remove(&(ship.id, op));
         } else {
             // A wake-up lost with her process is sent again, once.
-            for (id, _) in unread.into_iter().flatten() { reader_app.lost.lock().unwrap().entry(id).or_insert(true); }
+            let ids: Vec<i64> = unread.iter().flatten().map(|w| w.0).collect();
+            // Its line would stay in her orders until a turn's result, and count as delivered. Her other orders stay.
+            if let Some(v) = reader_app.orders.lock().unwrap().get_mut(&(ship.id, op)) { v.retain(|l| !crate::decisions::woken(l).is_some_and(|id| ids.contains(&id))); }
+            for id in ids { reader_app.lost.lock().unwrap().entry(id).or_insert(true); }
             flush(reader_app.clone(), ship.clone(), op).await;
         }
         reader_app.pids.lock().unwrap().remove(&(ship.id, op));

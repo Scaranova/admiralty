@@ -38,7 +38,7 @@ fn named(text: &str) -> Vec<i64> {
 }
 
 /// The question that a line of hers wakes her for.
-fn woken(line: &str) -> Option<i64> {
+pub fn woken(line: &str) -> Option<i64> {
     // The last one: the context put before the wake-up may quote an earlier one.
     line.strip_prefix(&format!("[{FROM}] "))?.lines().rev().find_map(|l| l.strip_prefix(HEAD))?
         .split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
@@ -288,8 +288,8 @@ async fn hand(app: &Arc<App>, q: &Question, o: &Operation) -> anyhow::Result<()>
             mark(app, &db, q.id, "status", json!("open"));
             mark(app, &db, q.id, "due", json!(0));
             mark(app, &db, q.id, "must_answer", json!("she could not be woken to decide it"));
+            app.asked.lock().unwrap().insert((q.ship, q.op));
         }
-        app.asked.lock().unwrap().insert((q.ship, q.op));
         app.state(q.ship, q.op, "waiting", "question to the Admiral");
         app.post(q.op, "system", "text", &format!("⚠ @{} could not be woken to decide her question {} herself ({e}): it waits for you, @Admiral.", ship.name, q.id)).await;
     }
