@@ -112,6 +112,12 @@ The operation's flagship gets `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`, every other shi
 Cheapest of four choices in a replay of past sessions (88.3 USD; 5 minutes for all 91.4, an hour for all 103.4), which had
 run on the one-hour cache, and only if permission requests cost the flagship no turns.
 
+## `ADMIRALTY_SMALL_OUTPUT`: shorter shell output
+
+Ships get `BASH_MAX_OUTPUT_LENGTH=10000`: what a command prints beyond 10,000 characters is cut by Claude Code. Results of
+10,000 to 30,000 characters were 37 % of all tool text in past sessions, and all of it is read again on every call. Risk:
+the line that mattered is cut, or the ship reads the output again. Not tried with a real model.
+
 ## `ADMIRALTY_CACHE_5M`: a five-minute prompt cache
 
 Ships' processes get `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`. It is documented (code.claude.com/docs/en/prompt-caching and

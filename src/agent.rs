@@ -414,6 +414,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     // Passed on to her hub process, which proves with it that the call comes from a ship of this daemon.
     cmd.env(crate::guard::HUB_ENV, &app.hub_key);
     if let Some(life) = cache(operation.flagship == ship.id).0 { cmd.env("CLAUDE_CODE_PROMPT_CACHE_TTL", life); }
+    if crate::switches::on(crate::switches::SMALL_OUTPUT) { cmd.env("BASH_MAX_OUTPUT_LENGTH", crate::switches::SMALL_OUTPUT_CHARS); }
     cmd.current_dir(&dir)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let mut child = cmd.spawn()?;

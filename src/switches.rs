@@ -30,6 +30,10 @@ pub const CACHE_5M: &str = "ADMIRALTY_CACHE_5M";
 /// An hour for the flagship of the operation, five minutes for the others. Takes over from CACHE_5M.
 pub const CACHE_BY_ROLE: &str = "ADMIRALTY_CACHE_BY_ROLE";
 
+/// What a shell command prints reaches a ship up to SMALL_OUTPUT_CHARS.
+pub const SMALL_OUTPUT: &str = "ADMIRALTY_SMALL_OUTPUT";
+pub const SMALL_OUTPUT_CHARS: &str = "10000";
+
 pub fn on(name: &str) -> bool { is_on(std::env::var(name).ok().as_deref()) }
 
 fn is_on(v: Option<&str>) -> bool { matches!(v.map(str::trim), Some("1" | "true" | "on" | "yes")) }

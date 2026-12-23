@@ -496,12 +496,16 @@ def cache_follows_the_role(f):
     assert [f.entries(s, "env") for s in ("Nagato", "Mutsu")] == [[{"CLAUDE_CODE_PROMPT_CACHE_TTL": "1h"}], [{"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}]]
 
 
+def shell_output_is_short(f):
+    assert f.entries("Nagato", "env") == [{"BASH_MAX_OUTPUT_LENGTH": "10000"}]
+
+
 ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "COMPACT_BY_DEBT", "COMPACT_AT_EXPIRY",
-                                       "CACHE_5M", "CACHE_BY_ROLE")}
+                                       "CACHE_5M", "CACHE_BY_ROLE", "SMALL_OUTPUT")}
 
 # Each test, with the switches its daemon runs with.
 TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE_5M": "1"}),
-         (cache_follows_the_role, {"ADMIRALTY_CACHE_BY_ROLE": "1"}),
+         (cache_follows_the_role, {"ADMIRALTY_CACHE_BY_ROLE": "1"}), (shell_output_is_short, {"ADMIRALTY_SMALL_OUTPUT": "1"}),
          (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1", "ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
          (a_closed_operation_is_not_compacted, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compactions_are_written_down_as_shipped, {}),
          (compaction_waits_for_the_cache_to_expire, {"ADMIRALTY_COMPACT_AT_EXPIRY": "1", "ADMIRALTY_COMPACT_EXPIRY_S": "3"}),
