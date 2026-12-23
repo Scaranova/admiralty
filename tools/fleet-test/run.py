@@ -450,9 +450,10 @@ def night_watch_calls_only_for_reports(f):
     f.tell("Nagato", "night_watch_plan", {"step": 1, "state": "done"})
     assert say("Nagato", "@Admiral step one is done") == [True], "the step report calls"
     assert say("Nagato", "@Admiral thinking aloud") == [False], "one call for each step"
-    f.tell("Nagato", "night_watch_plan", {"step": 2, "state": "done"})
-    assert say("Nagato", "@Admiral step two is done") == [True]
-    assert say("Nagato", "@Admiral the final report") == [True], "the final report calls"
+    # The last step and its report in one turn, as the order asks: once no step is left, his own next message ends the watch.
+    f.order("@Nagato go", ["night_watch_plan", {"step": 2, "state": "done"}], ["say", "@Admiral the final report"])
+    f.idle()
+    assert [m["calls"] for m in f.api(f"operations/{f.op}/messages") if m["body"] == "@Admiral the final report"] == [True], "the final report calls"
     assert say("Nagato", "@Admiral after the end") == [None], "the watch is over"
 
 
@@ -851,7 +852,7 @@ def a_wake_up_lost_in_a_restart_is_sent_again(f):
 
 def a_reassigned_order_answers_nothing(f):
     ask(f, "Mutsu", must_answer="It pushes")
-    f.tell("Nagato", "post_task", {"title": "look", "assignee": "Atago"})
+    f.tell("Nagato", "post_task", {"title": "look", "assignee": "Atago"}, idle=False)  # @Mutsu goes on waiting
     id, = f.sql("SELECT MAX(id) FROM tasks")[0]
     f.api(f"operations/{f.op}/tasks/{id}", {"assignee": "Mutsu"})
     f.until(lambda: "is now yours" in f.got("Mutsu")[-1])
