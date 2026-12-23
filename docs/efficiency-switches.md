@@ -126,3 +126,41 @@ env-vars: `5m` or `1h`, for the main conversation, from Claude Code 2.1.242); su
 alone. A `FORCE_PROMPT_CACHING_5M` in the daemon's environment wins over it. Cheaper to write, but a ship who waits more
 than five minutes writes her whole context again: measure it last, with the other changes in place.
 Tried on 2.1.357 with one short Haiku session: its writes were counted as five-minute ones. Its gain was not measured.
+
+## `ADMIRALTY_LADDER`: an order starts lower and climbs when it fails
+
+To be measured (`src/ladder.rs`). Without it, the effort of an order picks the model it is worked on (light = Haiku,
+standard = Sonnet, deep = Opus or the ship's own top model). With it, that model is a **ceiling**.
+
+**Start.** An order of the board (posted, released or reassigned) starts on the ship's own model, never above the ceiling and
+never more than one rung under it:
+
+| own model \ effort | light | standard | deep | deep, `think` xhigh or max |
+|---|---|---|---|---|
+| Haiku | Haiku | Haiku | Sonnet | Opus |
+| Sonnet | Haiku | Sonnet | Sonnet | Opus |
+| Opus | Haiku | Sonnet | Opus | Opus |
+| Fable | Haiku | Sonnet | Fable | Fable |
+
+An order without an effort, the Admiral's messages and `think` are as before. `send_message` with an effort takes its model
+at once: it does not go through the ladder.
+
+**Climb**, straight to the ceiling, when an open order of hers has one above the model her orders are worked on:
+
+- she calls `escalate` with a reason (a tool and a rule that ships have only with the switch); or
+- a second full review (`request_review`) of the same order has findings left. One that begins with `RAS` (nothing found) or
+  `SURVIVE: none` (every finding disproved) is clean. A review that could not be completed does not count, nor does a step
+  review.
+
+The order goes on with her next message, her context kept. The last words of the turn in which she escalated are not sent as a
+report to the order's author, who hears of it when the work ends; another ship who had set off that turn gets her answer.
+
+The order is worked on at the ceiling until it is done, through a compaction too, and also when it is reassigned. The usual
+rules still pick the model of each message: a lighter one is read on its own model, the Admiral's words on hers, another
+order starts by the table, and the climbed order then goes on at its ceiling. How hard she thinks does not change with a
+climb. An order a ship gave herself does not climb. With several open orders, the oldest with room is the one that climbs.
+
+Each climb leaves one line in the channel, by `system`, with the trigger `escalate` or `reviews`:
+`⬆ @Mutsu climbs from sonnet to opus for order 4 (escalate): the test still fails`
+
+Kept in memory only: a restart of the daemon forgets a climb, and the order is back on the model it started on.
