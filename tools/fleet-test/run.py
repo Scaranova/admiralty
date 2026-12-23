@@ -692,13 +692,16 @@ def the_clock_stands_still_in_a_pause(f):
     assert len(woken(f)) == 1 and f.got("Nagato")[-1].count("this answers your question") == 1, f.got("Nagato")
     # The time was over, but she had not read it when the pause began.
     f.order("@Nagato go", ["ask_admiral", CHOICE], ["sleep", 6])
-    f.until(lambda: len(cards(f)) == 3 and cards(f)[2]["status"] == "decided")
+    f.until(lambda: len(cards(f)) == 3)
+    # Behind the order: in the reminder she resumes with, the stand-in would act out a last line that is a DO, and ask again.
+    f.tell("Mutsu", "send_message", {"to": "Nagato", "text": "also this"}, idle=False)
+    f.until(lambda: cards(f)[2]["status"] == "decided")
     f.order("/pause")
     f.order("@Nagato redo them")
     f.order("/resume")
     f.until(lambda: "redo them" in f.got("Nagato")[-1])
     f.idle()
-    assert len(woken(f)) == 1 and cards(f)[2]["status"] == "closed", f.got("Nagato")
+    assert len(woken(f)) == 1 and [c["status"] for c in cards(f)] == ["decided", "answered", "closed"], f.got("Nagato")
 
 
 def nobody_is_woken_where_nothing_goes_on(f):
