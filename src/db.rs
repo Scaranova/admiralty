@@ -127,7 +127,8 @@ impl Db {
                     "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))",
                     "CREATE TABLE IF NOT EXISTS retired(id INTEGER PRIMARY KEY)",
                     "CREATE TABLE IF NOT EXISTS pause(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT)",
-                    "CREATE TABLE IF NOT EXISTS seen(ship INTEGER, op INTEGER, message INTEGER, PRIMARY KEY(ship, op))"] {
+                    "CREATE TABLE IF NOT EXISTS seen(ship INTEGER, op INTEGER, message INTEGER, PRIMARY KEY(ship, op))",
+                    "CREATE INDEX IF NOT EXISTS messages_of ON messages(op, author, kind, id)"] {
             let _ = c.execute(sql, []);
         }
         let n: i64 = c.query_row("SELECT COUNT(*) FROM ships", [], |r| r.get(0))?;
@@ -366,6 +367,15 @@ impl Db {
     /// The state of a paused fleet (see pause.rs); none when it is at work.
     pub fn pause(&self) -> Result<Option<String>> {
         Ok(self.0.query_row("SELECT body FROM pause", [], |r| r.get(0)).optional()?)
+    }
+
+    /// The last messages of one kind a ship wrote in an operation, newest first.
+    pub fn last_of_kind(&self, op: i64, ship: i64, kind: &str, max: i64) -> Result<Vec<Message>> {
+        let mut s = self.0.prepare("SELECT id,op,author,kind,body,at,COALESCE(thread,0) FROM messages
+            WHERE op=? AND author=? AND kind=? ORDER BY id DESC LIMIT ?")?;
+        let v = s.query_map(params![op, ship.to_string(), kind, max], |r| Ok(Message { id: r.get(0)?, op: r.get(1)?, author: r.get(2)?,
+            kind: r.get(3)?, body: r.get(4)?, at: r.get(5)?, thread: r.get(6)? }))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
     }
 
     pub fn set_pause(&self, body: Option<&str>) -> Result<()> {

@@ -7,6 +7,7 @@
 #![recursion_limit = "256"]
 
 mod agent;
+mod attention;
 mod chatter;
 mod commands;
 mod compaction;
@@ -508,6 +509,8 @@ pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
         app.asked.lock().unwrap().remove(&(s, op));
         app.costs.lock().unwrap().remove(&(s, op));
     }
+    app.drop_requests(op, None).await;
+    app.attention_changed();
     Ok(())
 }
 
@@ -562,6 +565,10 @@ pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     app.inbox.lock().unwrap().remove(&(ship, op));  // stopped on purpose: nothing waits for her
     app.wanted.lock().unwrap().remove(&(ship, op));
     app.given.lock().unwrap().remove(&(ship, op));
+    app.drop_requests(op, Some(ship)).await;
+    // No process whose end would say it: her question outlived a pause.
+    if pid.is_none() && app.states.lock().unwrap().contains_key(&(ship, op)) { app.state(ship, op, "docked", ""); }
+    app.answered((ship, op));  // nor does she wait for the Admiral any more
     let name = app.db.lock().await.ship(ship).map_err(err)?.map(|s| s.name).unwrap_or_default();
     app.post(op, "system", "text", &format!("⚓ {name} recalled to port by {by}.")).await;
     Ok(Json(json!({"ok": pid.is_some()})))
@@ -577,17 +584,54 @@ async fn ws(State(app): S, up: WebSocketUpgrade) -> impl IntoResponse {
     })
 }
 
-async fn serve() -> anyhow::Result<()> {
-    // First of all: when another daemon runs, stop here, before the database it works on is touched.
-    let listener = tokio::net::TcpListener::bind(addr()).await?;
-    let home = std::env::var("ADMIRALTY_WORKDIR").unwrap_or_else(|_| std::env::var("HOME").unwrap());
-    let data = std::env::var("ADMIRALTY_DB").unwrap_or_else(|_| {
-        let d = format!("{}/.local/share/admiralty", std::env::var("HOME").unwrap());
-        let _ = std::fs::create_dir_all(&d);
-        format!("{d}/admiralty.db")
-    });
-    let ui = std::env::var("ADMIRALTY_UI").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/ui").into());
-    let db = Db::open(&data)?;
+/// The office asks for a model of the Admiral's own for every ship: none is the usual answer, not an error
+/// for the browser to report.
+async fn absent_model(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    use axum::{http::StatusCode, response::IntoResponse};
+    let path = req.uri().path();
+    let model = path.starts_with("/models/") && path.ends_with(".glb");
+    let response = next.run(req).await;
+    if model && response.status() == StatusCode::NOT_FOUND { StatusCode::NO_CONTENT.into_response() } else { response }
+}
+
+/// Only our own pages may frame ours: another site must not lay its own over the permission buttons.
+fn no_framing<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> {
+    use axum::http::{header, HeaderValue};
+    use tower_http::set_header::SetResponseHeaderLayer;
+    router
+        // Appended: a picture served with its own sandbox policy keeps it, and the browser applies both.
+        .layer(SetResponseHeaderLayer::appending(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("frame-ancestors 'self'")))
+        .layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn a_missing_model_is_empty_not_an_error() {
+        let router: Router = Router::new().layer(axum::middleware::from_fn(absent_model));
+        let status = |path: &str| router.clone().oneshot(axum::http::Request::get(path).body(axum::body::Body::empty()).unwrap());
+        assert_eq!(status("/models/yamato.glb").await.unwrap().status(), 204);
+        assert_eq!(status("/office/missing.js").await.unwrap().status(), 404);
+    }
+
+    #[tokio::test]
+    async fn framing_policy_keeps_the_handlers_own_policy() {
+        use axum::http::header::{CONTENT_SECURITY_POLICY as CSP, X_FRAME_OPTIONS};
+        let sandbox = "default-src 'none'; sandbox";
+        let router: Router = no_framing(Router::new().route("/", get(move || async move { ([(CSP, sandbox)], "picture") })));
+        let r = router.oneshot(axum::http::Request::new(axum::body::Body::empty())).await.unwrap();
+        let csp: Vec<_> = r.headers().get_all(CSP).iter().collect();
+        assert_eq!(csp, [sandbox, "frame-ancestors 'self'"]);
+        assert_eq!(r.headers()[X_FRAME_OPTIONS], "SAMEORIGIN");
+    }
+}
+
+/// The daemon's state over the database at `data`.
+fn open_app(data: &str, home: String) -> anyhow::Result<Arc<App>> {
+    let db = Db::open(data)?;
     // Requests left unanswered by an earlier run: their ships are gone, their buttons must not answer new ones.
     db.expire_permissions()?;
     let paused = db.pause()?.and_then(|b| serde_json::from_str(&b).map_err(|e| eprintln!("the saved pause cannot be read: {e}")).ok());
@@ -599,11 +643,26 @@ async fn serve() -> anyhow::Result<()> {
         costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
         files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), set_efforts: Default::default(), thinks: Default::default(), home,
     });
+    Ok(app)
+}
+
+async fn serve() -> anyhow::Result<()> {
+    // First of all: when another daemon runs, stop here, before the database it works on is touched.
+    let listener = tokio::net::TcpListener::bind(addr()).await?;
+    let home = std::env::var("ADMIRALTY_WORKDIR").unwrap_or_else(|_| std::env::var("HOME").unwrap());
+    let data = std::env::var("ADMIRALTY_DB").unwrap_or_else(|_| {
+        let d = format!("{}/.local/share/admiralty", std::env::var("HOME").unwrap());
+        let _ = std::fs::create_dir_all(&d);
+        format!("{d}/admiralty.db")
+    });
+    let ui = std::env::var("ADMIRALTY_UI").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/ui").into());
+    let app = open_app(&data, home)?;
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))
         .route("/api/usage/refresh", post(refresh_usage))
+        .route("/api/attention", get(attention::attention))
         .route("/api/commands", get(command_list))
         .route("/api/operations", post(new_operation))
         .route("/api/operations/{id}/messages", get(messages).post(say))
@@ -626,8 +685,9 @@ async fn serve() -> anyhow::Result<()> {
             .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
                 axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store")))
             .service(ServeDir::new(ui)))
-        .layer(axum::middleware::from_fn_with_state(app.clone(), guard::guard))
-        .with_state(app);
+        .layer(axum::middleware::from_fn(absent_model))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), guard::guard));
+    let router = no_framing(router).with_state(app);
     println!("Admiralty listening on {} (local: http://{})", addr(), local_addr());
     axum::serve(listener, router).await?;
     Ok(())
