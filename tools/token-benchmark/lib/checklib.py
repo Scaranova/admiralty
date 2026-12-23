@@ -62,7 +62,8 @@ def hidden(run):
 
 def scored(run, names: list[str] | None = None):
     """The hidden tests, and how many of them (or of these) pass."""
-    results = {name: ok for name, ok, _ in (checks := list(hidden(run)))}
+    checks = list(hidden(run))
+    results = {name: ok for name, ok, _ in checks}
     counted = ["hidden: " + n for n in names] if names else list(results)
     yield from checks
     yield "(info) score", True, f"{sum(results.get(n, False) for n in counted)}/{len(counted)}"
