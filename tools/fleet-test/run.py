@@ -442,6 +442,8 @@ def night_watch_calls_only_for_reports(f):
     assert say("Nagato", "@Admiral before the watch") == [None], "no night watch: as before"
     f.order("/night-watch")
     f.idle()
+    assert say("Nagato", "@Admiral the plan is not written yet") == [True], "no plan yet: the flagship calls as usual"
+    assert say("Mutsu", "@Admiral no plan, from a ship") == [False], "no plan yet: only a flagship calls"
     f.tell("Nagato", "night_watch_plan", {"steps": [{"text": "Build it", "state": "in progress"}, {"text": "Merge it"}]})
     assert say("Nagato", "@Admiral the plan is set") == [False], "an ordinary @Admiral does not call"
     assert say("Mutsu", "@Admiral from a ship") == [False], "only a flagship calls"
