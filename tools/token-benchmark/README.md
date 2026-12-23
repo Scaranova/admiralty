@@ -20,7 +20,8 @@ efficiency council's changes (`after`): tokens, API-equivalent cost, time, and w
     python3 tests/test_harness.py                  all sides end to end with a fake claude, through the real daemon (1 min)
     python3 tests/test_real_cli.py                 the installed claude against a local stand-in for the API; no token (5 s)
 
-The pilot is `suite --cases 1,2 --sides plain,before,after`, six runs. `after` has no commit in `builds.json` yet: it is set once the build has passed its review.
+The pilot is `suite --cases 1,2 --sides plain,before,after`, six runs. `after` is pinned in `builds.json` by commit, with its switches
+(`docs/efficiency-switches.md` at that commit); each process's record lists those it was given (`switch_env`).
 
 Python 3.12, Linux 6.12 or later (Landlock), standard library. Everything a run makes is under `~/.local/share/tb` (`TB_ROOT`): `results/`
 (kept: `run.json`, `calls.jsonl`, each process's input and output, the patch, the instance's database) and `work/` (the copies, can be
@@ -138,6 +139,9 @@ the checks decide.
 shim replaces the value in both, so prompts, tools and behaviour stay as they are, and ships still believe they chose. What
 remains different under the pin: the operation's name is still made by Haiku; the switch lines stay in the ships' context; and changing
 model no longer throws the prompt cache away, which favours the builds.
+
+**Named, not called.** With `ADMIRALTY_NAMED_NO_START` (in `after`), a message that names a ship without calling her also goes to the
+flagship, who takes an extra turn. That is a real cost of `after` and is counted.
 
 **The usage probe** Admiralty makes at each start is overhead of the instance: reported apart, not in the totals.
 
