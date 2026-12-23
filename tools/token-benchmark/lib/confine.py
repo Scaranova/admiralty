@@ -26,7 +26,7 @@ CONNECT_TCP, SCOPE_SIGNAL = 1 << 1, 1 << 1
 DEVICES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/tty", "/dev/ptmx", "/dev/pts")
 
 # Per architecture: its number for the kernel, and its system calls socket and io_uring_setup.
-MACHINES = {"x86_64": (0xC000003E, 41, 425), "aarch64": (0xC00000B7, 198, 425)}
+MACHINES = {"x86_64": (0xC000003E, 41, 425, 53), "aarch64": (0xC00000B7, 198, 425, 199)}
 AF_UNIX, EPERM, ENOSYS = 1, 1, 38
 
 _libc = ctypes.CDLL(None, use_errno=True)
@@ -60,14 +60,18 @@ class _Program(ctypes.Structure):
 
 
 def _close_unix_sockets() -> None:
-    """No new Unix socket; pairs (socketpair) still work, they lead nowhere else. io_uring could open one unseen by the
+    """No new Unix socket. Pairs (socketpair) work only as streams or sequenced packets, which cannot send anywhere else: a
+    datagram (or raw) one could still send to a named socket. io_uring could open one unseen by the
     filter, so it looks absent, which programs expect. Calls in another machine's numbering are refused."""
-    machine, socket, uring = MACHINES[platform.machine()]
-    load, equal, above, give = 0x20, 0x15, 0x35, 0x06
+    machine, socket, uring, socketpair = MACHINES[platform.machine()]
+    load, mask, equal, above, give = 0x20, 0x54, 0x15, 0x35, 0x06
     refuse = 0x00050000
     steps = [(load, 0, 0, 4), (equal, 1, 0, machine), (give, 0, 0, refuse | EPERM),
              (load, 0, 0, 0), (above, 0, 1, 0x40000000), (give, 0, 0, refuse | EPERM),
              (equal, 0, 1, uring), (give, 0, 0, refuse | ENOSYS),
+             # socketpair: the type without its flags, 1 stream and 5 sequenced packets pass.
+             (equal, 0, 6, socketpair), (load, 0, 0, 24), (mask, 0, 0, 0xF), (equal, 2, 0, 1), (equal, 1, 0, 5),
+             (give, 0, 0, refuse | EPERM), (give, 0, 0, 0x7FFF0000),
              (equal, 0, 3, socket), (load, 0, 0, 16), (equal, 0, 1, AF_UNIX), (give, 0, 0, refuse | EPERM),
              (give, 0, 0, 0x7FFF0000)]
     program = _Program(len(steps), b"".join(struct.pack("HBBI", *step) for step in steps))

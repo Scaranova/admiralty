@@ -540,6 +540,18 @@ class Counting(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, socket.socket(socket.AF_UNIX) as server:
             server.bind(f"{folder}/s")
             server.listen()
+            pairs = """import socket as s
+for t in (s.SOCK_STREAM, s.SOCK_STREAM | s.SOCK_NONBLOCK | s.SOCK_CLOEXEC, s.SOCK_SEQPACKET):
+    a, b = s.socketpair(s.AF_UNIX, t); a.send(b"x"); assert b.recv(1) == b"x", t
+for t in (s.SOCK_DGRAM, s.SOCK_DGRAM | s.SOCK_CLOEXEC, s.SOCK_RAW):
+    try:
+        s.socketpair(s.AF_UNIX, t)
+    except PermissionError:
+        continue
+    raise SystemExit(f"datagram pair {t}")
+"""
+            done = subprocess.run([sys.executable, "-I", str(HERE.parent / "lib/confine.py"), folder, "--", sys.executable, "-c", pairs], capture_output=True, text=True)
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
             code = f"import socket; socket.socketpair(); socket.socket(); print('so far', flush=True); socket.socket(socket.AF_UNIX).connect({folder + '/s'!r})"
             self.assertEqual(subprocess.run([sys.executable, "-c", code]).returncode, 0)
             done = subprocess.run([sys.executable, "-I", str(HERE.parent / "lib/confine.py"), folder, "--", sys.executable, "-c", code], capture_output=True, text=True)
