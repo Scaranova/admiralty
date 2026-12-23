@@ -17,8 +17,18 @@ pub const ONE_CALL_VERDICT: &str = "ADMIRALTY_ONE_CALL_VERDICT";
 /// A ship at work on an order is compacted when it ends rather than in the middle (agent.rs, auto_compact).
 pub const COMPACT_ON_ORDER_END: &str = "ADMIRALTY_COMPACT_ON_ORDER_END";
 
+/// Compaction when re-reading what a conversation grew by has cost as much as one (compaction.rs). Takes over from
+/// COMPACT_ON_ORDER_END.
+pub const COMPACT_BY_DEBT: &str = "ADMIRALTY_COMPACT_BY_DEBT";
+
+/// A compaction that no one waits behind is left for the end of her cache's life, and dropped if she is called before.
+pub const COMPACT_AT_EXPIRY: &str = "ADMIRALTY_COMPACT_AT_EXPIRY";
+
 /// Ships' conversations are cached for five minutes instead of an hour.
 pub const CACHE_5M: &str = "ADMIRALTY_CACHE_5M";
+
+/// An hour for the flagship of the operation, five minutes for the others. Takes over from CACHE_5M.
+pub const CACHE_BY_ROLE: &str = "ADMIRALTY_CACHE_BY_ROLE";
 
 pub fn on(name: &str) -> bool { is_on(std::env::var(name).ok().as_deref()) }
 

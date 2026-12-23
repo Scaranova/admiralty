@@ -45,6 +45,7 @@ def hub(tool, body):
 
 # What a supervisor writes at each request put to her, in turn; {id} is its number.
 verdicts = json.loads(os.environ.get("FAKE_VERDICTS", "[]"))
+context = 0
 
 def shell_ends():
     """As Claude Code does when a shell in the background ends: a turn that no message began."""
@@ -60,7 +61,7 @@ for line in sys.stdin:
     if text.startswith("/"):
         if text == "/compact":
             time.sleep(0.2)
-            out(type="system", subtype="compact_boundary", compact_metadata={"trigger": "manual"})
+            out(type="system", subtype="compact_boundary", compact_metadata={"trigger": "manual", "pre_tokens": context, "duration_ms": 200})
             spend(5)
         out(type="assistant", message={"model": "<synthetic>", "content": [{"type": "text", "text": "done"}]})
         result(0, "done")
@@ -75,6 +76,7 @@ for line in sys.stdin:
         elif what == "later":
             threading.Timer(v, shell_ends).start()
         elif what == "context":
+            context = v
             out(type="assistant", message={"model": "fake", "usage": {"input_tokens": v}, "content": []})
         else:
             log(hub=what, answer=hub(what, v))

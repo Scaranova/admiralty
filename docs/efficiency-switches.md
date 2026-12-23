@@ -67,6 +67,51 @@ Today a ship is compacted after any turn that leaves her context 40,000 tokens a
 The end of an order is `complete_task`, hers or anyone's, or the Admiral closing it. Known risk: review findings that
 arrive after it find her with a summary only.
 
+## `ADMIRALTY_COMPACT_BY_DEBT`: compact when it pays
+
+A compaction costs time and tokens; without it, everything said since the start is read again on every call. The switch
+(`src/compaction.rs`) weighs one against the other, and replaces the fixed 40,000 and `ADMIRALTY_COMPACT_ON_ORDER_END`.
+In fresh input tokens of the ship's model:
+
+- **Debt:** each call adds `r` × what her context has grown by since the last compaction. `r` is the price of reading from
+  the cache: 0.05 on Opus and Sonnet, 0.025 on Fable, 0.1 on Haiku.
+- **Price:** `r` × her context, plus 17,000 for writing the summary, plus what the next call writes to the cache (12,000
+  until one was seen), times 2 on the one-hour cache or 1.25 on the five-minute one.
+
+At the end of a turn:
+
+| | compacted from |
+|---|---|
+| nobody waits for her | debt = the price, and 10,000 of growth |
+| mail is queued, or she has an open order | debt = 2 × the price (`ADMIRALTY_COMPACT_BUSY_FACTOR`) |
+| whoever waits | debt = 3 × the price, or 200,000 of growth |
+
+An operation that is done is never compacted. The rule knows the calls made, not those to come: it can still compact just
+before the work ends. The factor 2 is a judgment, not a measured optimum: in the benchmark a compaction at 56,000 tokens
+took 23 to 26 s and needed 14 to 15 further calls to pay for itself.
+
+## `ADMIRALTY_COMPACT_AT_EXPIRY`: compact an idle ship when her cache runs out
+
+A compaction that is due while nobody waits for her is not done at once, but at 80 % of the cache's life (48 or 4
+minutes), when no turn has begun since and it makes her next message cheaper by a margin. Called earlier, she still has
+all her context, and a ship never called again costs nothing. With `ADMIRALTY_COMPACT_BY_DEBT`, a ship with an open order
+who stays idle that long is compacted at the simple price too. Alone, it applies to the usual threshold of 40,000. Not for
+the operation's flagship while her cache lasts an hour: she is compacted as without it.
+
+`ADMIRALTY_COMPACT_EXPIRY_S` replaces the wait by so many seconds (for the tests).
+
+## The table `compactions`
+
+Written with or without a switch, one row per compaction: `why` (`threshold`, `due`, `forced`, `expiry`, `asked` by the
+Admiral, `claude` for Claude Code's own in the middle of a turn), the context `before` and `after` (at her next call; empty
+until then), `ms`, and `debt` and `price` as above. Their ratio says how ripe it was. Its cost is in `spending`.
+
+## `ADMIRALTY_CACHE_BY_ROLE`: an hour for the flagship, five minutes for the others
+
+The operation's flagship gets `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`, every other ship `5m`; it replaces `ADMIRALTY_CACHE_5M`.
+Cheapest of four choices in a replay of past sessions (88.3 USD; 5 minutes for all 91.4, an hour for all 103.4), which had
+run on the one-hour cache, and only if permission requests cost the flagship no turns.
+
 ## `ADMIRALTY_CACHE_5M`: a five-minute prompt cache
 
 Ships' processes get `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`. It is documented (code.claude.com/docs/en/prompt-caching and

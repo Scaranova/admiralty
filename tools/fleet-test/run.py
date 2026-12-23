@@ -6,6 +6,19 @@ import concurrent.futures, http.client, json, os, shutil, socket, sqlite3, subpr
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.environ.get("ADMIRALTY_BIN") or os.path.join(HERE, "../../target/debug/admiralty")
 WAIT = 8
+PORTS, PORTS_LOCK = set(), threading.Lock()
+
+
+def port():
+    """A free one that no other test of this run was given: it stays free only until its daemon listens."""
+    with PORTS_LOCK:
+        while True:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                p = s.getsockname()[1]
+            if p not in PORTS:
+                PORTS.add(p)
+                return p
 
 
 class Fleet:
@@ -17,9 +30,7 @@ class Fleet:
         open(self.log, "w").close()
         self.git("init", "-q", "-b", "main", self.repo, cwd=self.dir)
         self.commit("start")
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            self.addr = "127.0.0.1:%d" % s.getsockname()[1]
+        self.addr = f"127.0.0.1:{port()}"
         self.env = {"PATH": f"{self.dir}/bin:/usr/bin:/bin", "HOME": self.dir, "ADMIRALTY_ADDR": self.addr, "ADMIRALTY_DB": self.db,
                     "ADMIRALTY_WORKDIR": self.repo, "FAKE_LOG": self.log,
                     # Not the desktop's: it would show every notification of every test.
@@ -33,6 +44,7 @@ class Fleet:
     def start(self):
         self.p = subprocess.Popen([BIN, "serve"], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.until(lambda: self.api("snapshot"))
+        assert self.p.poll() is None, "another daemon has this port"
 
     def stop(self):
         self.p.terminate()
@@ -393,9 +405,9 @@ def text_is_no_verdict_without_the_switch(f):
     assert f.entries("Mutsu", "answer")[-1]["allow"] is True
 
 
-def grow(f, tokens):
-    """@Mutsu's context at the end of a turn; how often she was compacted so far."""
-    f.order("@Mutsu work", ["context", tokens])
+def grow(f, tokens, calls=1):
+    """@Mutsu's context at the end of a turn of so many calls; how often she was compacted so far."""
+    f.order("@Mutsu work", *[["context", tokens]] * calls)
     f.idle()
     return f.got("Mutsu").count("/compact")
 
@@ -420,6 +432,56 @@ def compaction_waits_for_the_end_of_an_order(f):
     assert f.got("Mutsu").count("/compact") == 3
 
 
+def compactions(f):
+    return f.sql("SELECT why,before,after,ms FROM compactions ORDER BY id")
+
+
+def compaction_by_debt(f):
+    """At 50,000 tokens on the hour's cache a compaction costs 43,500, and each call adds 2,450 of debt."""
+    assert [grow(f, 1000), grow(f, 50000)] == [0, 0]  # past the usual threshold, but it has cost nothing yet
+    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu"})
+    assert [grow(f, 50000, 20), grow(f, 50000, 20)] == [0, 1]  # her order is waited for: at twice the price
+    assert compactions(f) == [("due", 50000, None, 200)]
+    debt, price = f.sql("SELECT debt,price FROM compactions")[0]
+    assert 2 * price <= debt < 3 * price and price == 43500, (debt, price)
+    assert grow(f, 12000) == 1 and compactions(f)[0][2] == 12000
+    f.tell("Mutsu", "complete_task", {"id": 1})
+    assert [grow(f, 61000, 5), grow(f, 61000, 12)] == [1, 2]  # nobody waits any more; the first call wrote nothing to the cache
+    assert [w for w, *_ in compactions(f)] == ["due", "due"]
+
+
+def compaction_waits_for_the_cache_to_expire(f):
+    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu"})
+    assert [grow(f, n) for n in (1000, 45000)] == [0, 1]  # her order is waited for: as before
+    f.tell("Mutsu", "complete_task", {"id": 1})
+    assert [grow(f, n) for n in (1000, 45000)] == [1, 1]
+    time.sleep(1.5)
+    assert grow(f, 46000) == 1  # a turn began: the wait starts again
+    time.sleep(2)
+    assert f.got("Mutsu").count("/compact") == 1
+    f.until(lambda: f.got("Mutsu").count("/compact") == 2)
+    f.idle()
+    assert [w for w, *_ in compactions(f)] == ["threshold", "expiry"], compactions(f)
+    # Not the flagship, whose cache lasts an hour.
+    f.order("@Nagato go", ["context", 1000])
+    f.idle()
+    f.order("@Nagato go", ["context", 45000])
+    f.idle()
+    assert f.got("Nagato").count("/compact") == 1
+
+
+def a_closed_operation_is_not_compacted(f):
+    f.tell("Nagato", "close_operation", {"summary": "done"})
+    assert [grow(f, 1000), grow(f, 250000)] == [0, 0]
+
+
+def compactions_are_written_down_as_shipped(f):
+    assert [grow(f, n) for n in (1000, 45000, 9000)] == [0, 1, 1]
+    f.api(f"operations/{f.op}/compact", {})
+    f.until(lambda: len(compactions(f)) == 3)  # hers, and one of each ship
+    assert ("threshold", 45000, 9000, 200) in compactions(f) and ("asked", 9000, None, 200) in compactions(f), compactions(f)
+
+
 def cache_is_as_shipped(f):
     assert f.entries("Nagato", "env") == [{}]
 
@@ -428,10 +490,21 @@ def cache_lasts_five_minutes(f):
     assert f.entries("Nagato", "env") == [{"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}]
 
 
-ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "CACHE_5M")}
+def cache_follows_the_role(f):
+    f.order("@Mutsu hello")
+    f.idle()
+    assert [f.entries(s, "env") for s in ("Nagato", "Mutsu")] == [[{"CLAUDE_CODE_PROMPT_CACHE_TTL": "1h"}], [{"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}]]
+
+
+ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "COMPACT_BY_DEBT", "COMPACT_AT_EXPIRY",
+                                       "CACHE_5M", "CACHE_BY_ROLE")}
 
 # Each test, with the switches its daemon runs with.
 TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE_5M": "1"}),
+         (cache_follows_the_role, {"ADMIRALTY_CACHE_BY_ROLE": "1"}),
+         (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1", "ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
+         (a_closed_operation_is_not_compacted, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compactions_are_written_down_as_shipped, {}),
+         (compaction_waits_for_the_cache_to_expire, {"ADMIRALTY_COMPACT_AT_EXPIRY": "1", "ADMIRALTY_COMPACT_EXPIRY_S": "3"}),
          (model_is_kept, ALL), (steps_are_reviewed_once, {**ALL, "FAKE_OFFICER_S": "2"}), (spending_is_recorded, ALL),
          (compaction_as_shipped, {}), (compaction_waits_for_the_end_of_an_order, {"ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
          (a_text_verdict_grants, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}),

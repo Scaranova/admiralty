@@ -104,6 +104,7 @@ pub fn command(app: Arc<App>, ship: Ship, op: i64, cmd: &str)
         if cmd == "/compact" {
             app.own_answers.lock().unwrap().entry((ship.id, op)).or_default().push_back(Own::Compaction);
             app.compacted.lock().unwrap().insert((ship.id, op));
+            app.meters.lock().unwrap().entry((ship.id, op)).or_default().compacted(false);
         }
         let line = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": cmd}]}});
         tx.send(line.to_string()).await?;
@@ -288,6 +289,7 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     let key = (ship.id, op);
     // The Admiral breaking in.
     let mid_turn = !app.busy.lock().unwrap().insert(key);
+    app.meters.lock().unwrap().entry(key).or_default().began = Some(std::time::Instant::now());
     let current = app.models.lock().unwrap().get(&key).cloned();
     // `ship` may come from a process started on another model: her own is in the database.
     let (own, mut work, mut thinking) = {
@@ -411,7 +413,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     cmd.env(crate::shells::MARK, crate::shells::mark(ship.id, op));
     // Passed on to her hub process, which proves with it that the call comes from a ship of this daemon.
     cmd.env(crate::guard::HUB_ENV, &app.hub_key);
-    if crate::switches::on(crate::switches::CACHE_5M) { cmd.env("CLAUDE_CODE_PROMPT_CACHE_TTL", "5m"); }
+    if let Some(life) = cache(operation.flagship == ship.id).0 { cmd.env("CLAUDE_CODE_PROMPT_CACHE_TTL", life); }
     cmd.current_dir(&dir)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let mut child = cmd.spawn()?;
@@ -468,10 +470,13 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             let idle = app.states.lock().unwrap().get(&(ship.id, op)).is_some_and(|s| s.0 == "standby");
             if idle { app.state(ship.id, op, "thinking", ""); }
             app.busy.lock().unwrap().insert((ship.id, op));
+            app.meters.lock().unwrap().entry((ship.id, op)).or_default().began = Some(std::time::Instant::now());
         }
-        // Claude Code compacted on its own, in the middle of a turn.
-        Some("system") if v["subtype"] == "compact_boundary" && v["compact_metadata"]["trigger"] == "auto" => {
-            app.compacted.lock().unwrap().insert((ship.id, op));
+        Some("system") if v["subtype"] == "compact_boundary" => {
+            let meta = &v["compact_metadata"];
+            // Claude Code's own, in the middle of a turn.
+            if meta["trigger"] == "auto" { app.compacted.lock().unwrap().insert((ship.id, op)); }
+            compaction_done(app, ship, op, meta).await;
         }
         // The answer to a /model line is Claude Code's, not hers.
         Some("assistant") if v["message"]["model"] == "<synthetic>" => {}
@@ -484,6 +489,12 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 let mut m = app.context.lock().unwrap();
                 let e = m.entry((ship.id, op)).or_insert((ctx, ctx));
                 e.1 = ctx;
+            }
+            if v["parent_tool_use_id"].is_null() {
+                let first = app.meters.lock().unwrap().entry((ship.id, op)).or_default().call(v["message"]["id"].as_str().unwrap_or(""), ctx,
+                    u["cache_creation_input_tokens"].as_u64().unwrap_or(0), v["message"]["model"].as_str().unwrap_or(""));
+                let row = if first { app.compaction_rows.lock().unwrap().remove(&(ship.id, op)) } else { None };
+                if let Some(id) = row { let _ = app.db.lock().await.compacted_to(id, ctx as i64); }
             }
             for c in v["message"]["content"].as_array().into_iter().flatten() {
                 match c["type"].as_str() {
@@ -584,13 +595,17 @@ pub fn activity(tool: &str, i: &Value) -> String {
 /// apart from one quiet line; the threshold is ADMIRALTY_COMPACT_TOKENS (growth, default 40000).
 /// With ADMIRALTY_COMPACT_ON_ORDER_END, a ship who has an open order goes on up to a hard cap, and is compacted when it
 /// is marked done, from a smaller growth on; one without any order on the board keeps the usual threshold.
+/// ADMIRALTY_COMPACT_BY_DEBT and ADMIRALTY_COMPACT_AT_EXPIRY: see compaction.rs.
 async fn auto_compact(app: &Arc<App>, ship: &Ship, op: i64) {
+    use crate::{compaction::{self, When}, switches};
+    let key = (ship.id, op);
     let tokens = |k: &str, default: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
     let mut limit = tokens("ADMIRALTY_COMPACT_TOKENS", 40_000);
     let ended = app.order_ended.lock().unwrap().remove(&(ship.id, op));
-    if crate::switches::on(crate::switches::COMPACT_ON_ORDER_END) {
-        let at_work = app.db.lock().await.tasks(op).unwrap_or_default().iter().any(|t| t["status"] == "open"
-            && t["assignee"].as_str().is_some_and(|a| a.trim_start_matches('@').eq_ignore_ascii_case(&ship.name)));
+    let (by_debt, mut at_expiry) = (switches::on(switches::COMPACT_BY_DEBT), switches::on(switches::COMPACT_AT_EXPIRY));
+    let at_work = (by_debt || at_expiry || switches::on(switches::COMPACT_ON_ORDER_END))
+        && !open_orders(&app.db.lock().await.tasks(op).unwrap_or_default(), ship).is_empty();
+    if switches::on(switches::COMPACT_ON_ORDER_END) {
         // Ended first: with another order waiting, this is still the moment between the two.
         if ended { limit = tokens("ADMIRALTY_COMPACT_MIN", 20_000); }
         else if at_work { limit = tokens("ADMIRALTY_COMPACT_CAP", 100_000).max(limit); }
@@ -599,10 +614,98 @@ async fn auto_compact(app: &Arc<App>, ship: &Ship, op: i64) {
         let m = app.context.lock().unwrap();
         m.get(&(ship.id, op)).map(|(base, last)| last.saturating_sub(*base)).unwrap_or(0)
     };
-    if grown < limit { return; }
+    if !by_debt && !at_expiry {
+        if grown >= limit { compact_now(app, ship, op, grown, "threshold").await; }
+        return;
+    }
+    let Some(o) = app.db.lock().await.operation(op).ok().flatten().filter(|o| o.status != "done") else { return };
+    let (_, life) = cache(o.flagship == ship.id);
+    // A flagship on the one-hour cache is compacted as without this switch.
+    at_expiry &= !(o.flagship == ship.id && life == compaction::Cache::Hour);
+    let waited_for = at_work || app.inbox.lock().unwrap().contains_key(&key);
+    let (reading, began) = reading(app, ship, op, life);
+    let when = if by_debt {
+        let factor = std::env::var("ADMIRALTY_COMPACT_BUSY_FACTOR").ok().and_then(|v| v.parse().ok()).unwrap_or(2.0);
+        compaction::decide(reading, waited_for, factor, at_expiry)
+    } else if grown < limit { When::No } else if at_expiry && !waited_for { When::Later } else { When::Now("threshold") };
+    match when {
+        When::No => {}
+        When::Now(why) => compact_now(app, ship, op, if by_debt { reading.growth } else { grown }, why).await,
+        When::Later => {
+            let (app, ship) = (app.clone(), ship.clone());
+            // Seconds, for the tests; else 80 % of the cache's life.
+            let wait = std::env::var("ADMIRALTY_COMPACT_EXPIRY_S").ok().and_then(|v| v.parse().ok()).map_or(life.life().mul_f64(0.8), std::time::Duration::from_secs_f64);
+            tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
+                compact_idle(&app, &ship, op, began, life).await;
+            });
+        }
+    }
+}
+
+/// Her cache is about to expire: compacted if no turn began since, she is still there, and it is worth her next message.
+async fn compact_idle(app: &Arc<App>, ship: &Ship, op: i64, began: Option<std::time::Instant>, life: crate::compaction::Cache) {
+    let key = (ship.id, op);
+    let (now, last) = reading(app, ship, op, life);
+    if last != began || !crate::compaction::pays_at_expiry(now, &model_of(app, ship, op), life) || app.paused_at().is_some() { return; }
+    if !app.procs.lock().await.get(&key).is_some_and(|tx| !tx.is_closed()) { return; }
+    if !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.status != "done") { return; }
+    // Again: a message may have come while the database was asked.
+    if app.busy.lock().unwrap().contains(&key) { return; }
+    compact_now(app, ship, op, now.growth, "expiry").await;
+}
+
+async fn compact_now(app: &Arc<App>, ship: &Ship, op: i64, grown: u64, why: &'static str) {
     app.context.lock().unwrap().remove(&(ship.id, op));
     app.post(op, "system", "text", &format!("🗜 @{}'s context compacted ({}k tokens of history summarised).", ship.name, grown / 1000)).await;
-    let _ = command(app.clone(), ship.clone(), op, "/compact").await;
+    let _ = compact(app, ship, op, why).await;
+}
+
+/// /compact; `why` is written down with it.
+pub async fn compact(app: &Arc<App>, ship: &Ship, op: i64, why: &'static str) -> anyhow::Result<()> {
+    let life = cache(app.db.lock().await.operation(op)?.is_some_and(|o| o.flagship == ship.id)).1;
+    let judged = reading(app, ship, op, life).0;
+    app.compacting.lock().unwrap().insert((ship.id, op), (why, judged));
+    command(app.clone(), ship.clone(), op, "/compact").await
+}
+
+/// A compaction has ended: what it was judged by, its size and its time go to the table `compactions`.
+async fn compaction_done(app: &App, ship: &Ship, op: i64, meta: &Value) {
+    let key = (ship.id, op);
+    let life = cache(app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == ship.id)).1;
+    let ordered = if meta["trigger"] == "auto" { None } else { app.compacting.lock().unwrap().remove(&key) };
+    let (why, r) = ordered.unwrap_or_else(|| ("claude", reading(app, ship, op, life).0));
+    app.meters.lock().unwrap().entry(key).or_default().compacted(true);
+    let before = meta["pre_tokens"].as_u64().unwrap_or(r.context);
+    let row = app.db.lock().await.add_compaction(crate::now(), ship.id, op, &model_of(app, ship, op), why, before as i64,
+        meta["duration_ms"].as_i64().unwrap_or(0), r.debt, r.price);
+    match row {
+        Ok(id) => { app.compaction_rows.lock().unwrap().insert(key, id); }
+        Err(e) => eprintln!("compaction not recorded: {e}"),
+    }
+}
+
+fn model_of(app: &App, ship: &Ship, op: i64) -> String { app.models.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or(ship.model.clone()) }
+
+/// Her meter now, and when her last turn began.
+fn reading(app: &App, ship: &Ship, op: i64, life: crate::compaction::Cache) -> (crate::compaction::Reading, Option<std::time::Instant>) {
+    let m = app.meters.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
+    (m.reading(&model_of(app, ship, op), life), m.began)
+}
+
+/// How long a ship's conversation stays in the cache: what her process is told, if anything, and what it comes to.
+fn cache(flagship: bool) -> (Option<&'static str>, crate::compaction::Cache) {
+    use crate::switches::{on, CACHE_5M, CACHE_BY_ROLE};
+    let inherited = std::env::var("CLAUDE_CODE_PROMPT_CACHE_TTL").is_ok_and(|v| v == "5m");
+    // Claude Code obeys it before anything else.
+    let forced = std::env::var("FORCE_PROMPT_CACHING_5M").is_ok_and(|v| !["", "0", "false"].contains(&v.as_str()));
+    cache_life(on(CACHE_BY_ROLE), on(CACHE_5M), inherited, forced, flagship)
+}
+
+fn cache_life(by_role: bool, five: bool, inherited: bool, forced: bool, flagship: bool) -> (Option<&'static str>, crate::compaction::Cache) {
+    use crate::compaction::Cache::{FiveMinutes, Hour};
+    let told = if by_role { Some(if flagship { "1h" } else { "5m" }) } else if five { Some("5m") } else { None };
+    (told, if forced || told.map_or(inherited, |t| t == "5m") { FiveMinutes } else { Hour })
 }
 
 /// Short channel name from the first order (one cheap one-shot call).
@@ -693,6 +796,22 @@ mod tests {
         lasting(&mut given, v(&["high"]), true, ships);
         lasting(&mut given, vec![], false, both);
         assert_eq!(given, None);
+    }
+
+    #[test]
+    fn the_cache_lasts_as_long_as_the_switches_say() {
+        use super::cache_life;
+        use crate::compaction::Cache::{FiveMinutes, Hour};
+        for flagship in [true, false] {
+            assert_eq!(cache_life(false, false, false, false, flagship), (None, Hour));
+            assert_eq!(cache_life(false, false, true, false, flagship), (None, FiveMinutes)); // the daemon's own environment
+            assert_eq!(cache_life(false, true, false, false, flagship), (Some("5m"), FiveMinutes));
+        }
+        for five in [true, false] {
+            assert_eq!(cache_life(true, five, true, false, true), (Some("1h"), Hour));
+            assert_eq!(cache_life(true, five, false, false, false), (Some("5m"), FiveMinutes));
+        }
+        assert_eq!(cache_life(true, false, false, true, true), (Some("1h"), FiveMinutes));
     }
 
     #[test]

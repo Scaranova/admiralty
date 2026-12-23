@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS spending(id INTEGER PRIMARY KEY, at INTEGER, ship INT
   model TEXT, input INTEGER, cache_write INTEGER, cache_read INTEGER, output INTEGER, usd REAL, calls INTEGER, ms INTEGER);
 CREATE TABLE IF NOT EXISTS session_totals(session TEXT, model TEXT, input INTEGER, cache_write INTEGER, cache_read INTEGER,
   output INTEGER, usd REAL, PRIMARY KEY(session, model));
+CREATE TABLE IF NOT EXISTS compactions(id INTEGER PRIMARY KEY, at INTEGER, ship INTEGER, op INTEGER, model TEXT, why TEXT,
+  before INTEGER, after INTEGER, ms INTEGER, debt REAL, price REAL);
 ";
 
 // The fleet: real WWII Imperial Japanese Navy ships, in the roles they held.
@@ -374,6 +376,19 @@ impl Db {
         Ok(())
     }
 
+    /// A compaction that has ended; the context `after` it is known at the ship's next call (compacted_to). Kept like
+    /// `spending`. `ms`: how long it took.
+    pub fn add_compaction(&self, at: i64, ship: i64, op: i64, model: &str, why: &str, before: i64, ms: i64, debt: f64, price: f64) -> Result<i64> {
+        self.0.execute("INSERT INTO compactions(at,ship,op,model,why,before,ms,debt,price) VALUES(?,?,?,?,?,?,?,?,?)",
+                       params![at, ship, op, model, why, before, ms, debt, price])?;
+        Ok(self.0.last_insert_rowid())
+    }
+
+    pub fn compacted_to(&self, id: i64, after: i64) -> Result<()> {
+        self.0.execute("UPDATE compactions SET after=? WHERE id=?", params![after, id])?;
+        Ok(())
+    }
+
     /// What a finished turn spent, one row per model (see tokens.rs for the kinds). Claude Code reports running totals of
     /// the session, which go on across a restart: the difference with the last total is written. Kept when an operation
     /// is cleared or deleted: it is a measure, not a conversation.
@@ -469,6 +484,17 @@ mod tests {
         // One-shots have no session: each total is its own.
         for _ in 0..2 { db.add_spending(&turn("", false, &[("haiku", 7, 0, 0.02)])).unwrap(); }
         assert_eq!(rows(&db)[4..], [t("haiku", 7, 0, 0.02, 2), t("haiku", 7, 0, 0.02, 2)]);
+    }
+
+    #[test]
+    fn a_compaction_is_written_down_and_completed_by_the_next_call() {
+        let db = Db::open(":memory:").unwrap();
+        let id = db.add_compaction(5, 3, 1, "opus", "due", 56_000, 23_000, 70_000.0, 34_800.0).unwrap();
+        db.add_compaction(6, 4, 1, "opus", "asked", 9_000, 100, 0.0, 41_000.0).unwrap();
+        db.compacted_to(id, 16_000).unwrap();
+        let rows: Vec<(String, i64, Option<i64>)> = db.0.prepare("SELECT why,before,after FROM compactions").unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(Result::unwrap).collect();
+        assert_eq!(rows, [("due".into(), 56_000, Some(16_000)), ("asked".into(), 9_000, None)]);
     }
 
     #[test]

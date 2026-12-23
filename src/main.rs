@@ -9,6 +9,7 @@
 mod agent;
 mod chatter;
 mod commands;
+mod compaction;
 mod context;
 mod db;
 mod files;
@@ -83,6 +84,11 @@ pub struct App {
     pub asides: std::sync::Mutex<std::collections::HashSet<i64>>,
     /// Per ship and operation: (context tokens at the first turn, at the last turn).
     pub context: std::sync::Mutex<HashMap<Key, (u64, u64)>>,
+    /// The same for the rules of compaction.rs, and what each compaction under way was judged by.
+    pub meters: std::sync::Mutex<HashMap<Key, compaction::Meter>>,
+    pub compacting: std::sync::Mutex<HashMap<Key, (&'static str, compaction::Reading)>>,
+    /// Each ship's last compaction in the database, until her next call shows what it left.
+    pub compaction_rows: std::sync::Mutex<HashMap<Key, i64>>,
     /// The Admiral's plan usage, as the last claude process reported it: {info, at}.
     pub usage: std::sync::Mutex<Value>,
     /// Set while the fleet is paused, and kept in the database.
@@ -497,6 +503,7 @@ pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
         app.inbox.lock().unwrap().remove(&(s, op));  // stopped on purpose: nothing waits for her
         app.wanted.lock().unwrap().remove(&(s, op));
         app.given.lock().unwrap().remove(&(s, op));
+        app.meters.lock().unwrap().remove(&(s, op));
         app.states.lock().unwrap().remove(&(s, op));
         app.asked.lock().unwrap().remove(&(s, op));
         app.costs.lock().unwrap().remove(&(s, op));
@@ -538,7 +545,7 @@ pub async fn compact_operation(app: &Arc<App>, op: i64) -> anyhow::Result<bool> 
     if ships.is_empty() { return Ok(false); }
     let names: Vec<String> = ships.iter().map(|s| s.name.clone()).collect();
     app.post(op, "system", "text", &format!("🗜 Compacting the context of {}.", names.join(", "))).await;
-    for s in ships { agent::command(app.clone(), s, op, "/compact").await?; }
+    for s in ships { agent::compact(app, &s, op, "asked").await?; }
     Ok(true)
 }
 
@@ -589,7 +596,7 @@ async fn serve() -> anyhow::Result<()> {
         paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
-        costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
+        costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
         files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), set_efforts: Default::default(), thinks: Default::default(), home,
     });
     tokio::spawn(probe_usage(app.clone()));
