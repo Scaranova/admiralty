@@ -112,7 +112,7 @@ a web UI, and an optional desktop window.
   share of the 5-hour window left, and its pace ("holds until the reset" or "empty at 16:40").
 - Operations plan, beside the plan usage: it appears when you use `/night-watch`. The flagship writes the main steps and updates
   them; each shows its operation (click to open it) and its state, with the progress of the whole. It stays until you
-  dismiss it, and the next `/night-watch` replaces it. While it holds, only a step's report or the final report calls him: the rest stays in its channel, without badge, sound or notification.
+  dismiss it, and the next `/night-watch` replaces it. While it holds, only a step's report or the final report calls him: the rest stays in its channel, without badge, sound or notification. A plan that ends with a blocked step stays quiet until you write.
 - Ships see the same plan usage, so you can tell the flagship to stay under a given share.
 - Token economy: ships load only the fleet hub MCP server; each keeps one session per operation (prompt cache);
   long histories are compacted automatically; cheap models for cheap roles. Messages between ships are not limited: they

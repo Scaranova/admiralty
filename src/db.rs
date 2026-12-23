@@ -373,8 +373,7 @@ impl Db {
 
     pub fn add_message(&self, op: i64, author: &str, kind: &str, body: &str, at: i64, thread: i64) -> Result<Message> {
         // Decided once, here, and kept with the message: a night watch may hold back its call to the Admiral.
-        let from = author.parse::<i64>().ok().and_then(|id| self.ship(id).ok().flatten());
-        let calls = crate::night_watch::judge(self, op, from.as_ref(), kind, body)?;
+        let calls = crate::night_watch::judge(self, op, author, kind, body)?;
         self.0.execute("INSERT INTO messages(op,author,kind,body,at,thread,calls) VALUES(?,?,?,?,?,?,?)",
                        params![op, author, kind, body, at, thread, calls.map(i64::from)])?;
         Ok(Message { id: self.0.last_insert_rowid(), op, author: author.into(), kind: kind.into(),
