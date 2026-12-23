@@ -111,9 +111,14 @@ first three stop the run at once. Invalid runs are listed with their reason and 
 `claude -p /usage`, which asks the account and no model (checked against the stand-in API, and once with the real login: no turn, no
 cost). When it cannot be read nothing starts, unless `--window-checked` says that a person looked. A run that meets a plan or rate
 limit, even a single request refused with status 429, is invalid, and the suite stops there and prints how to go on. The same command
-again does only the runs without a result: a valid run that finished, passed or not, with the same case, fixture and scoring files, commit and
-switches, model, effort, table and version of `claude`. The others are done again and their records stay. A run stopped by its own time or spend
-limit is also done again, and keeps counting as a failure.
+again does only the runs without a result, with the same case, fixture and scoring files, commit and switches, model, effort, table and version of
+`claude`. The others are done again and their records stay.
+
+**Runs that do not finish.** A valid run stopped by its own time or spend limit is a result, a real hang included: failed, not done again, and its
+cost and time at the stop count in the medians, the pairs and the USD per passed run, as lower bounds. One whose mechanism was not met is in no
+median and has a row of its own. After a run that ended by an `error` the suite stops, and does not go on until a person has read the reason in
+`run.json` and recorded a ruling there: a fault of the rig or the API goes into the `invalid` list (done again), a fault of the build or the ship is
+`"ruling": "failed"` (kept, not done again).
 
 Comparisons use tokens and API-equivalent cost, never the share of the plan. A share that is quoted is "measured under the doubled usage
 valid until 3 January".
@@ -125,7 +130,7 @@ it, add the reason to `invalid` in its `run.json`: the folder is kept, the repor
 command does the run again.
 
 **Every run leaves `run.json`**, from its first second on, also when the harness is killed: that one counts as invalid, with what it had
-spent. A check that cannot be made is a failed check. A session or daemon that dies has failed its run; a fault of the harness says
+spent. A check that cannot be made is a failed check. A session or daemon that dies ends its run by an `error`; a fault of the harness says
 nothing about the side, so it is invalid and stops the suite. A run in which Admiralty's own message limit held the ships back has the
 status `message limit`: it counts as not passed and is in no median.
 
@@ -168,7 +173,7 @@ fewer than three. A gain of 2 to 4 % will not show on the total of three runs: l
 no order open. All that for 8 seconds. An order nobody works on any more is given 60 seconds, then the turn ends and the report says so;
 the checks decide.
 
-**Limits** per case in `case.json`, the same for all sides: minutes and dollars. A run that hits one, or gets an API error, has failed.
+**Limits** per case in `case.json`, the same for all sides: minutes and dollars. A run that hits one has failed. An API error waits for a ruling (above).
 
 **The pin.** An order's effort makes Admiralty start a ship with another `--model`, or send `/model` and `/effort` into her session. The
 shim replaces the value in both, so prompts, tools and behaviour stay as they are, and ships still believe they chose. What
