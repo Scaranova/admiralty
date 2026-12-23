@@ -10,12 +10,19 @@ use std::collections::HashSet;
 /// How far back a ship's open requests are looked for: she makes a few at once at most.
 const RECENT: i64 = 20;
 
-/// The open entries, oldest first. `asked`: the ships with an unanswered question. `live`: the numbers of the
+/// The open entries, oldest first. `asked`: the ships with an unanswered question; one asked before the questions had
+/// their own table is her last. `live`: the numbers of the
 /// permission requests a ship still waits on, with who made them.
 fn list(db: &crate::db::Db, asked: &HashSet<Key>, live: &[(i64, Key)]) -> anyhow::Result<Vec<Value>> {
     let mut out = vec![];
-    for &(ship, op) in asked {
-        let Some(m) = db.last_of_kind(op, ship, "question", 1)?.into_iter().next() else { continue };
+    // Not those she was woken to decide herself.
+    let open: Vec<_> = db.questions()?.into_iter().filter(|q| !q.sent).collect();
+    let mut questions = open.iter().map(|q| db.message(q.id)).collect::<anyhow::Result<Vec<_>>>()?;
+    for &(ship, op) in asked.iter().filter(|k| !open.iter().any(|q| (q.ship, q.op) == **k)) {
+        questions.extend(db.last_of_kind(op, ship, "question", 1)?.into_iter().map(Some));
+    }
+    for m in questions.into_iter().flatten() {
+        let (ship, op) = (m.author.parse::<i64>()?, m.op);
         let b: Value = serde_json::from_str(&m.body).unwrap_or_default();
         out.push(json!({"id": m.id, "op": op, "ship": ship, "kind": "question", "text": b["question"], "at": m.at}));
     }
@@ -63,8 +70,10 @@ pub async fn attention(State(app): S) -> R {
     let gone = |k: &Key| app.states.lock().unwrap().get(k).is_none_or(|s| s.0 == "docked");
     let live: Vec<(i64, Key)> = app.pending.lock().await.iter()
         .filter(|(_, p)| !p.0.is_closed()).map(|(id, p)| (*id, (p.2, p.1))).filter(|(_, k)| !gone(k)).collect();
+    // After the lock: what closes a question holds it until both places know.
+    let db = app.db.lock().await;
     let asked = app.open_questions();
-    Ok(Json(json!(list(&*app.db.lock().await, &asked, &live).map_err(err)?)))
+    Ok(Json(json!(list(&db, &asked, &live).map_err(err)?)))
 }
 
 #[cfg(test)]
@@ -114,6 +123,33 @@ mod tests {
         assert_eq!(count().await, 0);
         app.states.lock().unwrap().clear();
         assert_eq!(count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn each_open_question_is_listed_until_it_is_settled() {
+        let (app, mut events) = asking();
+        let ship = app.db.lock().await.ship(2).unwrap().unwrap();
+        let ids = {
+            let db = app.db.lock().await;
+            [None, Some(9), Some(9)].map(|left| {
+                let id = db.add_message(1, "2", "question", r#"{"question":"Which port?","status":"open"}"#, 0, 0).unwrap().id;
+                db.add_question(id, 1, 2, left, "").unwrap();
+                id
+            })
+        };
+        let open = || async { attention(State(app.clone())).await.unwrap().0.as_array().unwrap().iter().map(|x| x["id"].as_i64().unwrap()).collect::<Vec<_>>() };
+        assert_eq!(open().await, ids);
+        // She was woken to decide the second one herself.
+        app.db.lock().await.send_question(ids[1]).unwrap();
+        assert_eq!(open().await, [ids[0], ids[2]]);
+        // An answer to one leaves the other open, and the page hears of it.
+        told(&mut events);
+        crate::decisions::answered(&app, &ship, 1, &format!("Brest [question {}]", ids[2])).await;
+        assert!(told(&mut events));
+        assert_eq!(open().await, [ids[0]]);
+        // Words without a number settle all of them.
+        crate::decisions::answered(&app, &ship, 1, "go on").await;
+        assert!(open().await.is_empty() && app.open_questions().is_empty());
     }
 
     #[test]

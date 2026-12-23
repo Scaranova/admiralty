@@ -114,6 +114,7 @@ fn work(app: &App, db: &Db, to: &Ship, here: &Operation) -> anyhow::Result<Vec<E
     let states = app.states.lock().unwrap().clone();
     let shells = app.shells.lock().unwrap().clone();
     let asked = app.asked.lock().unwrap().clone();
+    let midturn = app.busy.lock().unwrap().clone();
     let clock = clock(db);
     let mut out = vec![];
     for o in db.operations()?.iter().filter(|o| o.id != here.id) {
@@ -128,8 +129,9 @@ fn work(app: &App, db: &Db, to: &Ship, here: &Operation) -> anyhow::Result<Vec<E
         // Closing an operation does not stop its shells: they still load the machine.
         let busy: Vec<(&Ship, &String)> = ships.iter().filter(|_| o.status != "done").filter_map(|s| {
             let (state, action) = states.get(&(s.id, o.id))?;
-            // Waiting for the Admiral's answer is no work; waiting for a permission is.
-            (matches!(state.as_str(), "thinking" | "working") || state == "waiting" && !asked.contains(&(s.id, o.id))).then_some((s, action))
+            // Waiting for the Admiral's answer is no work; waiting for a permission is, also with a question of hers open.
+            let k = (s.id, o.id);
+            (matches!(state.as_str(), "thinking" | "working") || state == "waiting" && (!asked.contains(&k) || midturn.contains(&k))).then_some((s, action))
         }).collect();
         if busy.is_empty() && running.is_empty() { continue; }
         let tasks = if busy.is_empty() || private { vec![] } else { db.tasks(o.id)? };

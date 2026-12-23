@@ -13,6 +13,7 @@ mod commands;
 mod compaction;
 mod context;
 mod db;
+mod decisions;
 mod elsewhere;
 mod files;
 mod fleet;
@@ -76,6 +77,11 @@ pub struct App {
     /// the turn ends, instead of being slipped into it, where the newer message overshadowed the older one.
     pub busy: std::sync::Mutex<std::collections::HashSet<Key>>,
     pub inbox: std::sync::Mutex<HashMap<Key, Vec<(String, String)>>>,
+    /// Questions whose wake-up is in her process, and not yet seen to be read (decisions.rs), each with the lines that
+    /// Claude Code still has to answer itself in front of it.
+    pub unread: std::sync::Mutex<HashMap<Key, Vec<(i64, usize)>>>,
+    /// Held while /resume hands the lines of a pause back.
+    pub resuming: tokio::sync::Mutex<()>,
     /// The current turn: its last text, and the ships it already messaged.
     pub turn: std::sync::Mutex<HashMap<Key, (String, std::collections::HashSet<String>)>>,
     pub costs: std::sync::Mutex<HashMap<Key, f64>>,
@@ -468,6 +474,7 @@ pub async fn give_order(app: Arc<App>, op: i64, shown: &str, sent: &str, from: &
     }
     for t in targets {
         let sent = match &copy { Some((id, note)) if *id == t.id => format!("{sent}{note}"), _ => sent.to_string() };
+        let sent = if from == "Admiral" { decisions::answered(&app, &t, op, &sent).await } else { sent };
         deliver(app.clone(), t, op, from, &sent).await.map_err(err)?;
     }
     Ok(())
@@ -498,6 +505,7 @@ pub async fn remove_operation(app: &App, op: i64) -> anyhow::Result<()> {
 
 pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
     app.forget_paused(op, None).await;
+    decisions::close(app, op, None).await;
     let ships = app.db.lock().await.session_ships(op)?;
     let running: Vec<i64> = app.procs.lock().await.keys().filter(|k| k.1 == op).map(|k| k.0).collect();
     for s in ships.into_iter().chain(running) {
@@ -563,6 +571,7 @@ async fn recall(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
 
 pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     app.forget_paused(op, Some(ship)).await;
+    decisions::close(&app, op, Some(ship)).await;
     let pid = app.pids.lock().unwrap().remove(&(ship, op));
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
@@ -644,7 +653,7 @@ fn open_app(data: &str, home: String) -> anyhow::Result<Arc<App>> {
     let app = Arc::new(App {
         paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
-        pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
+        pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), unread: Default::default(), resuming: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
         files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), home,
     });
@@ -664,6 +673,16 @@ async fn serve() -> anyhow::Result<()> {
     let app = open_app(&data, home)?;
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
+    // Questions asked before a restart still wait for him.
+    let questions = app.db.lock().await.questions()?;
+    // Who had ordered the work: her report after deciding goes there.
+    for q in questions.iter().filter(|q| !q.reply_to.is_empty()) { app.reply_to.lock().unwrap().insert((q.ship, q.op), q.reply_to.clone()); }
+    let (unread, open): (Vec<_>, Vec<_>) = questions.into_iter().partition(|q| q.sent);
+    for q in open {
+        app.asked.lock().unwrap().insert((q.ship, q.op));
+        app.state(q.ship, q.op, "waiting", "question to the Admiral");
+    }
+    tokio::spawn(decisions::watch(app.clone(), unread));
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))
         .route("/api/usage/refresh", post(refresh_usage))

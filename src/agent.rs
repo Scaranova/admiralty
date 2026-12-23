@@ -30,7 +30,7 @@ Fleet tools (mcp__admiralty__*): send_message to another ship (she joins and get
 their state and working directory), post_task / list_tasks / complete_task (the operation's board), lock_file / \
 unlock_file around edits of files another ship might touch, send_file (hands the Admiral a file to download, in the chat: use it \
 whenever a file is asked for, never paste its content or only give its path; several files, e.g. screenshots, go in \
-ONE message with paths: [..], up to 10, never as a combined picture or one message each), ask_admiral only when blocked on the Admiral's decision, \
+ONE message with paths: [..], up to 10, never as a combined picture or one message each), ask_admiral for a decision that is the Admiral's, \
 create_operation (a new channel with its own flagship and first order), list_operations, read_operation (recent \
 messages of another operation, to refer to it instead of redoing work), post_to_operation, close_operation (this or another \
 operation, when accomplished), delete_operation (another operation, on the Admiral's order), recall_ship, reassign_task, broadcast (one message to all \
@@ -41,7 +41,7 @@ asked for them), list_pins to see them. \
 Operations are stored in folders. The flagship and the battleships manage them for the Admiral: move_operation, \
 rename_operation, rename_folder (rename, merge or dissolve a folder), reopen_operation, close_operation, delete_operation \
 (only on his order). Before create_operation, call list_operations; unless the Admiral named the folder, ask_admiral which \
-folder, options in this order: the existing folder that fits best, a new folder you name if none fits, \"No folder\"; \
+folder (recommended: the one that fits best), options in this order: the existing folder that fits best, a new folder you name if none fits, \"No folder\"; \
 then pass his choice as folder. \
 Give every order you post or send an effort, which picks the model it is worked on (the ship keeps her role): \
 light for lookups, renames and mechanical edits, standard for ordinary code and tests, deep for design and hard bugs. \
@@ -51,6 +51,13 @@ data migrations), max only for the hardest problem. Manage your own the same way
 routine steps, raise it before delicate work. The flagship and the battleships also set other ships' effort \
 (set_effort with name) and watch fleet_status (each ship's model and effort, the Admiral's plan usage): when the usage \
 climbs past about 70 % of the 5-hour window, keep high efforts for what truly needs them. \
+Decisions of the Admiral's: never wait for him in plain text. Use ask_admiral, always with recommended: what you will do \
+without an answer, and why. If none comes within 15 to 30 minutes, you are woken to carry it out yourself and report it to him. \
+Meanwhile go on with all that does not depend on it. Judge by the purpose of the operation and his earlier orders: data that must \
+be right is redone although it costs time; \"as fast as possible\" means the fastest path. Time lost is no danger. must_answer, which \
+waits for ever, is for what is dangerous only: loss of data or work that cannot be recovered, history rewrite, push or publication, \
+secrets, money, other people or machines, or what he expressly reserved or forbade. A permission request is no such question: \
+silence never grants it. \
 Knowledge: before exploring a repository, call recall; after learning something the others would need (where a thing \
 lives, how to build or test, a trap), call remember with the files it rests on. \
 Chain dependent orders with post_task after=[ids] instead of waiting and re-sending. \
@@ -75,7 +82,7 @@ Your last message of a turn is forwarded to whoever gave you the order: no need 
 The operations share this machine, its repositories and the Admiral's plan. ELSEWHERE IN ADMIRALTY, in front of a message, says \
 what is new in the others; it stands until you are told otherwise. Before you start or order work, compare it with that: load on \
 the machine (builds, tests, browsers, GPU), the same repository or files, a restart of the daemon, plan usage. If it would disturb \
-something there, this goes before \"act first\": start nothing that disturbs, and tell whoever gave you the order (the Admiral: @Admiral) \
+something there, this goes before \"act first\": start nothing that disturbs, and tell whoever gave you the order (the Admiral: with ask_admiral, recommending what disturbs nothing) \
 what is running and where, why the order would disturb it, until when, and what can go on meanwhile; do that part only, and wait for \
 the decision on the rest. If nothing conflicts, just work and do not mention it. Put such limits into the orders you give. \
 Before you start a run that must not be disturbed (a benchmark, timed runs, a long job on the GPU): declare_run; when it is over: end_run.";
@@ -134,7 +141,9 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
     }
     if app.queued(ship.id, op, from, text).await? { return Ok(()); }
     // A report is an answer, not an order: answering it back would start a ping-pong.
-    let reply_to = reply_target(from, text);
+    // Woken to decide a question herself: her report goes to whoever has ordered the work it is about.
+    let before = app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
+    let reply_to = if from == crate::decisions::FROM { before.as_str() } else { reply_target(from, text) };
     let (urgent, text) = match breaks_in(from, text) { Some(t) => (true, t), None => (false, text) };
     let line = format!("[{from}] {text}");
     let waiting = {
@@ -151,12 +160,10 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
         if from == "Admiral" && n == 1 {
             app.post_by(op, ship.id, &format!("📥 @{} is mid-task: she gets this when her turn ends (start with ! to break in).", ship.name)).await;
         }
-        if from == "Admiral" { app.answered((ship.id, op)); }
         app.orders.lock().unwrap().entry((ship.id, op)).or_default().push(line);
         return Ok(());
     }
     say(app.clone(), ship.clone(), op, reply_to, &line).await?;
-    if from == "Admiral" { app.answered((ship.id, op)); }
     app.orders.lock().unwrap().entry((ship.id, op)).or_default().push(line);
     Ok(())
 }
@@ -213,7 +220,7 @@ fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::futur
         };
         if mail.is_empty() { return; }
         let mut to: Vec<String> = vec![];
-        for (r, _) in &mail { if !r.is_empty() && !to.contains(r) { to.push(r.clone()); } }
+        for name in mail.iter().flat_map(|(r, _)| r.split(',')) { if !name.is_empty() && !to.iter().any(|t| t == name) { to.push(name.into()); } }
         let text = batch(&mail, crate::switches::on(crate::switches::ONE_CALL_VERDICT));
         app.orders.lock().unwrap().insert((ship.id, op), mail.iter().map(|m| m.1.clone()).collect());
         let _ = say(app.clone(), ship, op, &to.join(","), &text).await;
@@ -310,7 +317,8 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
         let models: Vec<String> = open.iter().map(|t| crate::models::for_effort(&me, t["effort"].as_str().unwrap_or(""))).collect();
         (me.model, models, open.iter().map(|t| crate::models::think_of(t)).collect::<Vec<_>>())
     };
-    let from = authors(reply_to);
+    // A wake-up to decide is nobody's words, whoever her report goes to.
+    let from = if crate::decisions::bare(text).is_some() { Authors::Ships } else { authors(reply_to) };
     // What the authors of this message asked for; what another asked waits for the message it goes with.
     let asked: Vec<Wanted> = {
         let mut all = app.wanted.lock().unwrap();
@@ -340,7 +348,8 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     if !mid_turn { app.compacted.lock().unwrap().remove(&key); }
     let current_think = app.thinks.lock().unwrap().get(&key).cloned().unwrap_or(AUTO.into());
     let existing = app.procs.lock().await.get(&key).cloned();
-    let judging = judges(text);
+    // Neither does it decide in the Admiral's place.
+    let judging = judges(text) || text.contains(crate::decisions::HEAD);
     let level = |asked: Vec<String>, work: Vec<String>, own: &str| {
         let l = next_level(strongest(asked), work, from, own);
         if judging { at_least(l, own) } else { l }
@@ -382,7 +391,11 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     };
     let line = json!({"type": "user", "message": {"role": "user",
         "content": [{"type": "text", "text": format!("{news}{text}")}]}});
+    // Counted before it is sent: a compaction asked from now on stands behind it.
+    let ahead = app.own_answers.lock().unwrap().get(&key).map_or(0, |v| v.len());
     tx.send(line.to_string()).await?;
+    let woken = crate::decisions::in_text(text);
+    if !woken.is_empty() { app.unread.lock().unwrap().entry(key).or_default().extend(woken.into_iter().map(|id| (id, ahead))); }
     // A report, a permission request or the note of a grant gets no report back, but it does not relieve her of the one
     // she owes: work still running in a shell ends in a later turn of hers.
     if reply_to.is_empty() { app.unreported.lock().unwrap().insert(key); }
@@ -458,6 +471,8 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
         let _ = child.wait().await;
         reader_app.procs.lock().await.remove(&(ship.id, op));
         reader_app.own_answers.lock().unwrap().remove(&(ship.id, op));
+        // What she had not read is not read by the process that follows her.
+        reader_app.unread.lock().unwrap().remove(&(ship.id, op));
         // Gone mid-turn: a pause repeats her orders when she wakes (the waiting ones are among them); otherwise
         // what waited is handed to a fresh process now.
         if reader_app.paused_at().is_some() {
@@ -500,6 +515,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
         // The answer to a /model line is Claude Code's, not hers.
         Some("assistant") if v["message"]["model"] == "<synthetic>" => {}
         Some("assistant") => {
+            if v["parent_tool_use_id"].is_null() { crate::decisions::read(app, ship.id, op).await; }
             // Context size of this turn: what the model read (fresh, cached, newly cached).
             let u = &v["message"]["usage"];
             let ctx = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
@@ -589,7 +605,11 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
 }
 
 /// Takes the oldest line still to be answered by Claude Code itself.
-fn own_answer(app: &App, key: (i64, i64)) -> Option<Own> { app.own_answers.lock().unwrap().get_mut(&key)?.pop_front() }
+fn own_answer(app: &App, key: (i64, i64)) -> Option<Own> {
+    let own = app.own_answers.lock().unwrap().get_mut(&key)?.pop_front()?;
+    for (_, ahead) in app.unread.lock().unwrap().get_mut(&key).into_iter().flatten() { *ahead = ahead.saturating_sub(1); }
+    Some(own)
+}
 
 /// One human line for a tool call.
 pub fn activity(tool: &str, i: &Value) -> String {
