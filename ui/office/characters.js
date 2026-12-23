@@ -829,6 +829,8 @@ function createGait() {
     const rate = moving ? max(1.6, speed * g.duty / 0.54) : 2.8;
     g.phase = (g.phase + rate * dt) % 1;
     const c = cos(yaw), n = sin(yaw);
+    // What stays put on the floor while she moves by (dx, dz): a planted sole, or a spot the foot aims at or leaves from.
+    const slide = (p, side) => { const x = side * 0.1 + p.x - dx, z = p.z - dz; p.x = x * c - z * n - side * 0.1; p.z = x * n + z * c; };
     feet.forEach((f, i) => {
       const p = (g.phase + i * 0.5) % 1;
       const far = hypot(f.x, f.z), other = feet[1 - i];
@@ -839,14 +841,15 @@ function createGait() {
       }
       if (f.air) {
         const q = f.q = min(1, f.q + dt * rate / (1 - g.duty)), air = (1 - g.duty) / rate, ahead = moving ? g.duty / rate * 0.42 : 0;
-        // It leaves and lands moving with the floor, so that it neither jerks nor skids.
-        const e = smooth(q), drift = air * (0.4 * q * (1 - q) ** 2 - 0.8 * q * q * (1 - q));
-        f.x = f.from.x + (vx * ahead - f.from.x) * e - vx * drift; f.z = f.from.z + (vz * ahead - f.from.z) * e - vz * drift;
+        // Its path on the floor eases in and out (no speed at lift-off, none at touchdown), so it neither jerks nor skids.
+        // Her hips cover vx * air * q of the way meanwhile, so the hip-local position takes that back out.
+        // The last fifth of the swing it stays over its landing spot while it comes down, so it touches down still.
+        const e = smooth(min(1, q / 0.8)), reach = air + ahead;
+        f.x = f.from.x + (vx * reach - f.from.x) * e - vx * air * q; f.z = f.from.z + (vz * reach - f.from.z) * e - vz * air * q;
         f.lift = sin(PI * q) * (0.045 + g.run * 0.09);
         f.pitch = f.from.pitch * (1 - q) ** 2 + g.run * 0.7 * sin(PI * q) * (1 - q);
       } else {
-        const x = f.side * 0.1 + f.x - dx, z = f.z - dz;
-        f.x = x * c - z * n - f.side * 0.1; f.z = x * n + z * c;
+        slide(f, f.side);
         f.pitch = clamp((-f.z - 0.06) * 1.9, 0, 0.7);  // the heel comes up behind her, the toes hold
       }
     });
