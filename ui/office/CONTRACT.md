@@ -14,7 +14,7 @@ Change a signature here only through the flagship. Everyone codes against it wit
 | `ui/office/characters.js`, `models.js` | Shimakaze |
 
 Import map: `three` -> `/office/vendor/three.module.js`, `three/addons/` -> `/office/vendor/addons/`.
-Units: metres, Y up, floor at y=0. Characters face +Z, about 1.7 m tall, origin between the feet.
+Units: metres, Y up, floor at y=0. Characters face +Z, 1.7 to 2.1 m tall (the scene measures each one), origin between the feet.
 
 ## store.js (Musashi)
 `createStore() -> store`; `store.start()` opens `/ws`, then loads `/api/snapshot`; it reloads on `operations`, `brief` and reconnection.
