@@ -375,7 +375,7 @@ pub async fn new_channel(app: &Arc<App>, workdir: Option<String>, dm: Option<i64
             None => ships.iter().find(|s| Some(s.name.to_lowercase()) == wanted)
                 .or_else(|| ships.iter().find(|s| s.role == "flagship")).unwrap_or(&ships[0]).clone(),
         };
-        let given = name.filter(|n| !n.trim().is_empty());
+        let given = name.map(|n| elsewhere::name(&n)).filter(|n| !n.is_empty());
         let (kind, name) = if dm.is_some() { ("dm", flag.name.to_lowercase()) }
                            else { ("op", given.clone().unwrap_or_else(|| "new-operation".into())) };
         let id = db.create_operation(&name, kind, flag.id, &workdir)?;

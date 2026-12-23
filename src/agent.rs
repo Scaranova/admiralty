@@ -376,8 +376,12 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
         // Added: the Admiral may break into the turn in which she judges others.
         app.to_judge.lock().unwrap().entry(key).or_default().extend(crate::verdict::requests(text));
     }
+    // A report answers her own order and may come often: it stays bare.
+    let news = if reply_to.is_empty() && !judging { String::new() } else {
+        crate::elsewhere::news(&app, &ship, op, from != Authors::Ships).await.unwrap_or_default()
+    };
     let line = json!({"type": "user", "message": {"role": "user",
-        "content": [{"type": "text", "text": text}]}});
+        "content": [{"type": "text", "text": format!("{news}{text}")}]}});
     tx.send(line.to_string()).await?;
     // A report, a permission request or the note of a grant gets no report back, but it does not relieve her of the one
     // she owes: work still running in a shell ends in a later turn of hers.
@@ -418,6 +422,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     cmd.args(["--allowedTools", "mcp__admiralty__*"]);
     if let Some(t) = app.thinks.lock().unwrap().get(&(ship.id, op)).filter(|t| *t != AUTO) { cmd.args(["--effort", t]); }
     if let Some(sid) = &resume { cmd.args(["--resume", sid]); }
+    else { app.told.lock().unwrap().insert((ship.id, op), crate::elsewhere::Told::nothing()); }
     // Inherited by everything she starts: shells that outlive her turn are found by it.
     cmd.env(crate::shells::MARK, crate::shells::mark(ship.id, op));
     // Passed on to her hub process, which proves with it that the call comes from a ship of this daemon.

@@ -54,11 +54,12 @@ a web UI, and an optional desktop window.
   that fits best.
 - **Messages during a turn**: what reaches a busy ship waits for the end of her turn, then comes as one message
   asking her to handle each in order (a 📥 line says so). Start an order with `!` to break into her turn instead.
-- **Aware of each other**: with your message, the ship you speak to is told what the other operations are at (ships at
-  work, shells left running), when that changed since she was last told, and she warns you before she starts something
-  that would disturb it. A ship protects a benchmark or another delicate run with `declare_run` (what it is, what
-  disturbs it, how long); every ship then knows, until `end_run` or the end of the operation, also across a restart.
-  `/status` lists the declared runs. It is a warning, not a lock.
+- **Aware of each other**: with your message, a ship who commands (a flagship, a battleship, the escort leader, the
+  ship of a direct line) is told what the other operations are at (ships at work, shells left running), when that
+  changed since she was last told, and she warns you before she starts something that would disturb it. A ship protects
+  a benchmark or another delicate run with `declare_run` (what it is, what disturbs it, how long); every ship then
+  knows, until `end_run` or the end of the operation, also across a restart. `/status` lists the declared runs. It is a
+  warning, not a lock.
 - **Pictures in the chat**: a PNG, JPEG, GIF, WebP or AVIF a ship sends with `send_file` shows in the chat; a click
   opens it full screen (Esc or a click beside it closes, ← → go through the channel's pictures, a click on a large
   one shows it at full size). The type is read from the file's bytes; SVG and anything else stay downloads. A ship can send up to 10
