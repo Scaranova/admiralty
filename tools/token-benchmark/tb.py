@@ -80,6 +80,21 @@ def builds(options) -> dict[str, dict]:
     return found
 
 
+# 1.1.0 is `after` with exactly these switches; the proof of concept, `poc`, has these and the ladder.
+SWITCHES_110 = dict.fromkeys(("ADMIRALTY_NAMED_NO_START", "ADMIRALTY_SHORT_TOOLS", "ADMIRALTY_ONE_CALL_VERDICT",
+                              "ADMIRALTY_COMPACT_ON_ORDER_END", "ADMIRALTY_CACHE_5M"), "1")
+
+
+def wrong_set(name: str, switches: dict) -> str:
+    """Why a run of this build may not start with these switches, "" when it may."""
+    if name == "after" and switches != SWITCHES_110:
+        return f"`after` is 1.1.0: its runs need exactly {', '.join(SWITCHES_110)}, each at 1; given: {switches}"
+    needed = SWITCHES_110 | {"ADMIRALTY_LADDER": "1"}
+    if name == "poc" and (lacking := [k for k, v in needed.items() if switches.get(k) != v]):
+        return f"`poc` runs need all {len(needed)} switches at 1; missing or changed: {', '.join(lacking)}"
+    return ""
+
+
 def commit_of(ref: str) -> str:
     return subprocess.run(["git", "-C", str(HERE), "rev-parse", "--verify", f"{ref}^{{commit}}"], capture_output=True, text=True, check=True).stdout.strip()
 
@@ -98,7 +113,7 @@ def built(name: str, wanted: dict) -> dict:
     """The build, made if need be: from a clean export of a commit, never from a working copy."""
     ref, switches = wanted["ref"], wanted["switches"]
     if not ref:
-        raise SystemExit(f"builds.json does not say yet what `{name}` is: --build {name}=REF")
+        raise SystemExit(f"builds.json does not say yet what `{name}` is: --build {name}=REF (the switches builds.json gives it stay)")
     if is_binary(ref):
         binary, commit = Path(ref).resolve(), None
         ui = next((p / "ui" for p in binary.parents if (p / "ui/index.html").exists()), None)
@@ -459,6 +474,8 @@ def run(options) -> int:
         known = builds(options)
         if options.side not in known:
             raise SystemExit(f"no such side: plain, {', '.join(known)}")
+        if why := wrong_set(options.side, known[options.side]["switches"]):
+            raise SystemExit(why)
         chosen = built(options.side, known[options.side])
     ROOT.mkdir(parents=True, exist_ok=True)
     options.window_used = window(real_claude(options))
@@ -534,6 +551,9 @@ def suite(options) -> int:
     if missing := [k for k in keys if k not in cases] + [n for n in names if n.removesuffix("-auto") not in ("plain", *known) or n == "plain-auto"]:
         raise SystemExit(f"unknown: {', '.join(missing)}")
     bases = {n.removesuffix("-auto") for n in names} - {"plain"}
+    # Before the first run of the suite, not when the turn of the faulty side comes.
+    if wrong := [why for b in sorted(bases) if (why := wrong_set(b, known[b]["switches"]))]:
+        raise SystemExit("\n".join(wrong))
     lacking = sorted(b for b in bases if not known[b]["ref"])
     if options.yes and lacking:
         built(lacking[0], known[lacking[0]])        # says what is missing
@@ -967,7 +987,7 @@ def main() -> int:
     top = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = top.add_subparsers(dest="command", required=True)
     versions = argparse.ArgumentParser(add_help=False)
-    versions.add_argument("--build", action="append", metavar="NAME=REF[,ADMIRALTY_X=1]", help="add or replace a build of builds.json")
+    versions.add_argument("--build", action="append", metavar="NAME=REF[,ADMIRALTY_X=1]", help="a new build, or another ref for one of builds.json, whose switches stay")
     p = commands.add_parser("build", parents=[versions])
     p.add_argument("names", nargs="*")
     p.set_defaults(call=build)

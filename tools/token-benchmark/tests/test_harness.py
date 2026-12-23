@@ -72,7 +72,7 @@ def kill_helpers(root):
 PLANS = {
     "A2": ("2", "plain"), "B2": ("2", "before"), "A5": ("5", "plain"), "B5": ("5", "before"), "B1": ("1", "before"), "A6": ("6", "plain"),
     "B3auto": ("3", "before", "", "--auto"), "P1": ("p1", "before"), "P2": ("p2", "before"), "P3": ("p3", "before"),
-    "Bswitch": ("1", "after", "", "--build", "after=3e5c143,ADMIRALTY_TEST_SWITCH=1"),
+    "Bswitch": ("1", "other", "", "--build", "other=3e5c143,ADMIRALTY_TEST_SWITCH=1"),
     "C2": ("2", "after"), "Cp1": ("p1", "after"),       # the after build of builds.json, with its switches
     "CF3": ("F3", "after"), "AF3": ("F3", "plain"), "CF4": ("F4", "after", "", "--stage", "pilot"),
     "Aask": ("1", "plain", "ask"), "Bask": ("1", "before", "ask"),
@@ -237,7 +237,7 @@ class Runs(unittest.TestCase):
 
     def test_the_build_and_its_switches_are_recorded_and_reach_it(self):
         record, folder = self.good("Bswitch")
-        self.assertEqual((record["build"]["label"], record["build"]["switches"]), ("after 3e5c143 +TEST_SWITCH", {"ADMIRALTY_TEST_SWITCH": "1"}))
+        self.assertEqual((record["build"]["label"], record["build"]["switches"]), ("other 3e5c143 +TEST_SWITCH", {"ADMIRALTY_TEST_SWITCH": "1"}))
         self.assertEqual(record["build"]["commit"], self.run_of("B1")[0]["build"]["commit"])
 
     def test_the_switches_reach_the_after_build_and_no_other(self):
@@ -798,6 +798,25 @@ class Builds(unittest.TestCase):
             found = tb.builds(argparse.Namespace(build=[given]))
             self.assertEqual(found["poc"]["ref"], "abc123")
             self.assertEqual(found["poc"]["switches"], plain["poc"]["switches"] | {"ADMIRALTY_EXTRA": "1"} if "EXTRA" in given else plain["poc"]["switches"])
+
+    def test_a_run_without_the_switches_of_its_build_is_refused(self):
+        import argparse
+        known = tb.builds(argparse.Namespace(build=None))
+        five, six = known["after"]["switches"], known["poc"]["switches"]
+        self.assertEqual((tb.wrong_set("after", five), tb.wrong_set("poc", six), tb.wrong_set("before", {})), ("", "", ""))
+        for name, switches in (("after", six), ("after", {}), ("after", five | {"ADMIRALTY_EXTRA": "1"}),
+                               ("poc", five), ("poc", six | {"ADMIRALTY_LADDER": "0"})):
+            self.assertTrue(tb.wrong_set(name, switches), (name, switches))
+        # Through the command line, before anything is built or run.
+        root = Path(tempfile.mkdtemp(prefix="tb-test-", dir="/var/tmp"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        for command in (["run", "F3", "poc", "--auto", "--build", "poc=HEAD,ADMIRALTY_LADDER=0"],
+                        ["suite", "--cases", "F3", "--sides", "after-auto,poc-auto", "--build", "after=HEAD,ADMIRALTY_LADDER=1", "--yes"]):
+            done = subprocess.run([sys.executable, str(HERE.parent / "tb.py"), *command], env=os.environ | {"TB_ROOT": str(root)},
+                                  capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(done.returncode, 0, done.stdout)
+            self.assertIn("runs need", done.stderr)
+            self.assertEqual(list(root.iterdir()), [])
 
 
 if __name__ == "__main__":
