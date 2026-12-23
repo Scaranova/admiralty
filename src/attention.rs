@@ -42,7 +42,7 @@ impl App {
     /// Tells the page that what awaits the Admiral changed.
     pub fn attention_changed(&self) { self.emit(json!({"kind": "attention"})); }
 
-    /// She was recalled: nobody awaits his answer from her any more.
+    /// She was recalled: she no longer waits for the Admiral. His own messages go through decisions::answered.
     pub fn answered(&self, key: Key) {
         if self.asked.lock().unwrap().remove(&key) { self.attention_changed(); }
     }
