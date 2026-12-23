@@ -182,10 +182,11 @@ flagship, who takes an extra turn. That is a real cost of `after` and is counted
 The same confinement refuses connections to port 7341, signals to processes outside, `sudo`, and every Unix socket: Docker, systemd,
 D-Bus, the keyring and the other `claude` sessions of the machine are out of reach. Landlock does not cover those, a system call filter
 (seccomp) does. A job that needs a Unix socket would fail; no case does. A command that writes elsewhere
-gets "Permission denied"; `Refused writes` counts these. `TMPDIR` names a folder below `/tmp` that is removed after the run.
+gets "Permission denied"; `Refused writes` counts the commands in which the shell, a usual command (`cp`, `tee`, `mkdir` ...) or Python says so. `TMPDIR` names a folder below `/tmp` that is removed after the run.
 
 `/tmp` itself is the machine's, shared with other programs. After a run the harness removes from it only what is new and named in the run's
-own calls (`tmp_removed`); a file of before that the run names and that changed is reported (`tmp_touched`). A private `/tmp` per run would
+own calls (`tmp_removed`); a file of before that the run names and that changed is reported (`tmp_touched`). New files of the same user that no call names stay, since they may belong to
+other programs, and are listed (`tmp_unclaimed`). A private `/tmp` per run would
 be cleaner, but needs user namespaces, which this machine refuses. Up to commit 598c9f4 `/tmp` was closed: a refused session
 wrote its script a second time, which cost a call and its output. This hit 16 of the first 49 runs. Those runs have another setting (no `tmp`), so they are never
 pooled with later ones.

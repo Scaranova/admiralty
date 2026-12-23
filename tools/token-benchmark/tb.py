@@ -180,18 +180,26 @@ def stamps(folder: Path) -> dict[str, int]:
 def tidy(folder: Path, before: dict[str, int], named: set[str]) -> dict:
     """Removes what a run left in the shared /tmp, so that the next one does not find it: only what was not there before
     and what the run's own calls name, since other programs write there too. What was there before is never removed; it is
-    listed when the run names it and it changed."""
-    left, touched = [], []
+    listed when the run names it and it changed. What is new and ours but named by no call (`cd /tmp`, a path in a
+    variable) may be the run's or another program's: it stays, and is listed."""
+    left, touched, unclaimed = [], [], []
     for name, changed in stamps(folder).items():
         path = folder / name
-        if name not in named or name.startswith(("tb-", "claude-")):
+        if name.startswith(("tb-", "claude-")):
             continue
         if name in before:
-            touched += [name] if changed != before[name] else []
-        elif path.lstat().st_uid == os.getuid():
+            touched += [name] if name in named and changed != before[name] else []
+            continue
+        try:
+            ours = path.lstat().st_uid == os.getuid()
+        except FileNotFoundError:
+            continue        # of another program, gone meanwhile
+        if ours and name not in named:
+            unclaimed.append(name)
+        elif ours:
             shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
             left.append(name)
-    return {"tmp_removed": sorted(left), "tmp_touched": sorted(touched)}
+    return {"tmp_removed": sorted(left), "tmp_touched": sorted(touched), "tmp_unclaimed": sorted(unclaimed)}
 
 
 def all_but(folder: Path, names: tuple = (), start: str = "") -> list[str]:
@@ -776,6 +784,7 @@ def marks_of(r: dict) -> list[str]:
     marks = [f"{r['status']}: {r['reason']}"] if r["status"] != "finished" else []
     marks += [c["name"] + (f" ({c['detail']})" if c["detail"] else "") for c in r["checks"] if not c["ok"] and not c["name"].startswith("(info)")]
     marks += [f"{k}: {r[k]}" for k in ("differences", "processes_without_calls", "unsplit_calls", "api_errors", "notes", "uncommitted", "orders_left_open", "refused_writes", "tmp_touched") if r.get(k)]
+    marks += [f"new in /tmp, named by no call: {len(r['tmp_unclaimed'])}"] if r.get("tmp_unclaimed") else []     # no names: they may be of other programs
     marks += [f"{name}: {value}" for name, value in (("not all calls can be checked", unusual(r)), ("price differs", price_differs(r))) if value]
     marks += [f"merge refused: {m['branch']}" for m in r.get("merges", []) if not m["ok"]]
     if r["setting"]["effort"] != "free choice" and (odd := [e for e in r["efforts"] if "haiku" not in e and not e.endswith(f" {r['setting']['effort']}")]):
