@@ -830,7 +830,7 @@ function createGait() {
     g.phase = (g.phase + rate * dt) % 1;
     const c = cos(yaw), n = sin(yaw);
     // What stays put on the floor while she moves by (dx, dz): a planted sole, or a spot the foot aims at or leaves from.
-    const slide = (p, side) => { const x = side * 0.1 + p.x - dx, z = p.z - dz; p.x = x * c - z * n - side * 0.1; p.z = x * n + z * c; };
+    const slide = (p, side) => { const x = side * 0.1 + p.x, z = p.z; p.x = x * c - z * n - side * 0.1 - dx; p.z = x * n + z * c - dz; };
     feet.forEach((f, i) => {
       const p = (g.phase + i * 0.5) % 1;
       const far = hypot(f.x, f.z), other = feet[1 - i];
@@ -859,14 +859,14 @@ function createGait() {
 }
 
 /** Bends both legs so that the hips and the feet are where the pose and the gait want them. */
-function solveLegs(B, S, g) {
+function solveLegs(B, S, g, dt) {
   // The hips sink rather than pull a planted foot off its place, and rise again without a jerk.
   let sink = 0;
   for (let i = 0; i < 2; i++) {
     const f = S.feet[i], w = g.feet[i], away = hypot(f.z + w.z, f.x + w.x - S.x);
     if (!w.air) sink = max(sink, S.y - (f.y + ANKLE + w.pitch * 0.13 + Math.sqrt(max(0.05, (THIGH + SHIN - 0.004) ** 2 - away ** 2))));
   }
-  g.sink = max(sink, g.sink - 0.008);
+  g.sink = max(sink, g.sink - 0.48 * dt); // the hips rise at half a metre a second, however fast the frames come
   S.y -= g.sink;
   B.hips.position.x = S.x; B.hips.position.y = S.y;
   SIDES.forEach(([s], i) => {
@@ -908,10 +908,11 @@ function fromGeometry(ship) {
   let activity = 'idle', walking = false, disposed = false;
   let t = (hash(String(ship.name)) % 100) / 10; // so that they do not move in step
   // A change of pose starts from the one she shows: `past` keeps it, `k` goes from 0 to 1.
-  const past = { q: bones.map(() => new THREE.Quaternion()), scale: bones.map(() => 1), y: bones.map(() => 0), S: null };
+  const past = { q: bones.map(() => new THREE.Quaternion()), scale: bones.map(() => 1), S: null };
+  const now_q = new THREE.Quaternion(); // scratch, for the blend, so that no frame allocates one per bone
   let k = 1, place = null, unmoved = 0, footing = null;
 
-  function pose(t) {
+  function pose(t, dt = 0) {
     bones.forEach((b, i) => { b.position.copy(rest[i]); b.rotation.set(0, 0, 0); b.scale.setScalar(1); });
     for (const n of PROPS) B[n].scale.setScalar(0);
     B.torso.scale.setScalar(1 + sin(t * 1.8) * 0.008); // breathing
@@ -920,14 +921,14 @@ function fromGeometry(ship) {
     else { POSES[activity](B, S, t, design.height); if (activity === 'idle') STANCES[design.stance]?.(B, S); }
     if (k < 1) {
       const e = smooth(k), mix = (a, b) => a + (b - a) * e;
-      bones.forEach((b, i) => { b.quaternion.slerpQuaternions(past.q[i], b.quaternion.clone(), e); b.scale.setScalar(mix(past.scale[i], b.scale.x)); });
+      bones.forEach((b, i) => { now_q.copy(b.quaternion); b.quaternion.slerpQuaternions(past.q[i], now_q, e); b.scale.setScalar(mix(past.scale[i], b.scale.x)); });
       S.x = mix(past.S.x, S.x); S.y = mix(past.S.y, S.y);
       S.feet.forEach((f, i) => { for (const n of ['y', 'pitch']) f[n] = mix(past.S.feet[i][n], f[n]); });
     }
     // Another footing (she sits, spreads her legs): each foot stays where it is until it steps to its new place.
     if (footing) S.feet.forEach((f, i) => { gait.feet[i].x += footing[i].x - f.x; gait.feet[i].z += footing[i].z - f.z; });
     footing = S.feet.map(f => ({ x: f.x, z: f.z }));
-    solveLegs(B, S, gait);
+    solveLegs(B, S, gait, dt);
   }
   function change(next) {
     const before = walking ? 'walk' : activity;
@@ -943,10 +944,11 @@ function fromGeometry(ship) {
     const e = object3d.matrixWorld.elements, now = { x: e[12], z: e[14], yaw: atan2(e[8], e[10]) }, was = place || now;
     place = now;
     const dx = now.x - was.x, dz = now.z - was.z, c = cos(now.yaw), n = sin(now.yaw), size = design.height * design.bulk;
-    if (hypot(dx, dz) > dt * 8 + 0.02) { footing = null; return gait.home(); } // put elsewhere, not walked there
+    const turn = atan2(sin(now.yaw - was.yaw), cos(now.yaw - was.yaw)); // through the door she turns about pi: a jump, not a turn
+    if (hypot(dx, dz) > dt * 8 + 0.02 || abs(turn) > dt * 35) { footing = null; return gait.home(); } // put elsewhere, not walked there
     unmoved = walking && hypot(dx, dz) < 1e-5 ? unmoved + dt : 0;
     if (unmoved > 0.15) return gait.step(0, 1.4 * dt, 0, dt); // walking on the spot (the test page)
-    gait.step((dx * c - dz * n) / size, (dx * n + dz * c) / size, atan2(sin(now.yaw - was.yaw), cos(now.yaw - was.yaw)), dt);
+    gait.step((dx * c - dz * n) / size, (dx * n + dz * c) / size, turn, dt);
   }
   pose(t);
 
@@ -960,7 +962,7 @@ function fromGeometry(ship) {
       if (!(dt > 0)) { k = 1; place = footing = null; gait.home(); pose(0); return; }
       t += dt; k = min(1, k + dt / 0.32);
       follow(dt);
-      pose(t);
+      pose(t, dt);
     },
     dispose() {
       if (disposed) return;
