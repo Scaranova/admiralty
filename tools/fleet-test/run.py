@@ -182,6 +182,17 @@ def a_report_arrives_whole(f):
     assert any(t.startswith("[Mutsu] Report: é") and t.endswith("the end") for t in f.got("Nagato"))
 
 
+def a_request_does_not_lose_the_report(f):
+    """@Atago ends her turn on @Nagato's order with a shell running, is told something that wants no report, then finishes."""
+    reports = lambda: [t for t in f.got("Nagato") if t.startswith("[Atago] Report:")]
+    f.tell("Nagato", "send_message", {"to": "Atago", "text": "build\nDO: " + json.dumps([["later", 4]])})
+    assert len(reports()) == 1, reports()
+    f.tell("Mutsu", "send_message", {"to": "Atago", "text": "Report: a note"}, idle=False)
+    f.until(lambda: any("a note" in t for t in f.got("Atago")))
+    f.until(lambda: len(reports()) > 1)
+    assert reports()[1:] == ["[Atago] Report: the shell has ended"] and not [t for t in f.got("Mutsu") if "[Atago] Report:" in t], reports()
+
+
 def every_named_ship_is_started(f):
     f.order("@Mutsu builds it, @Atago and @Yahagi stay in port")
     f.idle()
@@ -339,7 +350,7 @@ TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE
          (a_loose_verdict_does_not, {**ON, "FAKE_VERDICTS": '["I would GRANT {id}", "REFUSE {id}: no need"]'}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (model_is_kept, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 
 

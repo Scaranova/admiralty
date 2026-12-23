@@ -152,7 +152,7 @@ pub fn reply_target<'a>(from: &'a str, text: &str) -> &'a str {
     let head = crate::fleet::PERMISSION_HEAD;
     let after_context = text.starts_with("(For information, no order to you:") && text.contains(&format!(")\n{head}"));
     let request = (text.starts_with(head) || after_context) && text.contains(crate::fleet::PERMISSION_TAIL); // not ends_with: a fleet reminder may follow
-    if text.starts_with("Report:") || request { "" } else { from }
+    if from != "Admiral" && (text.starts_with("Report:") || request) { "" } else { from }
 }
 
 /// After a pause: she takes up her work, for whoever had ordered it.
@@ -304,7 +304,13 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     let line = json!({"type": "user", "message": {"role": "user",
         "content": [{"type": "text", "text": text}]}});
     tx.send(line.to_string()).await?;
-    app.reply_to.lock().unwrap().insert((ship.id, op), reply_to.to_string());
+    // A report, a permission request or the note of a grant gets no report back, but it does not relieve her of the one
+    // she owes: work still running in a shell ends in a later turn of hers.
+    if reply_to.is_empty() { app.unreported.lock().unwrap().insert(key); }
+    else {
+        app.unreported.lock().unwrap().remove(&key);
+        app.reply_to.lock().unwrap().insert(key, reply_to.to_string());
+    }
     app.turn.lock().unwrap().insert((ship.id, op), Default::default());
     app.state(ship.id, op, "thinking", "");
     Ok(())
@@ -453,7 +459,8 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
             // A ship ordered by another ship reports back on her own: her last words of the
             // turn go to whoever gave the order, unless she already wrote to her.
-            let froms = app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
+            let quiet = app.unreported.lock().unwrap().remove(&(ship.id, op));
+            let froms = if quiet { String::new() } else { app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default() };
             let (text, sent) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
             // Several senders when she answered a batch: each ship among them gets the report.
             for from in froms.split(',').filter(|f| !f.is_empty()) {
@@ -629,6 +636,7 @@ mod tests {
         // An ordinary order after a context block, with such a line further down, even right after a ")".
         assert_eq!(reply_target("Nagato", &format!("{context}Order 9 for you: document this (briefly)\n{head}texts are clipped.")), "Nagato");
         assert_eq!(reply_target("Akagi", "Report: done"), "");
+        assert_eq!(reply_target("Admiral", "Report: to whom?"), "Admiral");
         // An order or a question is still answered to its sender.
         assert_eq!(reply_target("Nagato", "Order 6 for you: study the tokens"), "Nagato");
         assert_eq!(reply_target("Yamato", "Was the Permission request granted?"), "Yamato");

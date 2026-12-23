@@ -135,12 +135,13 @@ pub async fn request_review(app: Arc<App>, me: Ship, op: i64, summary: &str, tes
             Err(e) => format!("the review could not be completed, the branch is NOT reviewed: {e}"),
         };
         app.post(op, &judge.id.to_string(), "text", &format!("→ @{}: {text}", me.name)).await;
-        // A report wakes the author without becoming an order: she still answers to whoever gave her the work.
-        let boss = app.reply_to.lock().unwrap().get(&(me.id, op)).cloned();
+        // A report wakes the author without becoming an order: she still answers to whoever gave her the work. In the
+        // middle of a turn, the mark is that turn's.
+        let idle = !app.busy.lock().unwrap().contains(&(me.id, op));
         let _ = crate::deliver(app.clone(), me.clone(), op, &judge.name, &format!("Report: full review of your branch.\n{text}\n\
 This is information, not an order: what the Admiral or your flagship told you to do with it comes first. Otherwise check each \
 finding against the code, fix exactly what it asks and nothing more, and say what you fixed, what you left out, and why.")).await;
-        if let Some(b) = boss { app.reply_to.lock().unwrap().insert((me.id, op), b); }
+        if idle { app.unreported.lock().unwrap().remove(&(me.id, op)); }
     });
     Ok(Json(json!({"ok": true, "note": "The findings that survive will arrive as a message. End your turn now."})))
 }

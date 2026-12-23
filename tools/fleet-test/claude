@@ -1,7 +1,8 @@
 #!/usr/bin/python3 -I
 """A stand-in for Claude Code: no model, no tokens. It logs what it receives (FAKE_LOG) and answers in stream-json.
-A message whose last line is `DO: [[what, value], ...]` is acted out: say, sleep, hub (a tool of the ships' hub)."""
-import http.client, json, os, re, sys, time
+A message whose last line is `DO: [[what, value], ...]` is acted out: say, sleep, later (a shell that ends after so many
+seconds and starts a turn of its own), hub (a tool of the ships' hub)."""
+import http.client, json, os, re, sys, threading, time
 
 args = sys.argv[1:]
 opt = lambda k: args[args.index(k) + 1] if k in args else None
@@ -45,6 +46,13 @@ def hub(tool, body):
 # What a supervisor writes at each request put to her, in turn; {id} is its number.
 verdicts = json.loads(os.environ.get("FAKE_VERDICTS", "[]"))
 
+def shell_ends():
+    """As Claude Code does when a shell in the background ends: a turn that no message began."""
+    out(type="system", subtype="init", session_id=sid)
+    out(type="assistant", message={"model": "fake", "content": [{"type": "text", "text": "the shell has ended"}]})
+    result(1, "the shell has ended")
+
+
 for line in sys.stdin:
     text = json.loads(line)["message"]["content"][0]["text"]
     log(got=text)
@@ -64,6 +72,8 @@ for line in sys.stdin:
             said = v
         elif what == "sleep":
             time.sleep(v)
+        elif what == "later":
+            threading.Timer(v, shell_ends).start()
         elif what == "context":
             out(type="assistant", message={"model": "fake", "usage": {"input_tokens": v}, "content": []})
         else:
