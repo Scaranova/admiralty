@@ -30,7 +30,7 @@ if opt("--input-format") != "stream-json":
     log(args=args)
     time.sleep(float(os.environ.get("FAKE_OFFICER_S", 0)))
     spend(1)
-    result(1, "RAS")
+    result(1, os.environ.get("FAKE_OFFICER_SAYS", "RAS"))
     sys.exit()
 ship, op = map(int, json.loads(opt("--mcp-config"))["mcpServers"]["admiralty"]["args"][1:])
 log(args=args, env={k: v for k, v in os.environ.items() if k.startswith("CLAUDE_CODE_") or k == "BASH_MAX_OUTPUT_LENGTH"})

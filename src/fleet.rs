@@ -17,12 +17,14 @@ async fn ship_by_name(app: &App, name: &str) -> Option<crate::db::Ship> {
 }
 
 /// The model and the effort of the assignee's next turn, read from an order (or a message) and its `effort` / `think`.
-/// `from`: the author, as her message will name them. An order of the `board` without an effort asks for her own model.
+/// `from`: the author, as her message will name them. An order of the `board` without an effort asks for her own model, and
+/// the ladder may start one lower than its effort says; a message takes its model at once.
 fn want(app: &App, to: &crate::db::Ship, op: i64, from: &str, order: &Value, board: bool) {
-    let model = crate::models::effort_of(order).or(board.then(String::new)).map(|e| crate::models::for_effort(to, &e));
+    let (model, with) = if board { (Some(crate::ladder::model_for(app, to, op, order)), agent::Source::Board) }
+        else { (crate::models::effort_of(order).map(|e| crate::models::for_effort(to, &e)), agent::Source::Message) };
     let think = crate::models::think_of(order);
     if model.is_none() && think.is_none() { return; }
-    app.wanted.lock().unwrap().entry((to.id, op)).or_default().push(agent::Wanted { from: from.into(), model, think, board });
+    app.wanted.lock().unwrap().entry((to.id, op)).or_default().push(agent::Wanted { from: from.into(), model, think, with });
 }
 
 /// One order on the board; handed to its assignee now, or later when its prerequisites are done.
@@ -83,6 +85,8 @@ async fn order_ended(app: &App, op: i64, id: i64, closed_by: Option<i64>) {
         app.order_ended.lock().unwrap().insert((x, op));
         app.given.lock().unwrap().remove(&(x, op));
     }
+    app.climbed.lock().unwrap().remove(&(op, id));
+    app.review_fails.lock().unwrap().remove(&(op, id));
 }
 
 /// Orders waiting on others are handed over once every prerequisite is done.
@@ -216,6 +220,23 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
                 release_waiting(&app, op).await;
             }
             json!({"ok": n > 0})
+        }
+        "escalate" if crate::switches::on(crate::switches::LADDER) => {
+            if !app.allow_chatter(op).await { return Ok(Json(json!({"error": "budget limit reached for this operation; report to the Admiral and wait for orders"}))); }
+            match crate::ladder::climb(&app, &me, op, "escalate", s(&b, "reason")).await.map_err(err)? {
+                Some(c) => {
+                    // Her last words of this turn are no report to the author: the order goes on. As if she had written to her
+                    // (send_message above); any other ship who set off this turn still gets her answer.
+                    app.turn.lock().unwrap().entry((ship, op)).or_default().1.insert(c.author.clone());
+                    // Asked for with the message, so that a lighter one handed over with it does not go before it.
+                    app.wanted.lock().unwrap().entry((ship, op)).or_default()
+                        .push(agent::Wanted { from: c.author.clone(), model: Some(c.to.clone()), think: None, with: agent::Source::Climb(c.order) });
+                    // From the order's author: it waits for the end of this turn, and the report goes to her.
+                    crate::deliver(app.clone(), me.clone(), op, &c.author, &c.goes_on()).await.map_err(err)?;
+                    json!({"ok": true, "note": format!("Order {} goes on, on {}, once your turn ends: end it now.", c.order, c.to)})
+                }
+                None => json!({"ok": false, "note": "nothing changed: no open order of yours can go higher than this. If you have just climbed, end your turn; otherwise tell the order's author what blocks you."}),
+            }
         }
         "lock_file" => {
             let mut l = app.locks.lock().await;

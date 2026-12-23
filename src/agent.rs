@@ -80,8 +80,9 @@ be messaged from it. To involve other ships, open an operation with create_opera
 give it) and point the Admiral to it.".to_string()
     } else { format!("Current operation: #{}.", op.name) };
     let review = if ship.role.starts_with("escort") { crate::review::escort_rules() } else { String::new() };
+    let ladder = if crate::switches::on(crate::switches::LADDER) { crate::ladder::RULE } else { "" };
     format!("{RULES}\nYou are {} ({}), role: {}. Personality: {}\n{place}\n\
-Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].{review}",
+Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].{review}{ladder}",
             ship.name, ship.class, ship.role, ship.persona)
 }
 
@@ -217,9 +218,13 @@ fn short_tools(role: &str) -> String {
     if role.starts_with("escort") { format!("{list},Skill") } else { list.into() }
 }
 
-/// The model and the effort (`think`) an author asked for, until the message they go with is handed over. `board`: an
-/// order of the board, which says itself when it ends.
-pub struct Wanted { pub from: String, pub model: Option<String>, pub think: Option<String>, pub board: bool }
+/// The model and the effort (`think`) an author asked for, until the message they go with is handed over.
+pub struct Wanted { pub from: String, pub model: Option<String>, pub think: Option<String>, pub with: Source }
+
+/// What asked for them: an order of the board, which says itself when it ends; a message; or an order of hers that climbed
+/// and goes on (ladder.rs), which is no new one.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Source { Board, Message, Climb(i64) }
 
 /// The effort Claude Code picks itself when nobody chose one.
 const AUTO: &str = "auto";
@@ -251,17 +256,17 @@ fn next_level(asked: Option<String>, work: Vec<String>, authors: Authors, own: &
 }
 
 /// The orders she has open on the board.
-fn open_orders<'a>(tasks: &'a [Value], ship: &Ship) -> Vec<&'a Value> {
+pub fn open_orders<'a>(tasks: &'a [Value], ship: &Ship) -> Vec<&'a Value> {
     tasks.iter().filter(|t| t["status"] == "open" && t["assignee"].as_str().is_some_and(|a| a.trim_start_matches('@').eq_ignore_ascii_case(&ship.name))).collect()
 }
 
 /// Of a model or of an effort; one is never compared with the other. AUTO stands with high, the API's own default.
 fn rank(level: &str) -> Option<usize> {
     let level = if level == AUTO { "high" } else { level };
-    ["haiku", "sonnet", "opus", "fable"].iter().position(|k| level.contains(k)).or_else(|| crate::models::THINKS.iter().position(|t| *t == level))
+    crate::models::rank(level).or_else(|| crate::models::THINKS.iter().position(|t| *t == level))
 }
 
-fn strongest(levels: Vec<String>) -> Option<String> { levels.into_iter().max_by_key(|m| rank(m)) }
+pub fn strongest(levels: Vec<String>) -> Option<String> { levels.into_iter().max_by_key(|m| rank(m)) }
 
 /// What an order off the board asked for lasts until the next order (`renewed`; `asked`: what that one asks for off the
 /// board), or until the Admiral speaks.
@@ -278,7 +283,7 @@ fn judges(text: &str) -> bool {
 }
 
 /// Her own model (or effort), unless this one is at least as strong: what a light order runs on must not judge.
-fn at_least(target: String, own: &str) -> String {
+pub fn at_least(target: String, own: &str) -> String {
     match (rank(&target), rank(own)) {
         (Some(t), Some(o)) if t >= o => target,
         _ => own.into(),
@@ -292,14 +297,14 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     app.meters.lock().unwrap().entry(key).or_default().began = Some(std::time::Instant::now());
     let current = app.models.lock().unwrap().get(&key).cloned();
     // `ship` may come from a process started on another model: her own is in the database.
-    let (own, mut work, mut thinking) = {
+    let (own, mut work, mut thinking, open) = {
         let db = app.db.lock().await;
         let me = db.ship(ship.id)?.unwrap_or_else(|| ship.clone());
         let tasks = db.tasks(op)?;
         let open = open_orders(&tasks, &me);
         // Without an effort, her own model.
-        let models: Vec<String> = open.iter().map(|t| crate::models::for_effort(&me, t["effort"].as_str().unwrap_or(""))).collect();
-        (me.model, models, open.iter().map(|t| crate::models::think_of(t)).collect::<Vec<_>>())
+        let models: Vec<String> = open.iter().map(|t| crate::ladder::model_for(&app, &me, op, t)).collect();
+        (me.model, models, open.iter().map(|t| crate::models::think_of(t)).collect::<Vec<_>>(), open.iter().filter_map(|t| t["id"].as_i64()).collect::<Vec<_>>())
     };
     let from = authors(reply_to);
     // What the authors of this message asked for; what another asked waits for the message it goes with.
@@ -307,7 +312,8 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
         let mut all = app.wanted.lock().unwrap();
         let (here, later): (Vec<Wanted>, Vec<Wanted>) = all.remove(&key).unwrap_or_default().into_iter().partition(|w| reply_to.split(',').any(|f| f == w.from));
         if !later.is_empty() { all.insert(key, later); }
-        here
+        // An order that climbed and was closed, or given to another, before this message.
+        here.into_iter().filter(|w| !matches!(w.with, Source::Climb(id) if !open.contains(&id))).collect()
     };
     // set_effort's, which goes before what her open orders ask until the next order that asks for one.
     let (own_think, just_set) = {
@@ -319,9 +325,9 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
         let mut all = app.given.lock().unwrap();
         let (model, think) = all.entry(key).or_default();
         // An order not on the board has no end of its own.
-        let off = |level: fn(&Wanted) -> Option<String>| asked.iter().filter(|w| !w.board).filter_map(level).collect::<Vec<_>>();
-        lasting(model, off(|w| w.model.clone()), asked.iter().any(|w| w.model.is_some()), from);
-        lasting(think, off(|w| w.think.clone()), asked.iter().any(|w| w.board || w.think.is_some()), from);
+        let off = |level: fn(&Wanted) -> Option<String>| asked.iter().filter(|w| w.with == Source::Message).filter_map(level).collect::<Vec<_>>();
+        lasting(model, off(|w| w.model.clone()), asked.iter().any(|w| w.model.is_some() && !matches!(w.with, Source::Climb(_))), from);
+        lasting(think, off(|w| w.think.clone()), asked.iter().any(|w| w.with == Source::Board || w.think.is_some()), from);
         // A light message is over with its turn.
         let kept = |given: &Option<String>, own: &str| given.clone().filter(|m| at_least(m.clone(), own) == *m);
         work.extend(kept(model, &own));

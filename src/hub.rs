@@ -23,18 +23,23 @@ fn post(path: &str, body: &Value) -> Value {
     go().unwrap_or_else(|e| json!({"error": e.to_string()}))
 }
 
-fn tools() -> Value {
+fn tools() -> Value { tools_for(crate::switches::on(crate::switches::LADDER)) }
+
+fn tools_for(ladder: bool) -> Value {
     let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
     let summary = || json!({"type": "string", "description": "headline of the order for the board, at most 8 words (e.g. \"Fix the login redirect\")"});
     let effort = || json!({"type": "string", "enum": crate::models::EFFORTS,
         "description": "model the order is worked on: light = Haiku (lookups, renames, mechanical edits), standard = Sonnet (ordinary code, tests), deep = Opus or the ship's own top model (design, hard bugs). Omit it on a board order to run that on her own model, on a message to follow the work she is on."});
+    // With the ladder, what an order of the board says is where it may end, not where it starts.
+    let order_effort = || if !ladder { effort() } else { json!({"type": "string", "enum": crate::models::EFFORTS,
+        "description": "the strongest model the order may climb to: light = Haiku (lookups, renames, mechanical edits), standard = Sonnet (ordinary code, tests), deep = Opus or the ship's own top model (design, hard bugs). She starts on her own model, at most one step under it, and climbs when she is stuck or full reviews keep finding faults; with think xhigh or max she starts on it. Omit it to run the order on her own model."}) };
     let think = || json!({"type": "string", "enum": crate::models::THINKS,
         "description": "how hard the assignee thinks, apart from the model: low = fast (mechanical, obvious), medium = ordinary, high = careful (subtle logic, reviews), xhigh/max = the hardest bugs, proofs, security. Omit to follow effort (light→low, standard→medium, deep→high)."});
     let few = crate::switches::on(crate::switches::NAMED_NO_START);
     let (order_calls, post_calls) = if few {
         ("only the ships the order begins with (@Name, @Name: …) are called in besides, the flagship assigns the others", "or the ships it begins with (@Name: …)")
     } else { ("ships named with @Name in the order are called in", "or the ships @mentioned in it") };
-    json!([
+    let mut all = json!([
         {"name": "send_message", "description": "Send a message to another ship of the fleet (by name) in this operation; she joins it if needed and receives it as an order or report. Use for handoffs, questions, results. No small talk.",
          "inputSchema": s(json!({"to": {"type": "string"}, "text": {"type": "string"}, "effort": effort(), "think": think()}), &["to", "text"])},
         {"name": "set_effort", "description": "Set how hard a ship thinks from her next turn on (low, medium, high, xhigh, max): yourself by default; another ship (name) if you are the flagship or a battleship. Lower it for routine work or when the Admiral's plan usage runs high (see fleet_status), raise it before subtle work. It goes before what her open orders asked for, until a new order asks for an effort.",
@@ -43,11 +48,11 @@ fn tools() -> Value {
          "inputSchema": s(json!({}), &[])},
         {"name": "post_task", "description": "Add an order to this operation's board, optionally assigned to a ship (she is told). With `after` (order ids) it waits and is handed over automatically when those are done.",
          "inputSchema": s(json!({"title": {"type": "string", "description": "the whole order, as the ship must receive it"}, "summary": summary(),
-                                 "assignee": {"type": "string"}, "effort": effort(), "think": think(),
+                                 "assignee": {"type": "string"}, "effort": order_effort(), "think": think(),
                                  "after": {"type": "array", "items": {"type": "integer"}}}), &["title", "summary"])},
         {"name": "post_tasks", "description": "Post several orders at once (each with title, assignee, optional after): one call to dispatch a whole plan. Prefer it over several post_task.",
          "inputSchema": s(json!({"tasks": {"type": "array", "items": {"type": "object", "properties": {
-             "title": {"type": "string"}, "summary": summary(), "assignee": {"type": "string"}, "effort": effort(), "think": think(), "after": {"type": "array", "items": {"type": "integer"}}},
+             "title": {"type": "string"}, "summary": summary(), "assignee": {"type": "string"}, "effort": order_effort(), "think": think(), "after": {"type": "array", "items": {"type": "integer"}}},
              "required": ["title", "summary"]}}}), &["tasks"])},
         {"name": "reassign_task", "description": "Give an open order to another ship (she is told).",
          "inputSchema": s(json!({"id": {"type": "integer"}, "assignee": {"type": "string"}}), &["id", "assignee"])},
@@ -115,7 +120,12 @@ fn tools() -> Value {
          "inputSchema": s(json!({"id": {"type": "integer"}, "allow": {"type": "boolean"}, "always": {"type": "boolean"}, "reason": {"type": "string"}}), &["id", "allow"])},
         {"name": "approve", "description": "Permission prompt (called by Claude Code, not by you).",
          "inputSchema": s(json!({"tool_name": {"type": "string"}, "input": {"type": "object"}}), &["tool_name"])}
-    ])
+    ]);
+    if let Some(v) = all.as_array_mut().filter(|_| ladder) {
+        v.push(json!({"name": "escalate", "description": "You are stuck on an order of the board: the rest of it runs on a stronger model, when its effort allows. Not for a long order, nor for the findings of a step review.",
+            "inputSchema": s(json!({"reason": {"type": "string", "description": "what fails and what you tried, in one or two sentences"}}), &["reason"])}));
+    }
+    all
 }
 
 /// A required parameter that is absent or empty: say so, instead of delivering an empty message.
@@ -164,5 +174,21 @@ pub fn run(ship: i64, op: i64) {
         };
         let _ = writeln!(out, "{}", json!({"jsonrpc": "2.0", "id": id, "result": result}));
         let _ = out.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    #[test]
+    fn the_ladder_adds_one_tool_and_words_the_effort_of_an_order() {
+        let (off, on) = (super::tools_for(false), super::tools_for(true));
+        let (off, on) = (off.as_array().unwrap(), on.as_array().unwrap());
+        let names = |v: &[Value]| v.iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(names(off), names(&on[..off.len()]));
+        assert_eq!(names(&on[off.len()..]), ["escalate"]);
+        let changed: Vec<_> = off.iter().zip(on).filter(|(a, b)| a != b).map(|(a, _)| a["name"].as_str().unwrap()).collect();
+        assert_eq!(changed, ["post_task", "post_tasks"]);
     }
 }
