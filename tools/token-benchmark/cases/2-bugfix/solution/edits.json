@@ -1,0 +1,12 @@
+[
+ {
+  "file": "stockroom/orders.py",
+  "old": "        inventory.release(store, {line.sku: line.quantity for line in order.lines})",
+  "new": "        inventory.release(store, quantities(order))"
+ },
+ {
+  "file": "tests/test_orders.py",
+  "old": "    def test_early_cancellation_is_free(self):",
+  "new": "    def test_cancelling_frees_a_product_listed_twice(self):\n        order = self.order((\"LAMP-1\", 2), (\"LAMP-1\", 3))\n        orders.confirm(self.store, order.id)\n        orders.cancel(self.store, order.id)\n        self.assertEqual(self.store.level(\"LAMP-1\").reserved, 0)\n\n    def test_early_cancellation_is_free(self):"
+ }
+]

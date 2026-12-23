@@ -21,9 +21,9 @@ later, with whatever else was said, when she next receives one.
 
 ## `ADMIRALTY_SHORT_TOOLS`: a short tool list
 
-Ships start with `--tools Bash,Read,Edit,Write,ToolSearch,TaskStop,WebFetch,WebSearch`; the escorts keep `Skill`
+Ships start with `--tools Bash,Read,Edit,Write,ToolSearch,TaskStop,WebFetch,WebSearch,CronCreate,CronDelete`; the escorts keep `Skill`
 too, since a repository's review rules may be in a skill. The one-shot reviews have their own list and are not touched.
-What goes: subagents, notebooks, plans, schedules, workflows.
+What goes: subagents, notebooks, plans, cloud schedules, workflows. `CronCreate` and `CronDelete` stay for the timer of `/night-watch`.
 
 `Grep` and `Glob` were in the list up to 1.1.0. Claude Code 2.1.357 does not offer them by default, and with them ships
 read 7 or 8 files one by one where they had used a single command (benchmark case 1, 2 runs of 2: 674 to 762 output

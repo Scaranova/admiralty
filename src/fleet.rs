@@ -164,7 +164,10 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
                        "shells": app.shells_line(x.id, op), "last_message": last, "workdir": wt.get(&(x.id, op)),
                        "model": app.models.lock().unwrap().get(&(x.id, op)), "think": app.thinks.lock().unwrap().get(&(x.id, op))})
             }).collect();
-            json!({"operation": db.operation(op).map_err(err)?, "fleet": roster, "admiral_plan_usage": app.usage_line()})
+            let runs: Vec<String> = crate::elsewhere::run_lines(&db, op).map_err(err)?.into_iter().map(|(_, l)| l).collect();
+            let mut v = json!({"operation": db.operation(op).map_err(err)?, "fleet": roster, "admiral_plan_usage": app.usage_line()});
+            if !runs.is_empty() { v["declared_runs"] = json!(runs); }
+            v
         }
         "post_task" => json!({"id": post_one(&app, &me, op, &b).await?}),
         // Several orders in one call: one flagship turn instead of one per order.
@@ -218,6 +221,8 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             }
             json!({"ok": n > 0})
         }
+        "declare_run" => crate::elsewhere::declare(&app, &me, op, &b).await.map_err(err)?,
+        "end_run" => crate::elsewhere::end(&app, &me, op, &b).await.map_err(err)?,
         "lock_file" => {
             let mut l = app.locks.lock().await;
             let path = s(&b, "path").to_string();
@@ -268,21 +273,12 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
                 json!({"message": m.id, "author": who(&m.author), "pinned_by": who(&by), "text": body.chars().take(400).collect::<String>()})
             }).collect::<Vec<_>>())
         }
-        "ask_admiral" => {
-            let body = json!({"question": s(&b, "question"), "options": b["options"].as_array().cloned().unwrap_or_default(), "ship": me.name});
-            let may_notify = app.post(op, &ship.to_string(), "question", &body.to_string()).await;
-            app.asked.lock().unwrap().insert((ship, op));
-            app.attention_changed();
-            app.state(ship, op, "waiting", "question to the Admiral");
-            if may_notify { notify(&format!("{} — question for the Admiral", me.name), s(&b, "question")); }
-            json!({"ok": true, "note": "The Admiral's answer will arrive as a message. End your turn now."})
-        }
+        "ask_admiral" => crate::decisions::ask(&app, &me, op, &b).await.map_err(err)?,
         "set_effort" => {
             let t = crate::models::think_of(&json!({"think": s(&b, "think")})).ok_or_else(|| err("think: low, medium, high, xhigh or max"))?;
             // Another ship's effort is a command: the flagship's or a battleship's.
             let who = if s(&b, "name").is_empty() || s(&b, "name").eq_ignore_ascii_case(&me.name) { me.clone() } else {
-                if !matches!(me.role.as_str(), "flagship" | "battleship" | "escort-lead")
-                    && !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == me.id) {
+                if !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| crate::elsewhere::commands(&me, &o)) {
                     return Ok(Json(json!({"error": "only the flagship and the battleships set another ship's effort"})));
                 }
                 ship_by_name(&app, s(&b, "name")).await.ok_or_else(|| err("no such ship"))?
@@ -305,11 +301,19 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             json!({"id": id, "name": name, "note": "The operation's channel name may be refined in a few seconds."})
         }
         "list_operations" => {
-            let ops = app.db.lock().await.operations().map_err(err)?;
+            let (ops, runs) = {
+                let db = app.db.lock().await;
+                (db.operations().map_err(err)?, crate::elsewhere::run_lines(&db, op).map_err(err)?)
+            };
             let mut folders: Vec<String> = ops.iter().filter(|o| !o.folder.is_empty()).map(|o| o.folder.clone()).collect();
             folders.sort_by_key(|f| f.to_lowercase()); folders.dedup();
             json!({"folders": folders, "operations": ops.into_iter()
-                .map(|o| json!({"name": o.name, "kind": o.kind, "status": o.status, "folder": o.folder})).collect::<Vec<_>>()})
+                .map(|o| {
+                    let mut v = json!({"name": o.name, "kind": o.kind, "status": o.status, "folder": o.folder});
+                    let here: Vec<&String> = runs.iter().filter(|r| r.0 == o.id).map(|r| &r.1).collect();
+                    if !here.is_empty() { v["declared_runs"] = json!(here); }
+                    v
+                }).collect::<Vec<_>>()})
         }
         "move_operation" | "rename_operation" | "reopen_operation" => {
             let o = find_op(&*app.db.lock().await, s(&b, "name")).filter(|o| o.kind == "op").ok_or_else(|| err("no such operation"))?;
@@ -374,6 +378,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
                 find_op(&*app.db.lock().await, s(&b, "name")).filter(|o| o.kind == "op").ok_or_else(|| err("no such operation"))?.id
             };
             app.db.lock().await.set_operation_status(target, "done").map_err(err)?;
+            crate::decisions::close(&app, target, None).await;
             let may_notify = app.post(target, "system", "text", &format!("🏁 Mission accomplished — @{}: {}", me.name, s(&b, "summary"))).await;
             app.emit(json!({"kind": "operations"}));
             if may_notify { notify("Mission accomplished", s(&b, "summary")); }
@@ -394,6 +399,11 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "answer_permission" => return answer_permission(app, me, b).await,
         _ => return Err(err("unknown tool")),
     };
+    // The plan is being carried out, somebody is engaged: its questions wait for him no longer than others.
+    // Not a message: she may only be asking a scout while she revises the plan.
+    if ENGAGE.contains(&tool.as_str()) && tool != "send_message" && r.get("error").is_none() && r["ids"].as_array().is_none_or(|v| !v.is_empty()) {
+        app.db.lock().await.go_given(op).map_err(err)?;
+    }
     Ok(Json(r))
 }
 

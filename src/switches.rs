@@ -9,7 +9,8 @@ pub const SHORT_TOOLS: &str = "ADMIRALTY_SHORT_TOOLS";
 /// ToolSearch loads the hub's own tools; TaskStop ends a shell left in the background. Without WebFetch no page could be
 /// read: Claude Code reads them through a subagent, which this list leaves out. Not Grep and Glob, which Claude Code
 /// 2.1.357 does not offer by default: with them, ships read file after file where one command did.
-pub const SHORT_TOOLS_LIST: &str = "Bash,Read,Edit,Write,ToolSearch,TaskStop,WebFetch,WebSearch";
+/// CronCreate and CronDelete: /night-watch has the ships set a timer for the usage reset.
+pub const SHORT_TOOLS_LIST: &str = "Bash,Read,Edit,Write,ToolSearch,TaskStop,WebFetch,WebSearch,CronCreate,CronDelete";
 
 /// Supervisors answer permission requests with a line of text (verdict.rs).
 pub const ONE_CALL_VERDICT: &str = "ADMIRALTY_ONE_CALL_VERDICT";
