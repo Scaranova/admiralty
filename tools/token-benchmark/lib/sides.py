@@ -322,8 +322,23 @@ class Fleet(Side):
             if git("status", "--porcelain", where=tree["dir"]):
                 self.leftovers.append(Path(tree["dir"]).name)
 
+    def _keep_states(self) -> None:
+        """The ships' last states and queues are only in the daemon's memory. A ship still at work at the end though the last
+        line sent to her was "/compact" (a known fault of both builds) makes the run void if messages wait for her: a pause
+        writes those to the database, without a model call."""
+        try:
+            states = self._get("/api/snapshot")["states"]
+            (self.job.results / "states.json").write_text(json.dumps(states, indent=1))
+            # By what was sent to her, not by the state's detail: a later thought of hers wipes "/compact" from it.
+            sent = {p["ship"]: p["turns"][-1]["text"] for p in measure.processes(self.job.results) if p["kind"] == "ship" and p["turns"]}
+            if stuck := [s for s in states if s["state"] == "thinking" and sent.get(s["ship"]) == "/compact"]:
+                self._call(f"/api/operations/{stuck[0]['op']}/messages", {"text": "/pause"})
+        except (OSError, ValueError) as error:      # without the proof, the run counts as it ended
+            self.job.results.joinpath("states.error").write_text(repr(error))
+
     def stop(self) -> None:
         if self.process.poll() is None:
+            self._keep_states()
             self.process.terminate()
             try:
                 self.process.wait(10)

@@ -118,6 +118,12 @@ limit is also done again, and keeps counting as a failure.
 Comparisons use tokens and API-equivalent cost, never the share of the plan. A share that is quoted is "measured under the doubled usage
 valid until 3 January".
 
+**A ship stuck on `/compact`** is a fault of both builds; such a run is void, but only if its folder proves all of: in
+`states.json` she is still `thinking`; the last line of her `procs/*/stdin.log` is `/compact` and her `stdout.log` has a `result`
+after it (no compaction in progress); in `bench.db`, table `pause`, her `orders` hold the messages that waited for her. To void
+it, add the reason to `invalid` in its `run.json`: the folder is kept, the report lists it with its cost, and the same suite
+command does the run again.
+
 **Every run leaves `run.json`**, from its first second on, also when the harness is killed: that one counts as invalid, with what it had
 spent. A check that cannot be made is a failed check. A session or daemon that dies has failed its run; a fault of the harness says
 nothing about the side, so it is invalid and stops the suite. A run in which Admiralty's own message limit held the ships back has the

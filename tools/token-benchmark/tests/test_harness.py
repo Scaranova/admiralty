@@ -82,6 +82,7 @@ PLANS = {
     "Bbranch": ("2", "before", "branch"), "Bstuck": ("2", "before", "stuck", "--minutes", "0.6"), "Bchatter": ("2", "before", "chatter"),
     "Alost": ("1", "plain", "lost"), "Blost": ("1", "before", "lost"), "Adie": ("1", "plain", "die"),
     "Aother": ("1", "plain", "othermodel"), "Bother": ("1", "before", "othermodel"), "Anoprice": ("1", "plain", "noprice"),
+    "Cwedge": ("2", "after", "wedge", "--minutes", "0.3"),
 }
 
 
@@ -135,6 +136,17 @@ class Runs(unittest.TestCase):
         self.assertEqual((record["ships"], record["processes"], record["probe"]["calls"]), (2, 8, 1))
         self.assertEqual([m["ok"] for m in record["merges"]], [True])
         self.assertEqual(record["orders_left_open"], 0)
+
+    def test_a_ship_stuck_on_compact_leaves_the_proof(self):
+        record, folder = self.run_of("Cwedge")
+        self.assertEqual(record["status"], "time limit")
+        states = json.loads((folder / "states.json").read_text())
+        self.assertIn((1, "thinking"), [(s["ship"], s["state"]) for s in states])
+        with sqlite3.connect(folder / "bench.db") as db:
+            paused = json.loads(db.execute("SELECT body FROM pause").fetchone()[0])
+        flagship = next(s for s in paused["ships"] if s["ship"] == 1)
+        self.assertTrue(any("Still on it." in line for line in flagship["orders"]), flagship)
+        self.assertNotIn("Still on it.", "".join(p.read_text() for p in folder.glob("procs/*/stdin.log")))
 
     def test_the_pin_holds_whatever_the_orders_say(self):
         record, folder = self.run_of("B2")

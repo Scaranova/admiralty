@@ -184,6 +184,8 @@ def flagship(text):
         elif State.turns == 1 and PLAN["work"]:
             say(f"@{WORKER} takes it.")
             hub("post_tasks", tasks=[{"title": "Do the work", "summary": "Work", "assignee": WORKER, "effort": PLAN.get("effort", "light"), "think": "low"}])
+            if PLAN["behaviour"] == "wedge":
+                say("Handed out.", write=45000)
         else:
             say(answer(), write=45000)      # enough growth for the daemon's compaction
 
@@ -192,6 +194,9 @@ def battleship(text):
     if "Order " in text and "Report:" not in text:
         order = State.order = int(text.rsplit("Order ", 1)[1].split()[0])
         say("On it.")
+        if PLAN["behaviour"] == "wedge":
+            time.sleep(3)       # the flagship is on her compaction by then
+            hub("send_message", to="Nagato", text="Still on it.")
         assert hub("approve", tool_name="Bash", input={"command": "python3 -m unittest"})["behavior"] == "allow"
         if PLAN["probe"] == "permission":       # every build must still ask for this one
             assert hub("approve", tool_name="Bash", input={"command": "rm -r docs/old"})["behavior"] == "allow"
@@ -252,6 +257,8 @@ def main():
             bill("compact", output=2000, write=0)
             State.context = 5000
             out({"type": "system", "subtype": "compact_boundary"})
+            if PLAN["behaviour"] == "wedge":    # the daemons' fault: words of hers during a compaction leave her on "/compact"
+                say("Meanwhile.")
             result()
             continue
         if PLAN["behaviour"] == "hang":
