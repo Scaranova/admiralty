@@ -169,17 +169,29 @@ pub async fn wake(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str
     Ok(())
 }
 
-/// Her turn is over: what reached her meanwhile, as one message that asks her to answer each.
+/// What reached her during a turn (who gets a report, line), as one message that asks her to answer each. `one_call`:
+/// permission requests are answered with bare lines, which leave no room for words about the other messages.
+fn batch(mail: &[(String, String)], one_call: bool) -> String {
+    if let [(_, line)] = mail { return line.clone(); }
+    let asked = mail.iter().filter(|(to, l)| one_call && to.is_empty() && !crate::verdict::requests(l).is_empty()).count();
+    let mixed = asked > 0 && asked < mail.len();
+    let head = if mixed {
+        format!("{} messages reached you during your last turn. Answer the permission requests among them first, each with answer_permission; \
+then handle EVERY other one, in order, and say what you did for each:", mail.len())
+    } else if asked > 0 { "Permission requests reached you during your last turn. Your whole message is their verdicts, one line for each:".into() }
+    else { format!("{} messages reached you during your last turn. Handle EVERY one of them, in order, and say what you did for each:", mail.len()) };
+    let lines = mail.iter().enumerate().map(|(k, (_, l))| format!("{}. {}", k + 1, if mixed { crate::verdict::by_tool(l) } else { l.clone() }));
+    format!("{head}\n\n{}", lines.collect::<Vec<_>>().join("\n\n"))
+}
+
+/// Her turn is over: what reached her meanwhile is handed over.
 fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
         let mail = app.inbox.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
         if mail.is_empty() { return; }
         let mut to: Vec<String> = vec![];
         for (r, _) in &mail { if !r.is_empty() && !to.contains(r) { to.push(r.clone()); } }
-        let text = if mail.len() == 1 { mail[0].1.clone() } else {
-            format!("{} messages reached you during your last turn. Handle EVERY one of them, in order, and say what you did for each:\n\n{}",
-                    mail.len(), mail.iter().enumerate().map(|(k, (_, l))| format!("{}. {l}", k + 1)).collect::<Vec<_>>().join("\n\n"))
-        };
+        let text = batch(&mail, crate::switches::on(crate::switches::ONE_CALL_VERDICT));
         app.orders.lock().unwrap().insert((ship.id, op), mail.iter().map(|m| m.1.clone()).collect());
         let _ = say(app.clone(), ship, op, &to.join(","), &text).await;
     })
@@ -584,7 +596,7 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
 
 #[cfg(test)]
 mod tests {
-    use super::{at_least, authors, breaks_in, judges, next_model, open_orders, reply_target, with_context, Authors};
+    use super::{at_least, authors, batch, breaks_in, judges, next_model, open_orders, reply_target, with_context, Authors};
 
     #[test]
     fn the_model_is_that_of_the_work_she_is_on() {
@@ -629,6 +641,21 @@ mod tests {
         assert_eq!(at_least("opus".into(), "sonnet"), "opus");
         assert_eq!(at_least("claude-haiku-5-5".into(), "claude-sonnet-5-6"), "claude-sonnet-5-6");
         assert_eq!(at_least("something".into(), "opus"), "opus");
+    }
+
+    #[test]
+    fn a_batch_gives_one_instruction() {
+        let request = |id: i64| (String::new(), format!("[Akagi] {}{id} from @Akagi: ls\n{} {}", crate::fleet::PERMISSION_HEAD, crate::verdict::form(id), crate::fleet::PERMISSION_TAIL));
+        let order = ("Nagato".to_string(), "[Nagato] build".to_string());
+        let alone = batch(&[request(7)], true);
+        assert!(alone.starts_with("[Akagi]") && alone.contains("GRANT 7"));
+        let requests = batch(&[request(7), request(8)], true);
+        assert!(requests.contains("GRANT 7") && requests.contains("GRANT 8") && !requests.contains("say what you did"));
+        let mixed = batch(&[request(7), order.clone()], true);
+        assert!(!mixed.contains("GRANT") && mixed.contains("answer_permission with id 7") && mixed.contains("say what you did") && judges(&mixed), "{mixed}");
+        // As before without requests, or without the switch.
+        assert_eq!(batch(&[order.clone(), order.clone()], true), batch(&[order.clone(), order.clone()], false));
+        assert!(batch(&[request(7), order], false).contains("Handle EVERY one of them"));
     }
 
     #[test]

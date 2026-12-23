@@ -526,12 +526,9 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
             let input: String = b["input"].to_string().chars().take(6000).collect();
             let text = if crate::switches::on(crate::switches::ONE_CALL_VERDICT) {
                 format!("{PERMISSION_HEAD}{id} from @{}: {summary}\n{why}Tool: {}\nInput: {input}\n\
-                You answer it in the Admiral's place. Unless you must check something first, your whole message is one line per \
-                request, nothing before or after it, and no tool call:\nGRANT {id}\nor\nREFUSE {id}: the reason, for her to read\n\
-                Any other wording decides nothing. (answer_permission remains for `always`, which grants her this tool for the \
-                rest of the operation, or to add a note to a grant.) \
+                You answer it in the Admiral's place. {} \
                 Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
-                scope or outside its working directories. {PERMISSION_TAIL}", me.name, s(&b, "tool_name"))
+                scope or outside its working directories. {PERMISSION_TAIL}", me.name, s(&b, "tool_name"), crate::verdict::form(id))
             } else { format!("{PERMISSION_HEAD}{id} from @{}: {summary}\n{why}Tool: {}\nInput: {input}\n\
                 You answer it in the Admiral's place: call answer_permission with id {id} and allow true or false \
                 (always true to grant this tool to her for the rest of the operation, reason to explain a refusal \

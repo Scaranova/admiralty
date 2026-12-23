@@ -31,11 +31,26 @@ pub struct Asked { pub id: i64, pub again: bool }
 
 pub const AGAIN: &str = "Still waiting for your verdict: ";
 
+const AGAIN_FORM: &str = "Your whole message must be one line for each, `GRANT <number>` or `REFUSE <number>: reason`; or call answer_permission.";
+
+/// How a request wants its answer.
+pub fn form(id: i64) -> String {
+    format!("Unless you must check something first, your whole message is one line per request, nothing before or after it, and no \
+tool call:\nGRANT {id}\nor\nREFUSE {id}: the reason, for her to read\nAny other wording decides nothing. (answer_permission remains \
+for `always`, which grants her this tool for the rest of the operation, or to add a note to a grant.)")
+}
+
+/// A request or a reminder that arrives together with other messages: those want words of hers, which would void the
+/// lines, so it asks for the tool instead.
+pub fn by_tool(message: &str) -> String {
+    requests(message).iter().fold(message.replace(AGAIN_FORM, "Call answer_permission for each."), |m, a|
+        m.replace(&form(a.id), &format!("Call answer_permission with id {} and allow true or false, with the reason of a refusal.", a.id)))
+}
+
 /// Asks once more for those her turn left unanswered.
 pub fn reminder(ids: &[i64]) -> String {
     let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
-    format!("[Admiralty] {AGAIN}{}. Your whole message must be one line for each, `GRANT <number>` or `REFUSE <number>: reason`; \
-or call answer_permission. Without it the Admiral is asked.", ids.join(", "))
+    format!("[Admiralty] {AGAIN}{}. {AGAIN_FORM} Without it the Admiral is asked.", ids.join(", "))
 }
 
 /// The requests in a message to a supervisor, however many were gathered in it.
@@ -62,6 +77,16 @@ mod tests {
                   "GRANT 12\nGRANT 12", "GRANT 99999999999999999999", "GRANT ١٢", "GRANT 12\u{a0}"] {
             assert_eq!(parse(t), [], "{t:?}");
         }
+    }
+
+    #[test]
+    fn among_other_messages_the_tool_is_asked_for() {
+        let t = by_tool(&format!("[Akagi] Permission request 7 from @Akagi: ls\nInput: x\nYou answer it. {} Grant what she needs.", form(7)));
+        assert_eq!(t, "[Akagi] Permission request 7 from @Akagi: ls\nInput: x\nYou answer it. Call answer_permission with id 7 and allow true or false, \
+with the reason of a refusal. Grant what she needs.");
+        let r = by_tool(&reminder(&[5, 6]));
+        assert!(!r.contains("GRANT") && r.contains("5, 6. Call answer_permission for each."), "{r}");
+        assert_eq!(by_tool("[Nagato] build"), "[Nagato] build");
     }
 
     #[test]

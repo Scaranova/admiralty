@@ -41,6 +41,8 @@ A supervisor answers a request with a line of text, instead of a tool call follo
   code fence or space, a request answered twice, a refusal without a reason: the message decides nothing.
 - It counts only from the ship the request was put to, in the turn that put it to her, for a request that is still
   pending with her in that operation. One line about any other request, and none of the lines counts.
+- Requests that reach her together are answered in one message. Together with anything else, they ask for `answer_permission`
+  instead: words about the other messages would void the lines.
 - What her turn leaves unanswered is asked once more, then waits; after ten minutes the Admiral is called, as before.
 - `answer_permission` still works, and remains the way to grant `always` or to add a note to a grant.
 
