@@ -114,9 +114,10 @@ run on the one-hour cache, and only if permission requests cost the flagship no 
 
 ## `ADMIRALTY_SMALL_OUTPUT`: shorter shell output
 
-Ships get `BASH_MAX_OUTPUT_LENGTH=10000`: what a command prints beyond 10,000 characters is cut by Claude Code. Results of
-10,000 to 30,000 characters were 37 % of all tool text in past sessions, and all of it is read again on every call. Risk:
-the line that mattered is cut, or the ship reads the output again. Not tried with a real model.
+Ships get `BASH_MAX_OUTPUT_LENGTH=10000`. When a command prints more, Claude Code saves the whole to a file and shows the
+ship its first 2,000 characters or so and the path (tried on 2.1.357 with Haiku: 28 KB of output, 2,287 characters shown).
+Results of 10,000 to 30,000 characters were 37 % of all tool text in past sessions, and all of it is read again on every
+call. Risk: the ship reads the file after all, which costs a call more. How often is not measured.
 
 ## `ADMIRALTY_CACHE_5M`: a five-minute prompt cache
 
@@ -124,4 +125,4 @@ Ships' processes get `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`. It is documented (code.c
 env-vars: `5m` or `1h`, for the main conversation, from Claude Code 2.1.242); subagents have a variable of their own, left
 alone. A `FORCE_PROMPT_CACHING_5M` in the daemon's environment wins over it. Cheaper to write, but a ship who waits more
 than five minutes writes her whole context again: measure it last, with the other changes in place.
-Not tried on a real session.
+Tried on 2.1.357 with one short Haiku session: its writes were counted as five-minute ones. Its gain was not measured.
