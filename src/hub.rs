@@ -23,7 +23,8 @@ fn post(path: &str, body: &Value) -> Value {
     go().unwrap_or_else(|e| json!({"error": e.to_string()}))
 }
 
-fn tools() -> Value {
+/// `flagship`: with the tool only she can use.
+fn tools(flagship: bool) -> Value {
     let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
     let summary = || json!({"type": "string", "description": "headline of the order for the board, at most 8 words (e.g. \"Fix the login redirect\")"});
     let effort = || json!({"type": "string", "enum": crate::models::EFFORTS,
@@ -34,7 +35,7 @@ fn tools() -> Value {
     let (order_calls, post_calls) = if few {
         ("only the ships the order begins with (@Name, @Name: …) are called in besides, the flagship assigns the others", "or the ships it begins with (@Name: …)")
     } else { ("ships named with @Name in the order are called in", "or the ships @mentioned in it") };
-    json!([
+    let mut all = json!([
         {"name": "send_message", "description": "Send a message to another ship of the fleet (by name) in this operation; she joins it if needed and receives it as an order or report. Use for handoffs, questions, results. No small talk.",
          "inputSchema": s(json!({"to": {"type": "string"}, "text": {"type": "string"}, "effort": effort(), "think": think()}), &["to", "text"])},
         {"name": "set_effort", "description": "Set how hard a ship thinks from her next turn on (low, medium, high, xhigh, max): yourself by default; another ship (name) if you are the flagship or a battleship. Lower it for routine work or when the Admiral's plan usage runs high (see fleet_status), raise it before subtle work. It goes before what her open orders asked for, until a new order asks for an effort.",
@@ -125,12 +126,19 @@ fn tools() -> Value {
          "inputSchema": s(json!({"id": {"type": "integer"}, "allow": {"type": "boolean"}, "always": {"type": "boolean"}, "reason": {"type": "string"}}), &["id", "allow"])},
         {"name": "approve", "description": "Permission prompt (called by Claude Code, not by you).",
          "inputSchema": s(json!({"tool_name": {"type": "string"}, "input": {"type": "object"}}), &["tool_name"])}
-    ])
+    ]);
+    if let Some(v) = all.as_array_mut().filter(|_| flagship) {
+        v.push(json!({"name": "night_watch_plan", "description": "After /night-watch: write the Admiral's plan (a title and steps), or change one step (step, state).",
+            "inputSchema": s(json!({"title": {"type": "string"}, "steps": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "operation": {"type": "string"},
+                                        "state": {"type": "string"}, "why": {"type": "string"}}, "required": ["text"]}},
+                                    "step": {"type": "integer"}, "state": {"type": "string", "enum": crate::night_watch::STATES}, "why": {"type": "string"}}), &[])}));
+    }
+    all
 }
 
 /// A required parameter that is absent or empty: say so, instead of delivering an empty message.
 fn missing(tool: &str, args: &Value) -> Option<String> {
-    let all = tools();
+    let all = tools(true);
     let t = all.as_array()?.iter().find(|t| t["name"] == tool)?;
     let lacking: Vec<&str> = t["inputSchema"]["required"].as_array()?.iter().filter_map(Value::as_str)
         .filter(|k| args[*k].is_null() || args[*k].as_str().is_some_and(|v| v.trim().is_empty())).collect();
@@ -142,13 +150,14 @@ fn missing(tool: &str, args: &Value) -> Option<String> {
 pub fn run(ship: i64, op: i64) {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
+    let flagship = std::env::var(crate::night_watch::FLAGSHIP_ENV).is_ok_and(|v| v == "1");
     for line in stdin.lock().lines().map_while(Result::ok) {
         let Ok(req) = serde_json::from_str::<Value>(&line) else { continue };
         let Some(id) = req.get("id").cloned() else { continue }; // notifications need no reply
         let result = match req["method"].as_str().unwrap_or("") {
             "initialize" => json!({"protocolVersion": req["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                 "capabilities": {"tools": {}}, "serverInfo": {"name": "admiralty", "version": "0.1"}}),
-            "tools/list" => json!({"tools": tools()}),
+            "tools/list" => json!({"tools": tools(flagship)}),
             "tools/call" => {
                 let name = req["params"]["name"].as_str().unwrap_or("");
                 let mut args = req["params"]["arguments"].clone();

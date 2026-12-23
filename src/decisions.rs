@@ -119,11 +119,13 @@ pub async fn ask(app: &Arc<App>, me: &Ship, op: i64, b: &Value) -> anyhow::Resul
         (m, wait.map(|w| db.clock(now() + w)).transpose()?)
     };
     let id = m.id;
+    // A night watch holds back the notification of a question (see night_watch::judge).
+    let may_notify = m.calls != Some(false);
     app.emit(json!({"kind": "message", "message": m}));
     app.asked.lock().unwrap().insert((me.id, op));
     app.attention_changed();
     app.state(me.id, op, "waiting", "question to the Admiral");
-    crate::notify(&format!("{} — question for the Admiral", me.name), &question);
+    if may_notify { crate::notify(&format!("{} — question for the Admiral", me.name), &question); }
     let what = match at {
         Some(at) => format!("Without an answer you are woken at about {at} to carry out your recommendation yourself."),
         None if careless => "You gave neither recommended nor must_answer: it counts as must_answer and waits for the Admiral for ever. \

@@ -268,6 +268,8 @@ async fn order(app: Arc<App>, t: Template, args: &str, channel: Option<Operation
                 Some(if o.kind == "dm" { o.flagship } else { s.id })
             }
         };
+        // Before she can read the order, whose first act is to write the plan.
+        if t.name == "night-watch" { crate::night_watch::begin(&app, to.unwrap_or(o.flagship), id).await?; }
         crate::give_order(app.clone(), id, &typed, &sent, "Admiral", to).await.map_err(|e| anyhow::anyhow!(e.1))?;
         if t.hold {
             app.held.lock().unwrap().insert(id);
@@ -304,7 +306,7 @@ async fn recon(app: Arc<App>, o: Operation, dir: String, prompt: String) {
     show(&app, scout, o.id, "docked", "").await;
     match answer {
         Ok(a) => app.post_aside(o.id, scout.id, &a).await,
-        Err(e) => app.post(o.id, "system", "text", &format!("The recon failed: {e}")).await,
+        Err(e) => { app.post(o.id, "system", "text", &format!("The recon failed: {e}")).await; }
     }
 }
 
@@ -320,7 +322,7 @@ async fn council(app: Arc<App>, o: Operation, question: String, prompt: String) 
         show(app, s, o.id, "docked", "").await;
         match &r {
             Ok(a) => app.post_aside(o.id, s.id, a).await,
-            Err(e) => app.post(o.id, "system", "text", &format!("@{} gave no opinion: {e}", s.name)).await,
+            Err(e) => { app.post(o.id, "system", "text", &format!("@{} gave no opinion: {e}", s.name)).await; }
         }
         r.ok().map(|a| format!("## {}\n{a}", s.name))
     }});

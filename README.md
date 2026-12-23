@@ -110,6 +110,9 @@ a web UI, and an optional desktop window.
   delivered, questions still waiting). Messages sent meanwhile wait for the resume.
 - Plan usage in the side panel (5-hour window and week). Click it for gauges: tokens per minute, tokens written,
   share of the 5-hour window left, and its pace ("holds until the reset" or "empty at 16:40").
+- Operations plan, beside the plan usage: it appears when you use `/night-watch`. The flagship writes the main steps and updates
+  them; each shows its operation (click to open it) and its state, with the progress of the whole. It stays until you
+  dismiss it, and the next `/night-watch` replaces it. While it holds, only a step's report or the final report calls him: the rest stays in its channel, without badge, sound or notification.
 - Ships see the same plan usage, so you can tell the flagship to stay under a given share.
 - Token economy: ships load only the fleet hub MCP server; each keeps one session per operation (prompt cache);
   long histories are compacted automatically; cheap models for cheap roles. Messages between ships are not limited: they
@@ -169,7 +172,7 @@ Standing orders are markdown files (`commands/`):
 | `/recon <question>` | a side question to a read-only Haiku process; nobody is interrupted |
 | `/council <question>` | two carriers answer separately, the flagship confronts them |
 | `/debrief` | done, decided, left open; stored as the operation's brief |
-| `/night-watch [what]` | the ships work on to the end without you: they decide themselves, wait out the usage limits, report once |
+| `/night-watch [what]` | the ships work on to the end without you: they decide themselves, wait out the usage limits, report once; the plan shows in the side panel |
 
 Add your own in `~/.config/admiralty/commands/<name>.md` (or `ADMIRALTY_COMMANDS`); the same name replaces a
 built-in one. Header fields: `description`, `usage` (starts with `<` when an argument is required), `to` (flagship, a

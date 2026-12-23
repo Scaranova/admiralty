@@ -16,6 +16,7 @@ mod db;
 mod decisions;
 mod elsewhere;
 mod files;
+mod night_watch;
 mod fleet;
 mod guard;
 mod knowledge;
@@ -68,7 +69,7 @@ pub struct App {
     /// Operations whose flagship awaits the Admiral's answer to a plan: no ship can be engaged there.
     pub held: std::sync::Mutex<std::collections::HashSet<i64>>,
     pub next_id: AtomicI64,
-    pub last_text: std::sync::Mutex<(i64, String)>,
+    pub last_text: std::sync::Mutex<(i64, String, bool)>,
     /// Who last gave each ship an order in each operation.
     pub reply_to: std::sync::Mutex<HashMap<Key, String>>,
     /// Ships whose current turn answers a message that wants no report; `reply_to` holds again for the next one.
@@ -217,8 +218,8 @@ impl App {
     async fn count_talk(&self, op: i64) -> String {
         let n = { let mut t = self.idle_talk.lock().unwrap(); let n = t.entry(op).or_default(); *n += 1; *n };
         if chatter::tell_admiral(n) {
-            self.post(op, "system", "text", &format!("💬 {n} messages between ships without a finished order or a committed step. They were reminded to wrap up and go on; have a look if you think they are looping.")).await;
-            notify("The fleet talks a lot", &format!("{n} messages without visible progress. Nothing is stopped."));
+            let shown = self.post(op, "system", "text", &format!("💬 {n} messages between ships without a finished order or a committed step. They were reminded to wrap up and go on; have a look if you think they are looping.")).await;
+            if shown { notify("The fleet talks a lot", &format!("{n} messages without visible progress. Nothing is stopped.")); }
         }
         chatter::nudge(n).unwrap_or_default()
     }
@@ -233,17 +234,21 @@ impl App {
         ok
     }
 
-    pub async fn post(&self, op: i64, author: &str, kind: &str, body: &str) {
+    /// Posts a message. True when its desktop notification may go out: a night watch holds back what does not call the Admiral.
+    pub async fn post(&self, op: i64, author: &str, kind: &str, body: &str) -> bool {
         // Order board lines: the page's board follows.
         if author == "system" && ["📋", "✅", "▶ Order", "🔁"].iter().any(|p| body.starts_with(p)) { self.emit(json!({"kind": "tasks", "op": op})); }
         // A ship's message joins the thread of her current order; the first one of a turn the Admiral
         // started opens a thread. Questions and permission requests stay out: they wait for the Admiral.
         let ship = author.parse::<i64>().ok().filter(|_| !["question", "permission"].contains(&kind));
         let thread = ship.and_then(|s| self.threads.lock().unwrap().get(&(s, op)).copied()).unwrap_or(0);
+        let mut may_notify = true;
         if let Ok(m) = self.db.lock().await.add_message(op, author, kind, body, now(), thread) {
             if let (Some(s), 0, "text") = (ship, thread, kind) { self.threads.lock().unwrap().insert((s, op), m.id); }
+            may_notify = m.calls != Some(false);
             self.emit(json!({"kind": "message", "message": m}));
         }
+        may_notify
     }
 
     /// A line of the daemon's about something a ship did: in her thread, if she is in one.
@@ -307,7 +312,7 @@ async fn snapshot(State(app): S) -> R {
     let briefs: HashMap<String, String> = db.operations().map_err(err)?.into_iter()
         .filter_map(|o| db.brief(o.id).ok().filter(|b| !b.is_empty()).map(|b| (o.id.to_string(), b))).collect();
     Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?, "briefs": briefs,
-                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "thinks": app.thinks.lock().unwrap().iter().map(|((s, o), t)| json!({"ship": s, "op": o, "think": t})).collect::<Vec<_>>(), "models": app.models.lock().unwrap().iter().map(|((s, o), m)| json!({"ship": s, "op": o, "model": m})).collect::<Vec<_>>(), "shells": app.running(), "tokens": app.tokens_snapshot()})))
+                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "night_watch_plan": night_watch::snapshot(&db), "thinks": app.thinks.lock().unwrap().iter().map(|((s, o), t)| json!({"ship": s, "op": o, "think": t})).collect::<Vec<_>>(), "models": app.models.lock().unwrap().iter().map(|((s, o), m)| json!({"ship": s, "op": o, "model": m})).collect::<Vec<_>>(), "shells": app.running(), "tokens": app.tokens_snapshot()})))
 }
 
 /// Asks the plan usage with the cheapest possible call (Haiku, one word, no tools, no MCP).
@@ -703,6 +708,7 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations/{id}/pins", get(fleet::pins))
         .route("/api/operations/{id}/pins/{msg}", post(fleet::admiral_pin))
         .route("/api/operations/{id}/compact", post(compact))
+        .route("/api/night-watch-plan/dismiss", post(night_watch::dismiss))
         .route("/api/files/{id}", get(files::download))
         .route("/api/hub/{tool}", post(fleet::hub))
         .route("/ws", get(ws))

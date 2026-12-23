@@ -38,6 +38,8 @@ pub struct Message {
     pub at: i64,
     /// The message that opened its thread (an order of the flagship's), 0 when it opens one or stands alone.
     pub thread: i64,
+    /// Whether it calls the Admiral while a night watch holds (see night_watch::judge); `None` when none did.
+    pub calls: Option<bool>,
 }
 
 /// Work that must not be disturbed, as a ship declared it; `ends` is when she expects its end. Gone once it is over.
@@ -108,6 +110,7 @@ CREATE TABLE IF NOT EXISTS session_totals(session TEXT, model TEXT, input INTEGE
   output INTEGER, usd REAL, PRIMARY KEY(session, model));
 CREATE TABLE IF NOT EXISTS compactions(id INTEGER PRIMARY KEY, at INTEGER, ship INTEGER, op INTEGER, model TEXT, why TEXT,
   before INTEGER, after INTEGER, ms INTEGER, debt REAL, price REAL);
+CREATE TABLE IF NOT EXISTS night_watch_plan(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT);
 ";
 
 // The fleet: real WWII Imperial Japanese Navy ships, in the roles they held.
@@ -152,6 +155,7 @@ impl Db {
                     "ALTER TABLE tasks ADD COLUMN effort TEXT DEFAULT ''",
                     "ALTER TABLE tasks ADD COLUMN summary TEXT DEFAULT ''",
                     "ALTER TABLE messages ADD COLUMN thread INTEGER DEFAULT 0",
+                    "ALTER TABLE messages ADD COLUMN calls INTEGER",
                     "ALTER TABLE operations ADD COLUMN folder TEXT DEFAULT ''",
                     "ALTER TABLE tasks ADD COLUMN think TEXT DEFAULT ''",
                     "CREATE TABLE IF NOT EXISTS knowledge(id INTEGER PRIMARY KEY, repo TEXT, fact TEXT, files TEXT, sha TEXT, author TEXT, at INTEGER)",
@@ -349,10 +353,10 @@ impl Db {
 
     /// The pinned messages of an operation, newest pin first, with who pinned them.
     pub fn pins(&self, op: i64) -> Result<Vec<(Message, String, i64)>> {
-        let mut s = self.0.prepare("SELECT m.id,m.op,m.author,m.kind,m.body,m.at,COALESCE(m.thread,0),p.by,p.at FROM pins p
+        let mut s = self.0.prepare("SELECT m.id,m.op,m.author,m.kind,m.body,m.at,COALESCE(m.thread,0),m.calls,p.by,p.at FROM pins p
                                     JOIN messages m ON m.id=p.msg WHERE p.op=? ORDER BY p.at DESC")?;
         let v = s.query_map([op], |r| Ok((Message { id: r.get(0)?, op: r.get(1)?, author: r.get(2)?, kind: r.get(3)?,
-            body: r.get(4)?, at: r.get(5)?, thread: r.get(6)? }, r.get(7)?, r.get(8)?)))?.collect::<rusqlite::Result<_>>()?;
+            body: r.get(4)?, at: r.get(5)?, thread: r.get(6)?, calls: r.get::<_, Option<i64>>(7)?.map(|c| c != 0) }, r.get(8)?, r.get(9)?)))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
 
@@ -368,16 +372,19 @@ impl Db {
     }
 
     pub fn add_message(&self, op: i64, author: &str, kind: &str, body: &str, at: i64, thread: i64) -> Result<Message> {
-        self.0.execute("INSERT INTO messages(op,author,kind,body,at,thread) VALUES(?,?,?,?,?,?)",
-                       params![op, author, kind, body, at, thread])?;
+        // Decided once, here, and kept with the message: a night watch may hold back its call to the Admiral.
+        let from = author.parse::<i64>().ok().and_then(|id| self.ship(id).ok().flatten());
+        let calls = crate::night_watch::judge(self, op, from.as_ref(), kind, body)?;
+        self.0.execute("INSERT INTO messages(op,author,kind,body,at,thread,calls) VALUES(?,?,?,?,?,?,?)",
+                       params![op, author, kind, body, at, thread, calls.map(i64::from)])?;
         Ok(Message { id: self.0.last_insert_rowid(), op, author: author.into(), kind: kind.into(),
-                     body: body.into(), at, thread })
+                     body: body.into(), at, thread, calls })
     }
 
     pub fn messages(&self, op: i64) -> Result<Vec<Message>> {
-        let mut s = self.0.prepare("SELECT id,op,author,kind,body,at,COALESCE(thread,0) FROM messages WHERE op=? ORDER BY id")?;
+        let mut s = self.0.prepare("SELECT id,op,author,kind,body,at,COALESCE(thread,0),calls FROM messages WHERE op=? ORDER BY id")?;
         let v = s.query_map([op], |r| Ok(Message { id: r.get(0)?, op: r.get(1)?, author: r.get(2)?,
-            kind: r.get(3)?, body: r.get(4)?, at: r.get(5)?, thread: r.get(6)? }))?
+            kind: r.get(3)?, body: r.get(4)?, at: r.get(5)?, thread: r.get(6)?, calls: r.get::<_, Option<i64>>(7)?.map(|c| c != 0) }))?
             .collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
@@ -480,10 +487,10 @@ impl Db {
 
     /// The last messages of one kind a ship wrote in an operation, newest first.
     pub fn last_of_kind(&self, op: i64, ship: i64, kind: &str, max: i64) -> Result<Vec<Message>> {
-        let mut s = self.0.prepare("SELECT id,op,author,kind,body,at,COALESCE(thread,0) FROM messages
+        let mut s = self.0.prepare("SELECT id,op,author,kind,body,at,COALESCE(thread,0),calls FROM messages
             WHERE op=? AND author=? AND kind=? ORDER BY id DESC LIMIT ?")?;
         let v = s.query_map(params![op, ship.to_string(), kind, max], |r| Ok(Message { id: r.get(0)?, op: r.get(1)?, author: r.get(2)?,
-            kind: r.get(3)?, body: r.get(4)?, at: r.get(5)?, thread: r.get(6)? }))?.collect::<rusqlite::Result<_>>()?;
+            kind: r.get(3)?, body: r.get(4)?, at: r.get(5)?, thread: r.get(6)?, calls: r.get::<_, Option<i64>>(7)?.map(|c| c != 0) }))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
 
@@ -491,6 +498,19 @@ impl Db {
         match body {
             Some(b) => self.0.execute("INSERT OR REPLACE INTO pause(id,body) VALUES(1,?)", [b])?,
             None => self.0.execute("DELETE FROM pause", [])?,
+        };
+        Ok(())
+    }
+
+    /// The plan of the Admiral's last /night-watch (see night_watch.rs), until he dismisses it.
+    pub fn night_watch_plan(&self) -> Result<Option<String>> {
+        Ok(self.0.query_row("SELECT body FROM night_watch_plan", [], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_night_watch_plan(&self, body: Option<&str>) -> Result<()> {
+        match body {
+            Some(b) => self.0.execute("INSERT OR REPLACE INTO night_watch_plan(id,body) VALUES(1,?)", [b])?,
+            None => self.0.execute("DELETE FROM night_watch_plan", [])?,
         };
         Ok(())
     }
@@ -549,8 +569,8 @@ impl Db {
     }
 
     pub fn message(&self, id: i64) -> Result<Option<Message>> {
-        Ok(self.0.query_row("SELECT id,op,author,kind,body,at,COALESCE(thread,0) FROM messages WHERE id=?", [id], |r| Ok(Message {
-            id: r.get(0)?, op: r.get(1)?, author: r.get(2)?, kind: r.get(3)?, body: r.get(4)?, at: r.get(5)?, thread: r.get(6)? })).optional()?)
+        Ok(self.0.query_row("SELECT id,op,author,kind,body,at,COALESCE(thread,0),calls FROM messages WHERE id=?", [id], |r| Ok(Message {
+            id: r.get(0)?, op: r.get(1)?, author: r.get(2)?, kind: r.get(3)?, body: r.get(4)?, at: r.get(5)?, thread: r.get(6)?, calls: r.get::<_, Option<i64>>(7)?.map(|c| c != 0) })).optional()?)
     }
 
     pub fn update_message(&self, id: i64, body: &str) -> Result<()> {
