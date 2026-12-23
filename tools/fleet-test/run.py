@@ -521,7 +521,8 @@ def a_run_elsewhere_is_told(f):
     assert r["run"] == 1 and "run 1 in this operation, @Nagato: round 3." in r["elsewhere"], r
     f.order("@Nagato go on")
     f.idle()
-    assert "run 1 in this operation" in f.got("Nagato")[-1], "the answer to declare_run does not count as told"
+    t = f.got("Nagato")[-1]
+    assert "run 1 in this operation" in t and "Other operations at work: none now." in t, "the answer to declare_run does not count as told: " + t
     t = says("build it")
     assert t.startswith("(For information, no order to you:\nELSEWHERE IN ADMIRALTY") and "\n[Admiral] " in t and t.endswith("build it"), t
     assert "run 1 in #" in t and "round 3. Since " in t and "Disturbed by: builds, tests" in t and "at work" not in t, t
@@ -546,8 +547,8 @@ def a_run_elsewhere_is_told(f):
     assert "run 1 in #" in says("go on") and "round 4" in got("Nagato")[-1]
     assert "round 4" in f.tell("Nagato", "fleet_status", {})["declared_runs"][0]
     # Told when she gets the message, not when it was written: she is at work, and the run changes meanwhile.
-    f.api(f"operations/{b}/messages", {"text": "@Nagato work\nDO: " + json.dumps([["sleep", 3]])})
-    n = f.until(lambda: any(s["state"] == "thinking" and s["op"] == b for s in f.api("snapshot")["states"]) and len(got("Nagato")))
+    say("work\nDO: " + json.dumps([["sleep", 3]]))
+    n = len(got("Nagato"))
     f.api(f"operations/{b}/messages", {"text": "@Nagato next"})
     f.tell("Nagato", "declare_run", {**bench, "what": "round 5", "id": 1}, idle=False)
     assert len(got("Nagato")) == n

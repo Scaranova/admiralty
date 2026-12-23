@@ -21,6 +21,11 @@ pub struct Told { runs: Option<String>, work: Option<String> }
 impl Told {
     /// For a new session: she knows of nothing.
     pub fn nothing() -> Told { Told { runs: Some(String::new()), work: Some(String::new()) } }
+
+    /// Her conversation was compacted: what she was told may be gone. That there was nothing holds as well without it.
+    pub fn compacted(&mut self) {
+        for part in [&mut self.runs, &mut self.work] { *part = part.take().filter(String::is_empty); }
+    }
 }
 
 /// One entry: its name when the list is too long for it, what she reads, and what of it makes it news. The key holds
@@ -188,9 +193,12 @@ pub async fn declare(app: &App, me: &Ship, op: i64, b: &Value) -> anyhow::Result
     };
     app.post_by(op, me.id, &format!("⏱ Run {id}, declared by @{}: {}. Until about {until}. Disturbed by: {}.", me.name, text("what"), text("disturbed_by"))).await;
     // All of it, whatever she was told, and it does not count as told: not every ship gets the rest with her messages.
+    // From here on it is not known what she counts on: she hears it with her next message, also what is over by then.
     let elsewhere = {
         let db = app.db.lock().await;
-        tell(app, &db, &declared(&db, op)?, Some(&work(app, &db, me, &o)?), &mut Told::nothing())?
+        let all = tell(app, &db, &declared(&db, op)?, Some(&work(app, &db, me, &o)?), &mut Told::nothing())?;
+        app.told.lock().unwrap().remove(&(me.id, op));
+        all
     };
     Ok(json!({"run": id, "until": until, "elsewhere": elsewhere,
         "note": "The other ships see it with their next message; nobody is stopped. If something at work now would disturb it, settle that before you start. When it is over: end_run."}))
@@ -247,10 +255,20 @@ mod tests {
         assert_eq!(changed("Runs", &[entry("- a"), entry("- b")], 3, &mut told).as_deref(), Some("Runs:\n- a\n- b"));
         assert_eq!(changed("Runs", &[], 3, &mut told).as_deref(), Some("Runs: none now."));
         assert_eq!(changed("Runs", &[], 3, &mut told), None);
-        // After a compaction or a restart she may still count on what is over.
+        // After a restart she may still count on what is over.
         told = Told::default().runs;
         assert_eq!(changed("Runs", &[], 3, &mut told).as_deref(), Some("Runs: none now."));
         assert_eq!(changed("Runs", &[], 3, &mut told), None);
+    }
+
+    #[test]
+    fn a_compaction_takes_what_she_was_told_and_not_that_there_was_nothing() {
+        let mut told = Told::nothing();
+        assert!(changed("Runs", &[entry("- a")], 3, &mut told.runs).is_some());
+        told.compacted();
+        assert_eq!(changed("Runs", &[], 3, &mut told.runs).as_deref(), Some("Runs: none now."));
+        assert_eq!(changed("Work", &[], 3, &mut told.work), None);
+        assert_eq!(changed("Work", &[entry("- b")], 3, &mut told.work).as_deref(), Some("Work:\n- b"));
     }
 
     #[test]
