@@ -517,7 +517,7 @@ const ACCESSORIES = {
     b.cyl('hips', '#dcbc72', [-0.25, 0.93, 0.13], [0.19, 0.27, 0.19], [0, 0, Math.PI / 2], 10);
     for (const x of [-0.33, -0.25, -0.17]) b.cyl('hips', '#7a5426', [x, 0.93, 0.13], [0.202, 0.022, 0.202], [0, 0, Math.PI / 2], 10);
   },
-  // A bottle of ramune, the marble in its neck: Yamato had a machine aboard that made the lemonade for her crew.
+  // A bottle of ramune, the marble in its neck: Yamato reportedly had equipment aboard to make ramune.
   // Source: trafficnews.jp/post/87863 (Yamato-class fittings); City of Hiroshima, "Yamato Ramune Soda".
   yamato(b) {
     b.as(1, () => {
@@ -585,7 +585,7 @@ const ACCESSORIES = {
     }
   },
   // A 28-tube rocket launcher, the 12 cm anti-aircraft weapon put on carriers in 1944.
-  // Source: navweaps.com, "12 cm AA Rocket". Less certain: that Zuikaku had eight; only one list (dewiki.de) says so.
+  // Source: navweaps.com, "12 cm AA Rocket". Six such launchers is the usual figure; eight (dewiki.de) is the outlier. One is drawn.
   zuikaku(b) {
     b.within([0.37, 0.98, -0.08], [-0.3, 0.12, 0], () => {
       b.box('hips', '#6b8560', [0, 0, 0], [0.27, 0.17, 0.24]);
