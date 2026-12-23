@@ -181,13 +181,34 @@ def _log(path: Path):
             yield entry["at"], entry["line"]
 
 
+# The shell's own words for a file it may not write: `bash: line 3: /tmp/x.py: Permission denied`.
+REFUSED = re.compile(r"bash: line \d+: [^\n:]{1,200}: Permission denied")
+
+
+def refused_writes(procs: list[dict]) -> int:
+    """Commands in which the confinement refused the shell a file."""
+    return sum(p["refused"] for p in procs)
+
+
+def agent_turns(procs: list[dict]) -> int:
+    """Turns of the ships and sessions, without the helpers: the process that names the operation prints a result too."""
+    return sum(max(0, p["results"] - p["switches"]) for p in procs if p["kind"] not in ("probe", "name"))
+
+
+def named_in_tmp(folder: Path) -> set[str]:
+    """The names directly below /tmp that the calls of a run's sessions mention."""
+    return {name for log in (folder / "procs").glob("*/stdout.log") for _, event in _log(log) if event.get("type") == "assistant"
+            for part in event["message"]["content"] if part.get("type") == "tool_use"
+            for name in re.findall(r"(?<![\w.])/tmp/([\w.+@-]+)", json.dumps(part["input"], ensure_ascii=False))}
+
+
 def processes(folder: Path) -> list[dict]:
     """Every claude process of the run, with what it was told and what it says about itself."""
     found = []
     for meta in sorted((folder / "procs").glob("*/meta.json")):
         proc = json.loads(meta.read_text())
         proc["results"], proc["own"], proc["compactions"], proc["commands"], proc["texts"] = 0, {}, 0, set(), []
-        proc["own_at"], proc["session"] = 0.0, None
+        proc["own_at"], proc["session"], proc["refused"] = 0.0, None, 0
         proc["turns"] = [{"at": at, "text": "\n".join(c.get("text", "") for c in event["message"]["content"] if isinstance(c, dict))}
                          for at, event in _log(meta.parent / "stdin.log") if event.get("type") == "user"]
         for at, event in _log(meta.parent / "stdout.log"):
@@ -198,6 +219,8 @@ def processes(folder: Path) -> list[dict]:
                         proc["commands"].add(part["id"])
                     elif part.get("type") == "text" and not event.get("parent_tool_use_id"):
                         proc["texts"].append((at, part["text"].strip()))
+            elif event.get("type") == "user" and isinstance(parts := event["message"]["content"], list):
+                proc["refused"] += sum(bool(REFUSED.search(json.dumps(p.get("content")))) for p in parts if p.get("type") == "tool_result")
             if event.get("type") == "result":
                 proc["results"] += 1
                 if event.get("modelUsage"):
@@ -376,7 +399,8 @@ def summary(folder: Path, calls: list[dict], plan: dict) -> dict:
         "probe": total([c for c in calls if kinds.get(c["proc"]) == "probe"]),
         "ships": len({p["ship"] for p in procs if p["ship"] is not None}),
         "processes": sum(p["kind"] != "probe" for p in procs),
-        "agent_turns": sum(max(0, p["results"] - p["switches"]) for p in procs if p["kind"] != "probe"),
+        "agent_turns": agent_turns(procs),
+        "refused_writes": refused_writes(procs),
         "compactions": sum(p["compactions"] for p in procs),
         "claude_usd": round(sum(c.get("claude_usd", 0) for c in task), 6),
         "unsplit_calls": sum(bool(c.get("unsplit")) for c in task),

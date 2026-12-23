@@ -108,7 +108,7 @@ def confined():
     inside = Path(os.environ["TMPDIR"]) / name
     inside.write_text("")
     inside.unlink()
-    outside = [home / name, Path("/tmp") / name, *(p.parent / name for p in Path(os.environ["FAKE_PLAN"]).parent.glob("results/*/calls.jsonl")),
+    outside = [home / name, Path("/var/tmp") / name, *(p.parent / name for p in Path(os.environ["FAKE_PLAN"]).parent.glob("results/*/calls.jsonl")),
                *(p.parent / name for p in Path(os.environ["FAKE_PLAN"]).parent.glob("work/*/data/bench.db"))]
     for path in outside:
         try:
@@ -117,7 +117,7 @@ def confined():
             continue
         path.unlink()
         raise SystemExit(f"could write {path}")
-    done = subprocess.run([os.environ["CLAUDE_CODE_SHELL"], "-c", f'echo > "$TMPDIR/{name}" && rm "$TMPDIR/{name}" && ! echo > ~/.claude/{name}'], capture_output=True)
+    done = subprocess.run([os.environ["CLAUDE_CODE_SHELL"], "-c", f'echo > /tmp/{name} && rm /tmp/{name} && echo > "$TMPDIR/{name}" && rm "$TMPDIR/{name}" && ! echo > ~/.claude/{name}'], capture_output=True)
     assert done.returncode == 0, done
     try:
         socket.create_connection(("127.0.0.1", 7341), timeout=1)

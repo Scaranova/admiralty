@@ -27,12 +27,13 @@ sys.path.insert(0, str(HERE.parent))
 import tb
 
 REAL_ROOT = Path(os.environ.get("TB_ROOT", Path.home() / ".local/share/tb"))
+# The roots of the tests are in /var/tmp: a run may write in /tmp, and its results must stay out of its reach.
 LIVE = Path.home() / ".local/share/admiralty"
 
 
 def go(key, side, behaviour="", *more):
     """One run in a root of its own: (exit code, record, results folder, output)."""
-    root = Path(tempfile.mkdtemp(prefix="tb-test-"))
+    root = Path(tempfile.mkdtemp(prefix="tb-test-", dir="/var/tmp"))
     case = fixture.cases()[key]
     work = any((case["dir"] / "solution" / n).exists() for n in ("files", "edits.json"))
     behaviour = behaviour or ""
@@ -273,7 +274,7 @@ class Suite(unittest.TestCase):
     """Stopping and going on again, through the command line."""
 
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp(prefix="tb-test-"))
+        self.root = Path(tempfile.mkdtemp(prefix="tb-test-", dir="/var/tmp"))
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         (self.root / "build").symlink_to(REAL_ROOT / "build")
 
@@ -367,14 +368,14 @@ class Suite(unittest.TestCase):
             self.assertIn("the harness failed", self.records()[-1]["invalid"][0])
 
     def test_only_a_run_of_the_same_kind_is_skipped(self):
-        case, setting = fixture.cases()["1"], {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest"}
+        case, setting = fixture.cases()["1"], {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest", "tmp": "open"}
         build = {"commit": "abc", "sha256": "x", "switches": {}}
         item = {"case": case, "side": "after", "setting": setting, "identity": tb.identity(build)}
         run = {"case": case["name"], "side": "after", "setting": setting, "build": build, "status": "finished", "invalid": [], "passed": False}
         self.assertEqual(tb.remaining([item], [run]), [])
         self.assertEqual(len(tb.remaining([item] * 3, [run])), 2)
         for change in ({"setting": setting | {"model": "n"}}, {"setting": setting | {"effort": "f"}}, {"setting": setting | {"claude": "2.2"}},
-                       {"setting": setting | {"case": "other"}}, {"build": build | {"commit": "abd"}}, {"build": build | {"switches": {"ADMIRALTY_X": "1"}}},
+                       {"setting": setting | {"case": "other"}}, {"setting": {k: v for k, v in setting.items() if k != "tmp"}}, {"build": build | {"commit": "abd"}}, {"build": build | {"switches": {"ADMIRALTY_X": "1"}}},
                        {"side": "before"}, {"case": "2-bugfix"}, {"invalid": ["bad"]}, {"status": "error"}):
             self.assertEqual(len(tb.remaining([item], [run | change])), 1, change)
 
@@ -386,7 +387,7 @@ class Tables(unittest.TestCase):
         build = None if side == "plain" else {"label": side + " abc", "sha256": more.pop("sha", side)}
         tokens = {**dict.fromkeys(measure.TOKENS, 10), "calls": 3, "usd": usd}
         return {"id": f"{side}-{usd}", "case": "2-bugfix", "side": side, "build": build, "probe_of": None, "invalid": [], "status": "finished", "reason": "",
-                "passed": True, "seconds": 60, "agent_turns": 1, "ships": 0, "processes": 1, "compactions": 0, "shell_commands": 1, "checks": [], "efforts": [],
+                "passed": True, "seconds": 60, "agent_turns": 1, "ships": 0, "processes": 1, "compactions": 0, "refused_writes": 0, "shell_commands": 1, "checks": [], "efforts": [],
                 "total": tokens, "models": {"claude-opus-5-6": tokens}, "purposes": {"work": tokens}, "probe": tokens, "unchecked": {}, "claude_usd": usd,
                 "first_calls": [{"kind": "session" if side == "plain" else "ship", "ship": None, "resumed": False, "read": 0 if side == "plain" else 900, "write": 50}], "settings_untouched": True, "config_added": [], "harness": "abc",
                 "requests": {"total": 1, "by_ships": 1, "by_user": 0, "refused": 0},
@@ -494,6 +495,31 @@ class Counting(unittest.TestCase):
             urllib.request.urlopen(urllib.request.Request(collector.url + "/v1/logs", json.dumps(body).encode()), timeout=5).read()
             collector.close()
             self.assertIn("could not be read", collector.trouble[0])
+
+    def test_shared_tmp_is_tidied_of_the_runs_own_files_only(self):
+        with tempfile.TemporaryDirectory(prefix="tb-test-") as root:
+            shared, run = Path(root, "shared"), Path(root, "run")
+            shared.mkdir()
+            for name in ("old.py", "same.py"):
+                (shared / name).write_text("1")
+            before = tb.stamps(shared)
+            os.utime(shared / "old.py", ns=(1, 1))
+            for name in ("e.py", "stranger.py", "tb-x"):
+                (shared / name).write_text("2")
+            (shared / "d").mkdir()
+            (shared / "d/x").write_text("3")
+            (run / "procs/1").mkdir(parents=True)
+            (run / "procs/1/meta.json").write_text(json.dumps({"kind": "session", "switches": 0}))
+            call = {"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "cat > /tmp/e.py; mkdir -p /tmp/d/x; cat /tmp/old.py /tmp/same.py /tmp/tb-x /var/tmp/stranger.py"}}
+            result = {"type": "tool_result", "content": "ok\nbash: line 3: /etc/x.py: Permission denied\npython3: no file"}
+            quoted = {"type": "tool_result", "content": "the README says Permission denied"}
+            lines = [{"type": "assistant", "message": {"content": [call]}}, {"type": "user", "message": {"content": [result, quoted]}}, {"type": "result"}]
+            (run / "procs/1/stdout.log").write_text("".join(json.dumps({"at": 1, "line": line}) + "\n" for line in lines))
+            self.assertEqual(tb.tidy(shared, before, measure.named_in_tmp(run)), {"tmp_removed": ["d", "e.py"], "tmp_touched": ["old.py"]})
+            self.assertEqual(sorted(p.name for p in shared.iterdir()), ["old.py", "same.py", "stranger.py", "tb-x"])
+            procs = measure.processes(run)
+            self.assertEqual((measure.refused_writes(procs), measure.agent_turns(procs)), (1, 1))
+            self.assertEqual(measure.agent_turns([procs[0] | {"kind": "name"}]), 0)
 
     def test_what_counts_as_a_limit(self):
         rate = lambda **info: {"type": "rate_limit_event", "rate_limit_info": info}
