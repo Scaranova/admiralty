@@ -158,7 +158,8 @@ def session(text):
         out({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": tool, "input": given}})
         reply = json.loads(sys.stdin.readline())["response"]["response"]
         assert reply["behavior"] == ("deny" if PLAN["behaviour"] == "ask" else "allow"), reply
-        solve()
+        if PLAN["work"]:
+            solve()
     say(answer(), twice=True)
 
 

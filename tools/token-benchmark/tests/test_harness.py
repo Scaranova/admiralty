@@ -500,7 +500,7 @@ class Tables(unittest.TestCase):
         self.assertIn("| Climbs by trigger | 0 | escalate 3 |", text)
         self.assertIn("| Score, of 8 | 8 (8-8) | 8 (8-8) |", text)
         self.assertIn("| 1-poc | 1 | Mutsu (sonnet) | deep | high | sonnet-5-6 3 calls 0.750, opus-5-6 3 calls 0.250 | opus-5-6 high | sonnet-5-6 ↑ opus-5-6 | "
-                      "sonnet to opus (escalate) | 60,000 | 0.300 | 0 | 0 | 50 | 1.000 |", text)
+                      "sonnet to opus (escalate) | 60,000 | 0.300 | 0 | 0 | 0 | 50 | 1.000 |", text)
 
     def test_a_run_that_did_not_hand_out_its_orders_is_counted_and_in_no_median(self):
         text = tb.tables([*self.campaign(), self.ordered("poc", 99.0, 4) | {"orders_met": False}, self.ordered("after", 2.1, 4)])
@@ -525,6 +525,7 @@ class Tables(unittest.TestCase):
                 (results / "result.patch").write_text(f"+ in /work/stockroom-{r['id']}\n")
                 with sqlite3.connect(results / "bench.db") as db:
                     db.execute("CREATE TABLE ships(id INTEGER, name TEXT)")
+                    db.execute("CREATE TABLE tasks(id INTEGER, assignee TEXT)")
                     db.execute("CREATE TABLE messages(id INTEGER, author TEXT, kind TEXT, body TEXT)")
                     db.execute("INSERT INTO ships VALUES(1, 'Nagato')")
                     db.executemany("INSERT INTO messages VALUES(?, ?, 'text', ?)", [(1, "1", "Order given."), (2, "1", "All done; Mutsu was moved to claude-opus-5-6 by escalate."),
@@ -551,7 +552,7 @@ class Tables(unittest.TestCase):
     def test_the_stages_of_a_campaign_are_not_put_together(self):
         pilot = self.ordered("poc", 99.0, 4)
         text = tb.tables([*self.campaign(), pilot | {"setting": pilot["setting"] | {"stage": "pilot"}}])
-        self.assertIn(", stage pilot\n", text)
+        self.assertIn(", stage pilot,", text)
         self.assertIn("| USD | 2.100 (2.000-2.200) | 1.200 (1.000-2.300) |", text)
 
 
