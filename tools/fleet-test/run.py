@@ -117,7 +117,7 @@ def model_is_kept(f):
     f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "an order without an effort"})
     assert models() == ["haiku", "sonnet"], models()
     # A deep order holds through a compaction and a question; the Admiral's own words are read on her own model.
-    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu", "effort": "deep"})
+    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu", "effort": "deep", "think": "xhigh"})  # with the ladder too
     f.api(f"operations/{f.op}/compact", {})
     f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "a finding"})
     assert models()[2:] == ["opus"], models()
@@ -500,6 +500,243 @@ def shell_output_is_short(f):
     assert f.entries("Nagato", "env") == [{"BASH_MAX_OUTPUT_LENGTH": "10000"}]
 
 
+def switched(f, ship, what="model"):
+    return [t.split()[1] for t in f.got(ship) if t.startswith(f"/{what} ")]
+
+
+def models(f, ship):
+    """What she was switched to, in order; first the model her process began on."""
+    a = f.entries(ship, "args")[0]
+    return [a[a.index("--model") + 1]] + switched(f, ship)
+
+
+def post(f, to, effort="deep", **more):
+    return f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": to, "effort": effort, **more})["id"]
+
+
+def said(f, text, to="Mutsu", **more):
+    f.tell("Nagato", "send_message", {"to": to, "text": text, **more})
+
+
+def climbs(f):
+    return [b for b, in f.sql("SELECT body FROM messages WHERE author='system' AND body LIKE '⬆%' ORDER BY id")]
+
+
+def join(f, *ships):
+    for s in ships:
+        f.order(f"@{s} join")
+    f.idle()
+
+
+def where_orders_start(f):
+    """Board orders of every kind, and a message with an effort. Returns the models each ship went through."""
+    join(f, "Mutsu", "Yukikaze", "Shimakaze", "Yahagi")
+    first = post(f, "Mutsu")
+    post(f, "Yukikaze")
+    post(f, "Yukikaze", think="xhigh")
+    post(f, "Shimakaze", after=[first])
+    assert models(f, "Shimakaze") == ["haiku"]
+    f.tell("Mutsu", "complete_task", {"id": first})
+    second = post(f, "Mutsu", "light")
+    f.tell("Nagato", "reassign_task", {"id": post(f, "Mutsu"), "assignee": "Yahagi"})
+    said(f, "now", effort="deep")
+    f.api(f"operations/{f.op}/tasks/{second}", {"assignee": "Yahagi"})
+    f.idle()
+    return {s: models(f, s) for s in ("Mutsu", "Yukikaze", "Shimakaze", "Yahagi")}
+
+
+def orders_start_on_their_rating(f):
+    got = where_orders_start(f)
+    # @Mutsu closes the first one in a turn of the Admiral's, on her own model.
+    assert got == {"Mutsu": ["sonnet", "opus", "sonnet", "haiku", "opus"], "Yukikaze": ["haiku", "opus"], "Shimakaze": ["haiku", "opus"],
+                   "Yahagi": ["sonnet", "opus", "haiku"]}, got
+
+
+def orders_start_under_their_rating(f):
+    got = where_orders_start(f)
+    assert got == {"Mutsu": ["sonnet", "haiku", "sonnet", "opus"], "Yukikaze": ["haiku", "sonnet", "opus"], "Shimakaze": ["haiku", "sonnet"],
+                   "Yahagi": ["sonnet", "haiku"]}, got
+    assert not climbs(f)
+
+
+def hub_tools(f):
+    r = subprocess.run([BIN, "mcp", "1", "1"], env=f.env, input='{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n', capture_output=True, text=True, timeout=WAIT)
+    return {t["name"]: t for t in json.loads(r.stdout)["result"]["tools"]}
+
+
+def rules(f):
+    a = f.entries("Nagato", "args")[0]
+    return a[a.index("--append-system-prompt") + 1]
+
+
+def no_ladder_as_shipped(f):
+    assert "escalate" not in hub_tools(f) and "escalate" not in rules(f)
+    assert "model the order is worked on" in hub_tools(f)["post_task"]["inputSchema"]["properties"]["effort"]["description"]
+
+
+def the_ladder_is_explained(f):
+    tools = hub_tools(f)
+    effort = lambda t: tools[t]["inputSchema"]["properties"]["effort"]["description"]
+    assert "escalate" in tools and "call escalate with the reason" in rules(f)
+    assert "may climb to" in effort("post_task") and "model the order is worked on" in effort("send_message")
+
+
+def stuck_she_climbs(f):
+    join(f, "Mutsu")
+    n = post(f, "Mutsu")
+    reports = lambda: len([t for t in f.got("Nagato") if t.startswith("[Mutsu] Report:")])
+    before = reports()
+    assert f.tell("Mutsu", "escalate", {"reason": "the test\nstill fails"})["ok"] is True
+    got = f.got("Mutsu")
+    after = [t for t in got[got.index("/model opus"):] if not t.startswith("/")]
+    assert models(f, "Mutsu") == ["sonnet", "opus"] and len(after) == 1 and f"Order {n} goes on" in after[0], got
+    # The turn in which she escalated was the Admiral's; the one after it is reported to the order's author.
+    assert reports() == before + 1
+    assert climbs(f) == [f"⬆ @Mutsu climbs from sonnet to opus for order {n} (escalate): the test still fails"], climbs(f)
+    # The Admiral's own words are read on her own model: the order is at its ceiling all the same.
+    assert f.tell("Mutsu", "escalate", {"reason": "again"})["ok"] is False and len(climbs(f)) == 1
+    f.api(f"operations/{f.op}/compact", {})
+    said(f, "a finding")
+    said(f, "Report: a note", effort="light")
+    said(f, "an errand", effort="light")
+    said(f, "another finding")
+    assert models(f, "Mutsu") == ["sonnet", "opus", "sonnet", "opus", "haiku", "opus"], models(f, "Mutsu")
+    f.tell("Mutsu", "complete_task", {"id": n})
+    post(f, "Mutsu")
+    said(f, "a finding")
+    assert models(f, "Mutsu")[6:] == ["sonnet"], models(f, "Mutsu")
+
+
+def a_climb_stays_in_its_order(f):
+    """Not in another order of hers, nor in the order of the same number of another operation."""
+    join(f, "Mutsu")
+    first = post(f, "Mutsu")
+    f.tell("Mutsu", "escalate", {"reason": "stuck"})
+    post(f, "Mutsu")
+    assert models(f, "Mutsu") == ["sonnet", "opus", "sonnet"], models(f, "Mutsu")
+    said(f, "a finding")  # the strongest of her open orders
+    assert models(f, "Mutsu")[3:] == ["opus"], models(f, "Mutsu")
+    f.tell("Mutsu", "complete_task", {"id": first})
+    said(f, "a finding")
+    assert models(f, "Mutsu")[4:] == ["sonnet"], models(f, "Mutsu")
+    again = post(f, "Mutsu")
+    # Closed in the turn in which it climbed: what is left of it to say does not raise her.
+    f.order("@Mutsu go", ["escalate", {"reason": "stuck"}], ["complete_task", {"id": first + 1}])
+    f.idle()
+    assert len(climbs(f)) == 2 and f"order {first + 1} " in climbs(f)[1] and models(f, "Mutsu")[5:] == [], (climbs(f), models(f, "Mutsu"))
+    f.tell("Mutsu", "escalate", {"reason": "stuck"})
+    assert models(f, "Mutsu")[5:] == ["opus"] and f"order {again} " in climbs(f)[2], (climbs(f), models(f, "Mutsu"))
+    f.op = f.api("operations", {"text": "hello", "workdir": f.repo})["id"]
+    f.idle()
+    join(f, "Mutsu")
+    n = len(f.got("Mutsu"))
+    while post(f, "Mutsu") < again:
+        pass
+    said(f, "a finding")
+    assert not [t for t in f.got("Mutsu")[n:] if t.startswith("/model")], f.got("Mutsu")[n:]
+
+
+def a_climb_leaves_how_hard_she_thinks(f):
+    join(f, "Mutsu")
+    n = post(f, "Mutsu")
+    # Asked by a message, off the board: until the next order. A climb is none.
+    said(f, "think\nDO: " + json.dumps([["escalate", {"reason": "stuck"}]]), think="max")
+    assert switched(f, "Mutsu", "effort") == ["high", "max"] and models(f, "Mutsu") == ["sonnet", "opus"], f.got("Mutsu")
+    f.tell("Mutsu", "complete_task", {"id": n})
+    assert switched(f, "Mutsu", "effort")[2:] == ["auto"], f.got("Mutsu")
+    # Her own setting goes before what the order asked, climbed or not.
+    n = post(f, "Mutsu")
+    f.tell("Mutsu", "set_effort", {"think": "medium"})
+    f.tell("Mutsu", "escalate", {"reason": "stuck"})
+    said(f, "a finding")
+    assert switched(f, "Mutsu", "effort")[3:] == ["high", "auto", "medium"] and models(f, "Mutsu")[2:] == ["sonnet", "opus"], f.got("Mutsu")
+
+
+def the_admiral_breaks_into_a_climb(f):
+    join(f, "Mutsu")
+    n = post(f, "Mutsu")
+    f.order("@Mutsu go", ["escalate", {"reason": "stuck"}], ["sleep", 1.5])
+    f.until(lambda: f.entries("Mutsu", "answer"))
+    f.order("!@Mutsu quick")
+    f.idle()
+    got = f.got("Mutsu")
+    quick = next(i for i, t in enumerate(got) if "quick" in t)
+    assert not got[quick - 1].startswith("/") and "/model opus" in got[quick + 1:-1] and f"Order {n} goes on" in got[-1], got
+
+
+def an_early_report_is_kept_from_the_author_only(f):
+    join(f, "Mutsu", "Yahagi")
+    reports = lambda s: [t.split("Report: ", 1)[1] for t in f.got(s) if t.startswith("[Mutsu] Report:")]
+    def stuck(author, words):
+        """`author` writes to @Mutsu, who escalates in that turn. Returns the reports the author got of it."""
+        n = len(reports(author))
+        f.tell(author, "send_message", {"to": "Mutsu", "text": "how far?\nDO: " + json.dumps([["escalate", {"reason": "stuck"}], ["say", words]])})
+        return reports(author)[n:]
+    n = post(f, "Mutsu")
+    assert stuck("Nagato", "early") == ["ok"], reports("Nagato")  # of the turn after it, on the stronger model
+    assert stuck("Nagato", "no room") == ["no room"], reports("Nagato")  # nothing goes on: she must hear of it
+    f.tell("Mutsu", "complete_task", {"id": n})
+    post(f, "Mutsu")
+    before = len(reports("Nagato"))
+    assert stuck("Yahagi", "for Yahagi") == ["for Yahagi"], reports("Yahagi")
+    assert reports("Nagato")[before:] == ["ok"] and len(climbs(f)) == 2, reports("Nagato")
+    assert [a["ok"] for a in f.entries("Mutsu", "answer") if "note" in a] == [True, False, True], f.entries("Mutsu", "answer")
+
+
+def twice_in_a_turn_is_one_climb(f):
+    join(f, "Mutsu")
+    post(f, "Mutsu")
+    post(f, "Mutsu")
+    f.order("@Mutsu go", ["escalate", {"reason": "a"}], ["escalate", {"reason": "b"}])
+    f.until(lambda: len(f.entries("Mutsu", "answer")) == 2)
+    f.idle()
+    assert [a["ok"] for a in f.entries("Mutsu", "answer")] == [True, False] and len(climbs(f)) == 1
+
+
+def no_room_no_climb(f):
+    join(f, "Mutsu")
+    assert f.tell("Mutsu", "escalate", {"reason": "no order"})["ok"] is False
+    post(f, "Mutsu", "standard")
+    f.tell("Mutsu", "post_task", {"title": "mine", "summary": "mine", "assignee": "Mutsu", "effort": "deep"})
+    r = f.tell("Mutsu", "escalate", {"reason": "at the ceiling"})
+    assert r["ok"] is False and "tell the order's author" in r["note"], r
+    assert models(f, "Mutsu") == ["sonnet"], models(f, "Mutsu")
+    # Begun at its ceiling: not a climb, though the Admiral's words are read on less.
+    post(f, "Mutsu", think="max")
+    assert f.tell("Mutsu", "escalate", {"reason": "at the ceiling"})["ok"] is False and not climbs(f)
+
+
+def full_reviews(f, n):
+    """@Mutsu with a deep order asks for n full reviews of her branch, one after the other."""
+    join(f, "Mutsu")
+    f.commit("a", f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu")
+    order = post(f, "Mutsu")
+    reviews = lambda: [t for t in f.got("Mutsu") if "full review of your branch" in t]
+    for k in range(n):
+        f.tell("Mutsu", "request_review", {"summary": "all", "tests": "none"}, idle=False)
+        f.until(lambda: len(reviews()) == k + 1)
+        f.idle()
+        yield order, reviews()[-1]
+
+
+def failed_reviews_climb(f):
+    seen = [(climbs(f), models(f, "Mutsu"), t, n) for n, t in full_reviews(f, 2)]
+    assert seen[0][:2] == ([], ["sonnet"]), seen
+    lines, now, text, n = seen[1]
+    assert lines == [f"⬆ @Mutsu climbs from sonnet to opus for order {n} (reviews): 2 full reviews with findings"] and now == ["sonnet", "opus"], seen
+    assert f"Order {n} goes on" in text and "start:1 broken" in text, text
+
+
+def clean_reviews_do_not_climb(f):
+    assert all("goes on" not in t for _, t in full_reviews(f, 2)) and not climbs(f) and models(f, "Mutsu") == ["sonnet"]
+
+
+def failed_reviews_as_shipped(f):
+    assert all("goes on" not in t for _, t in full_reviews(f, 2)) and not climbs(f)
+    # The Admiral's turns on her own model, the reports on the order's.
+    assert models(f, "Mutsu") == ["sonnet", "opus", "sonnet", "opus", "sonnet", "opus"], models(f, "Mutsu")
+
+
 ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "COMPACT_BY_DEBT", "COMPACT_AT_EXPIRY",
                                        "CACHE_5M", "CACHE_BY_ROLE", "SMALL_OUTPUT")}
 
@@ -519,10 +756,20 @@ TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
          (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
+LADDER = {"ADMIRALTY_LADDER": "1"}
+FAULTS = {"FAKE_OFFICER_SAYS": "1. high start:1 broken"}
+# The ladder changes nothing that these check.
+TESTS += [(test, {**env, **LADDER}) for test, env in TESTS]
+TESTS += [(orders_start_on_their_rating, {}), (orders_start_under_their_rating, LADDER), (no_ladder_as_shipped, {}), (the_ladder_is_explained, LADDER),
+          (stuck_she_climbs, LADDER), (stuck_she_climbs, {**ALL, **LADDER}), (a_climb_stays_in_its_order, LADDER), (a_climb_leaves_how_hard_she_thinks, LADDER),
+          (the_admiral_breaks_into_a_climb, LADDER), (an_early_report_is_kept_from_the_author_only, LADDER), (twice_in_a_turn_is_one_climb, LADDER),
+          (no_room_no_climb, LADDER), (failed_reviews_climb, {**LADDER, **FAULTS}), (clean_reviews_do_not_climb, LADDER),
+          (clean_reviews_do_not_climb, {**LADDER, "FAKE_OFFICER_SAYS": "SURVIVE: none\nDISMISSED: 1. a guard upstream"}),
+          (failed_reviews_as_shipped, FAULTS)]
 
 
 def run(test, env):
-    f, name = None, test.__name__ + (" (all switches on)" if ALL.items() <= env.items() else "")
+    f, name = None, test.__name__ + (" (all switches on)" if ALL.items() <= env.items() else "") + (" (ladder)" if LADDER.items() <= env.items() else "")
     try:
         f = Fleet(**env)
         test(f)
