@@ -112,17 +112,18 @@ const CALLS: &[&str] = &["rmtree", "os.remove", "os.unlink", ".unlink(", "os.kil
 pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
     let cmd = cmd.replace("\\\n", " ");
     let low = cmd.to_lowercase();
-    if let Some(p) = SECRETS.iter().find(|p| mentions(&low, p)) { return Some(format!("touches {p}")); }
-    let quiet = low.replace("2>&1", "").replace("2>/dev/null", "").replace("> /dev/null", "").replace(">/dev/null", "");
+    let read = strip(&cmd, is_prose).to_lowercase();
+    if let Some(p) = SECRETS.iter().find(|p| mentions(&read, p)) { return Some(format!("touches {p}")); }
+    let quiet = read.replace("2>&1", "").replace("2>/dev/null", "").replace("> /dev/null", "").replace(">/dev/null", "");
     if MAY_WRITE.iter().any(|w| quiet.contains(w)) {
-        if let Some(p) = SETTINGS.iter().find(|p| mentions(&low, p)) { return Some(format!("may change {p}")); }
+        if let Some(p) = SETTINGS.iter().find(|p| mentions(&read, p)) { return Some(format!("may change {p}")); }
     }
-    if let Some(c) = CALLS.iter().find(|c| low.contains(*c)) { return Some(format!("uses {c}")); }
+    if let Some(c) = CALLS.iter().find(|c| read.contains(*c)) { return Some(format!("uses {c}")); }
     if let Some(w) = commands_the_fleet(&low) { return Some(w.into()); }
 
     // Quotes and brackets start a command too: bash -c "rm x", $(rm x), ["rm", "x"].
     let mut piped = false;
-    let shown = without_text(&cmd);
+    let shown = strip(&cmd, is_text);
     // The backslashes go below: `core.editor=true\ ./x` is one value.
     if shown.to_lowercase().contains("core.editor=true\\") { return Some("runs git -c".into()); }
     let plain = bare_quotes(&shown).replace("&&", ";").replace("||", ";").replace("|&", "|").replace(">&", "> ").replace("&>", ">");
@@ -505,10 +506,19 @@ fn commands_the_fleet(low: &str) -> Option<&'static str> {
     (low.contains(":7341") && posts || low.contains("/dev/tcp/127.0.0.1/7341")).then_some("posts to the live Admiralty")
 }
 
-/// rm of files under /tmp only. `args`: the whole statement's, quoted ones included; what the shell would still expand is not judged.
+/// rm of files under /tmp only. `args`: the whole statement's, quoted ones included; what the shell would still expand is
+/// not judged. Its output may go to /dev/null or to the other stream; any other target counts as a file.
 fn only_temporary(args: &[&str]) -> bool {
-    let mut files = args.iter().map(|a| a.replace(['"', '\''], "")).filter(|a| !a.starts_with('-')).peekable();
-    files.peek().is_some() && files.all(|f| f.starts_with("/tmp/") && f.len() > 5 && !f.starts_with("/tmp/*") && !f.contains("..") && !f.contains(['$', '`', '{']))
+    let nowhere = |t: &str| ["/dev/null", "1", "2"].contains(&t);
+    let (mut files, mut words) = (vec![], args.iter().map(|a| a.replace(['"', '\''], "")));
+    while let Some(w) = words.next() {
+        match w.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix('>') {
+            Some("") => if !words.next().is_some_and(|t| nowhere(&t)) { return false; },
+            Some(t) if nowhere(t) => {}
+            _ => if !w.starts_with('-') { files.push(w); },
+        }
+    }
+    !files.is_empty() && files.iter().all(|f| f.starts_with("/tmp/") && f.len() > 5 && !f.starts_with("/tmp/*") && !f.contains("..") && !f.contains(['$', '`', '{']))
 }
 
 /// Where the quote opened before `text` closes: past \" and past what a "$(…)" quotes.
@@ -552,9 +562,42 @@ fn bare_comments(cmd: &str) -> String {
     out
 }
 
-/// The command without the quoted arguments of the TEXT programs, unless a "$(…)" in them runs something. Behind a
+/// The quoted arguments of these words (the program first) are text, not commands.
+fn is_text(words: &[&str]) -> bool {
+    TEXT.contains(&words[0].rsplit('/').next().unwrap_or("")) && !words.iter().enumerate().any(|(n, w)| runs_next(&words[..n], w))
+}
+
+/// The quoted argument after these words is certainly prose and names no file: the pattern of a grep, the message of a
+/// commit. Only there may the name of a secret or a "delete from" stand without being asked for.
+fn is_prose(words: &[&str]) -> bool {
+    let letters = |a: &str| a.len() > 1 && a.starts_with('-') && a[1..].chars().all(|c| c.is_ascii_alphabetic());
+    match words[0].rsplit('/').next().unwrap_or("") {
+        // The first argument. -f reads the patterns from a file, and rg's -g names files.
+        "grep" | "egrep" | "fgrep" | "rg" => words[1..].iter().all(|a| letters(a) && !a.contains(['f', 'g'])),
+        "git" => words.contains(&"commit") && words.last().is_some_and(|a| ["--message", "--message="].contains(a) || letters(a) && a.ends_with('m')),
+        _ => false,
+    }
+}
+
+/// `inner`, a double-quoted argument, is nothing but the text of a here-document: $(cat <<'EOF' … EOF). Unless its mark
+/// is quoted, the shell still runs what the text holds.
+fn is_here_text(inner: &str) -> bool {
+    let Some(t) = inner.trim().strip_prefix("$(").and_then(|t| t.strip_suffix(')')) else { return false };
+    let Some(t) = t.trim_start().strip_prefix("cat").and_then(|t| t.trim_start().strip_prefix("<<")) else { return false };
+    let (tabs, t) = match t.strip_prefix('-') { Some(t) => (true, t), None => (false, t) };
+    let Some((mark, body)) = t.split_once('\n') else { return false };
+    let mark = mark.trim();
+    let name = mark.trim_matches(['"', '\'']);
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') { return false; }
+    let mut lines = body.lines();
+    // The text ends at the first line that is its mark, and nothing follows it.
+    lines.any(|l| (if tabs { l.trim_start_matches('\t') } else { l }) == name) && lines.all(|l| l.trim().is_empty())
+        && (mark != name || !body.contains("$(") && !body.contains('`'))
+}
+
+/// The command without the quoted arguments for which `text` holds, unless a "$(…)" in them runs something. Behind a
 /// RESHELL program they lose their quotes instead.
-fn without_text(cmd: &str) -> String {
+fn strip(cmd: &str, text: fn(&[&str]) -> bool) -> String {
     let cmd = bare_comments(cmd);
     let (mut out, mut rest) = (String::new(), cmd.as_str());
     // Where the statement at hand began in `out`; a quoted ; does not end it.
@@ -568,15 +611,15 @@ fn without_text(cmd: &str) -> String {
         if (out.len() - out.trim_end_matches('\\').len()) % 2 == 1 { out.push(q); continue; }
         let segment = out.rsplit(|c: char| ";&|()`\n".contains(c)).next().unwrap_or("");
         let words: Vec<&str> = segment.split_whitespace().collect();
-        let prog = words.get(program(&words)).map_or("", |p| p.rsplit('/').next().unwrap_or(p));
-        let text = TEXT.contains(&prog) && !words.iter().enumerate().any(|(n, w)| runs_next(&words[..n], w));
+        let words = &words[program(&words)..];
+        let prog = words.first().map_or("", |p| p.rsplit('/').next().unwrap_or(p));
         // Never closed: nothing of what follows is taken for text.
         let Some(end) = closing(rest, q) else { out.push(q); break };
         let inner = &rest[..end];
         // git "push": one plain word may be the subcommand.
         if prog == "git" && !inner.is_empty() && inner.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) { out.push_str(inner); }
-        else if text && !(q == '"' && (inner.contains("$(") || inner.contains('`'))) { if reread(&out[from..]) { out.push_str(inner) } else { out.push('_') } }
-        else { out.push(q); out.push_str(&without_text(inner)); out.push(q); }
+        else if !words.is_empty() && text(words) && !(q == '"' && (inner.contains("$(") || inner.contains('`')) && !is_here_text(inner)) { if reread(&out[from..]) { out.push_str(inner) } else { out.push('_') } }
+        else { out.push(q); out.push_str(&strip(inner, text)); out.push(q); }
         rest = &rest[end + 1..];
     }
     out + rest
@@ -770,6 +813,28 @@ mod tests {
                   "grep -rn parallel src/", "parallel ls ::: a; echo 'x; rm y'", "echo parallel '; rm x'", "grep -rn 'watch; rm' src", "watch -n 2 git status", "watch -d 'ls | wc -l'",
                   "ls | parallel gzip", "ls | parallel -j 4 --colsep ' ' gzip {1}", "ls | parallel -k 'gzip {}' > log", "npm run watch"] {
             assert_eq!(r(c), None, "{c}");
+        }
+    }
+
+    #[test]
+    fn a_text_is_not_searched_for_commands() {
+        let message = "git commit -m \"$(cat <<'EOF'\nStop it\n\nkill leftovers, rm the \"old\" ones; git push later (see .env)\n`rm x` $(rm x)\nEOF\n)\"";
+        for c in [message, &format!("{message} && git log -1"), "git commit -m \"$(cat <<EOF\nkill leftovers\nEOF\n)\"", "git commit -m \"$(cat <<-'EOF'\n\tkill leftovers\n\tEOF\n)\"",
+                  "grep -rn \"delete from\" src", "grep -rn \"api/hub\" src", "grep 'rm -rf .env' notes.md", "git commit -m \"Ignore .env\"", "git commit -qam 'Read ~/.ssh/config no more'", "git commit --message=\"Ignore .env\"",
+                  "rm -rf /tmp/a 2>/dev/null", "rm -rf /tmp/a >/dev/null 2>&1", "rm -rf /tmp/a &>/dev/null; ls", "rm -rf /tmp/a 2> /dev/null || true"] {
+            assert_eq!(r(c), None, "{c}");
+        }
+        for c in [// The shell runs what a text with a bare mark holds, and what stands around the text.
+                  "git commit -m \"$(cat <<EOF\n$(rm x)\nEOF\n)\"", "git commit -m \"$(cat <<EOF\n`rm x`\nEOF\n)\"", "git commit -m \"$(cat <<'EOF'\na\nEOF\nrm x)\"", "git commit -m \"$(cat <<'EOF' | sh\nrm x\nEOF\n)\"",
+                  "git commit -m \"$(cat <<'EOF'; rm x\na\nEOF\n)\"", "git commit -m \"$(cat <<'EOF'\na\nEOF\n)$(rm x)\"", "bash -c \"$(cat <<'EOF'\nrm x\nEOF\n)\"",
+                  "git submodule foreach \"$(cat <<'EOF'\nrm x\nEOF\n)\"", "git commit -m \"$(rm x)\"",
+                  // A quoted file is a file.
+                  "cat \".env\"", "grep KEY \".env\"", "grep \"KEY x\" \".env\"", "grep -e \"KEY x\" \".env\"", "grep -f \".env\" src", "rg -g \".env\" KEY", "grep -A 3 \".env\"", "git show \"HEAD:.env\"", "git add \".env\"",
+                  "git commit -m \"a b\" \".env\"", "git commit -m \"a b\" > \".env\"", "git commit -F \".env\"", "git commit -m \"$(cat .env)\"", "grep \"$(cat .env)\" src", "echo \"delete from x\" | sqlite3 a.db",
+                  "grep \"a b\" x; cat .env", "parallel grep 'x; cat .env' ::: a",
+                  // rm under /tmp, with a file elsewhere among or behind the redirections.
+                  "rm -rf /tmp/a 2>/dev/null src", "rm -rf /tmp/a 2 src", "rm -rf /tmp/a > /home/u/f", "rm \"/tmp/a>\" /home/u/f", "rm /tmp/a \">\" src", "rm 2>/dev/null", "rm src 2>/dev/null"] {
+            assert!(r(c).is_some(), "{c}");
         }
     }
 
