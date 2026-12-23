@@ -678,7 +678,8 @@ $('t').onkeydown=e=>{if(menu.length){if(e.key==='ArrowDown'||e.key==='ArrowUp'){
   if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();return pick(sel)}if(e.key==='Escape')return closeMenu()}
   if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('f').requestSubmit()}}
 function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
-  ws.onopen=load;ws.onclose=()=>setTimeout(connect,2000)  // after a restart of the daemon, the old states are gone
+  // After a restart of the daemon, the old states are gone; the dials take the fresh figures at once, without sweeping to them.
+  ws.onopen=()=>load().then(()=>gauges('snap'));ws.onclose=()=>setTimeout(connect,2000)
   ws.onmessage=e=>{const v=JSON.parse(e.data)
     if(v.kind==='operations')return load()
     if(v.kind==='paused')return paused(v.at)
