@@ -183,6 +183,21 @@ def steps_are_reviewed_once(f):
     assert f.tell("Mutsu", "checkpoint", {"summary": "none"})["ok"] is False
 
 
+def a_rebased_step_is_reviewed_from_the_main_line(f):
+    """The commit reviewed last is still in the repository, but no longer in her branch."""
+    f.order("@Mutsu join")
+    f.idle()
+    tree = f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu"
+    f.commit("a", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "a"})
+    main = f.commit("theirs")
+    f.git("rebase", "-q", "main", cwd=tree)
+    b = f.commit("b", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "b"})
+    last = [t for t in f.got("Yahagi") if "STEP REVIEW" in t][-1]
+    assert f"({main}..{b}," in last and "+theirs" not in last, last
+
+
 def a_report_arrives_whole(f):
     f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "x\nDO: " + json.dumps([["say", "é" * 9000 + " the end"]])})
     assert any(t.startswith("[Mutsu] Report: é") and t.endswith("the end") for t in f.got("Nagato"))
@@ -356,7 +371,7 @@ TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE
          (a_loose_verdict_does_not, {**ON, "FAKE_VERDICTS": '["I would GRANT {id}", "REFUSE {id}: no need"]'}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 
 

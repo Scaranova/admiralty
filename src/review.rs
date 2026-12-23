@@ -54,8 +54,8 @@ async fn change(app: &App, me: &Ship, op: i64, whole: bool) -> anyhow::Result<Op
     let dir = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or(o.workdir.clone());
     let head = git(&dir, &["rev-parse", "HEAD"]).await.ok_or_else(|| anyhow::anyhow!("not a git repository"))?;
     let last = if whole { None } else { app.db.lock().await.reviewed(me.id, op)? };
-    // A commit that is no longer there (its branch was made again) says nothing.
-    let last = match last { Some(c) => git(&dir, &["rev-parse", "--verify", "--quiet", &format!("{c}^{{commit}}")]).await, None => None };
+    // A commit no longer behind her (rebased, amended, another branch) says nothing, even while git still keeps it.
+    let last = match last { Some(c) => git(&dir, &["merge-base", "--is-ancestor", &c, &head]).await.map(|_| c), None => None };
     let from = match last {
         Some(c) => c,
         None => {
