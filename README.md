@@ -146,6 +146,29 @@ your machine with your rights. Only do this on a network you trust.
 
 Type your first order on the home page: an operation is created and the flagship takes command.
 
+## Versions
+
+The program itself shows no version number: these names stand for commits.
+
+- **1.0.0** (`c7d8764`, tag `before-1.2.0`): the chat, the fleet and its order board, reviews, permissions judged by risk.
+- **1.1.0** (`3a60295`): tokens, cost and time of every turn in the database, a stricter risk rule, fixes to permission
+  requests and step reviews, and five cost switches, off by default. Measured with the five on: the six benchmark cases
+  cost $2.97, against $3.83 for `3e5c143` (a little older than 1.0.0) and $4.04 for plain Claude Code (sums of medians of
+  three runs). It was not faster than `3e5c143` (590 s against 531 s), and most of the gain comes from the five-minute cache.
+- **1.2.0** (being benchmarked): the isometric office at `/office/`, gauges that move continuously, ships aware of the
+  other operations, questions that no longer block, `/night-watch` with its operations plan, a fix for ships stuck after
+  `/compact`, and four more cost switches, off by default.
+- **1.3.0** (being benchmarked): 1.2.0 with flexible effort and models. An order of the board starts at most one model
+  below the one its effort allows, and climbs to it when the ship says she is stuck or a second full review still has findings.
+
+1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
+
+```sh
+ADMIRALTY_LADDER=1 ./lan.sh     # or in front of ./target/release/admiralty
+```
+
+Every switch is described in [docs/efficiency-switches.md](docs/efficiency-switches.md).
+
 ## Commands
 
 Type `/` in the chat. Direct commands are answered by the daemon and wake no ship:
