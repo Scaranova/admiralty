@@ -90,8 +90,8 @@ def wrong_set(name: str, switches: dict) -> str:
     if name == "after" and switches != SWITCHES_110:
         return f"`after` is 1.1.0: its runs need exactly {', '.join(SWITCHES_110)}, each at 1; given: {switches}"
     needed = SWITCHES_110 | {"ADMIRALTY_LADDER": "1"}
-    if name == "poc" and (lacking := [k for k, v in needed.items() if switches.get(k) != v]):
-        return f"`poc` runs need all {len(needed)} switches at 1; missing or changed: {', '.join(lacking)}"
+    if name == "poc" and switches != needed:
+        return f"`poc` is 1.1.0 and the ladder: its runs need exactly {', '.join(needed)}, each at 1; given: {switches}"
     return ""
 
 

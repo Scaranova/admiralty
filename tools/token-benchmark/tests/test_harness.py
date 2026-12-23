@@ -854,7 +854,8 @@ class Builds(unittest.TestCase):
         five, six = known["after"]["switches"], known["poc"]["switches"]
         self.assertEqual((tb.wrong_set("after", five), tb.wrong_set("poc", six), tb.wrong_set("before", {})), ("", "", ""))
         for name, switches in (("after", six), ("after", {}), ("after", five | {"ADMIRALTY_EXTRA": "1"}),
-                               ("poc", five), ("poc", six | {"ADMIRALTY_LADDER": "0"})):
+                               ("poc", five), ("poc", six | {"ADMIRALTY_LADDER": "0"}),
+                               ("poc", six | {"ADMIRALTY_EXTRA": "1"})):
             self.assertTrue(tb.wrong_set(name, switches), (name, switches))
         # Through the command line, before anything is built or run.
         root = Path(tempfile.mkdtemp(prefix="tb-test-", dir="/var/tmp"))

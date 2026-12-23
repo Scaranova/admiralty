@@ -17,7 +17,7 @@ efficiency council's changes (`after`): tokens, API-equivalent cost, time, and w
     --build NAME=REF[,ADMIRALTY_X=1...]            a build for this command: commit, branch or path of a binary, and switches;
                                                    a build of builds.json keeps its own switches and the
                                                    given ones are added. A run of `after` needs exactly the five of 1.1.0,
-                                                   one of `poc` those and ADMIRALTY_LADDER
+                                                   one of `poc` exactly those and ADMIRALTY_LADDER
     --stage NAME                                   keeps these runs apart from those of another stage, such as a pilot
     --model, --effort                              another pin than claude-opus-5-6 at medium
 
