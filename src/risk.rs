@@ -44,7 +44,20 @@ const VALUED: &[&str] = &["-I", "-s", "-u", "-d", "-n", "-P", "-L", "-k", "-a", 
 
 /// A command may follow these.
 const WRAPPERS: &[&str] = &["xargs", "env", "nohup", "time", "timeout", "nice", "setsid", "stdbuf", "command", "builtin", "exec",
-    "flock", "parallel", "npx", "bunx", "{", "-exec", "-execdir", "-ok", "then", "do", "else", "if", "while", "until", "!"];
+    "flock", "parallel", "watch", "npx", "bunx", "{", "-exec", "-execdir", "-ok", "then", "do", "else", "if", "while", "until", "!"];
+
+/// Those that count only where a program stands: as words of another command they are text.
+const AT_START: &[&str] = &["flock", "parallel", "watch"];
+
+/// They join their arguments and give the line to a shell, so a quoted ';' among those is a real one.
+const RESHELL: &[&str] = &["parallel", "watch"];
+
+/// The options of GNU parallel whose value is the next word. Its -u and -k take none.
+const PARALLEL_VALUED: &[&str] = &["-j", "--jobs", "-P", "--max-procs", "-n", "--max-args", "-N", "--max-replace-args", "-L", "-I", "-a", "--arg-file",
+    "-d", "--delimiter", "-E", "-C", "--colsep", "-s", "--max-chars", "-S", "--sshlogin", "--slf", "--sshloginfile", "--joblog", "--results", "--res",
+    "--tmpdir", "--tempdir", "--workdir", "--wd", "--timeout", "--delay", "--retries", "--load", "--memfree", "--nice", "--halt", "--halt-on-error",
+    "--tagstring", "--env", "--block", "--block-size", "--recstart", "--recend", "--basefile", "--bf", "--return", "--trc", "--rpl", "--arg-sep",
+    "--arg-file-sep", "--header", "--profile", "-J", "--semaphorename", "--id", "--limit", "--termseq", "--compress-program"];
 
 /// The words before a program, one at a time: wrappers, their options and the values of those, durations, VAR=value
 /// and the file flock locks.
@@ -57,9 +70,10 @@ impl<'a> Lead<'a> {
 
     /// Whether a program may still follow `w`, the n-th word. `start`: `w` stands before the program itself.
     fn passes(&mut self, w: &'a str, n: usize, start: bool) -> bool {
-        // As words of another command, flock and parallel are only text.
-        if WRAPPERS.contains(&w) && (start || !["flock", "parallel"].contains(&w)) {
-            (self.wrapper, self.lock) = (w, w == "flock");
+        // Where a program stands, its path may come with it: /usr/bin/env.
+        let name = if start { w.rsplit('/').next().unwrap_or(w) } else { w };
+        if WRAPPERS.contains(&name) && (start || !AT_START.contains(&name)) {
+            (self.wrapper, self.lock) = (name, name == "flock");
             return true;
         }
         if !start { return false; }
@@ -68,6 +82,9 @@ impl<'a> Lead<'a> {
                 // -n, -s and -u take nothing here.
                 "flock" => &["-w", "--wait", "--timeout", "-E", "--conflict-exit-code"],
                 "stdbuf" => &["-i", "-o", "-e", "--input", "--output", "--error"],
+                "parallel" => PARALLEL_VALUED,
+                // Its -d takes nothing.
+                "watch" => &["-n", "--interval", "-q", "--equexit"],
                 _ => VALUED,
             };
             self.value = n > 0 && valued.contains(&w);
@@ -149,6 +166,7 @@ pub fn risk(cmd: &str, dirs: &[String]) -> Option<String> {
                 if p == "at" && schedules(&plain[..from], args) { return Some("runs at".into()); }
                 if PROGRAMS.contains(&p) || p.starts_with("mkfs") { return Some(format!("runs {p}")); }
                 if after_pipe && (SHELLS.contains(&p) || INTERPRETERS.contains(&p) && args.iter().all(|a| *a == "-")) { return Some(format!("pipes into {p}")); }
+                if after_pipe && p == "parallel" && runs_its_input(all.get(n..).unwrap_or(&[])) { return Some("pipes into parallel".into()); }
                 if let Some((_, bad)) = WITH_WORDS.iter().find(|(x, _)| *x == p) {
                     if let Some(b) = args.iter().find(|a| bad.iter().any(|b| flagged(a, b))) { return Some(format!("runs {p} {b}")); }
                 }
@@ -189,6 +207,30 @@ fn program(words: &[&str]) -> usize {
         n += 1;
     }
     n
+}
+
+/// `line` is parallel without a command of its own, or with only a {} for one: it runs the lines it reads.
+fn runs_its_input(line: &[&str]) -> bool {
+    let line = &line[..line.iter().position(|w| w.contains(['<', '>'])).unwrap_or(line.len())];
+    line.get(program(line)).is_none_or(|p| p.starts_with('{'))
+}
+
+/// Whether the command that `statement` ends in is given to a shell once more, by a RESHELL program before it.
+fn reread(statement: &str) -> bool {
+    statement.split(['(', ')', '`']).any(|t| {
+        let words: Vec<&str> = t.split_whitespace().collect();
+        words[..program(&words)].iter().any(|w| RESHELL.contains(&w.rsplit('/').next().unwrap_or(w)))
+    })
+}
+
+/// Where the last statement of an unquoted text begins, if one does in it: after a ; & | or line end that is neither
+/// escaped nor part of a redirection.
+fn last_statement(text: &str) -> Option<usize> {
+    text.char_indices().rev().find(|&(i, c)| {
+        let before = &text[..i];
+        ";&|\n".contains(c) && (before.len() - before.trim_end_matches('\\').len()) % 2 == 0
+            && !(c == '&' && (before.ends_with('>') || text[i + 1..].starts_with('>')))
+    }).map(|(i, _)| i + 1)
 }
 
 /// The value of any of these options, as the next word or attached: -o x, -ox, -qo x, --output=x.
@@ -510,12 +552,16 @@ fn bare_comments(cmd: &str) -> String {
     out
 }
 
-/// The command without the quoted arguments of the TEXT programs, unless a "$(…)" in them runs something.
+/// The command without the quoted arguments of the TEXT programs, unless a "$(…)" in them runs something. Behind a
+/// RESHELL program they lose their quotes instead.
 fn without_text(cmd: &str) -> String {
     let cmd = bare_comments(cmd);
     let (mut out, mut rest) = (String::new(), cmd.as_str());
+    // Where the statement at hand began in `out`; a quoted ; does not end it.
+    let mut from = 0;
     while let Some(i) = rest.find(['"', '\'']) {
         let q = rest.as_bytes()[i] as char;
+        if let Some(k) = last_statement(&rest[..i]) { from = out.len() + k; }
         out.push_str(&rest[..i]);
         rest = &rest[i + 1..];
         // Written \": a character, no quote.
@@ -529,7 +575,7 @@ fn without_text(cmd: &str) -> String {
         let inner = &rest[..end];
         // git "push": one plain word may be the subcommand.
         if prog == "git" && !inner.is_empty() && inner.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) { out.push_str(inner); }
-        else if text && !(q == '"' && (inner.contains("$(") || inner.contains('`'))) { out.push('_'); }
+        else if text && !(q == '"' && (inner.contains("$(") || inner.contains('`'))) { if reread(&out[from..]) { out.push_str(inner) } else { out.push('_') } }
         else { out.push(q); out.push_str(&without_text(inner)); out.push(q); }
         rest = &rest[end + 1..];
     }
@@ -703,6 +749,26 @@ mod tests {
             assert!(r(c).is_some(), "{c}");
         }
         for c in ["flock F cargo test", "flock -n /tmp/l git status", "flock F echo 'rm x'", "flock /tmp/kill ls", "parallel gzip ::: a b", "stdbuf -o L grep kill x", "grep -rn flock src/"] {
+            assert_eq!(r(c), None, "{c}");
+        }
+    }
+
+    #[test]
+    fn parallel_and_watch_give_their_line_to_a_shell() {
+        for c in ["parallel echo {} ';' rm {} ::: a", "parallel echo {} \";\" rm {} ::: a", "parallel echo {} '&&' rm {} ::: a", "parallel echo {} \\; rm {} ::: a",
+                  "parallel echo {} '|' sh ::: a", "parallel echo 'x; git push' ::: a", "parallel echo '$(rm {})' ::: a", "parallel ::: 'rm x' 'git push'", "parallel ::: echo 'rm x'",
+                  // The quoted ; ends no statement for parallel: what follows is still its line.
+                  "parallel echo {} ';' echo ';' rm {} ::: a", "parallel -j $(nproc) echo {} ';' rm {} ::: a", "parallel 2>&1 echo {} ';' rm {} ::: a", "x=$(parallel echo {} ';' rm {} ::: a)",
+                  "ls; nohup parallel -j 4 echo {} ';' rm {} ::: a", "bash -c \"parallel echo {} ';' rm {} ::: a\"", "/usr/bin/parallel echo {} ';' rm {} ::: a",
+                  "parallel echo {} ';' git push ::: a", "parallel git log {} ';' git push ::: a",
+                  "parallel -u rm ::: a", "parallel -k rm ::: a", "parallel --joblog f rm ::: a", "/usr/bin/env rm x",
+                  "echo 'rm x' | parallel", "cat jobs | parallel -j 4", "cat jobs | parallel --joblog f > log", "cat jobs | parallel 2> log", "cat jobs | parallel {}", "cat jobs | nohup parallel", "cat jobs | parallel bash -c",
+                  "watch rm x", "watch 'ls; rm x'", "watch -d rm x", "watch -n 2 rm x", "watch echo a ';' rm x"] {
+            assert!(r(c).is_some(), "{c}");
+        }
+        for c in ["parallel gzip ::: a b", "parallel grep 'rm -rf' ::: notes.txt", "parallel grep -c 'a;b' ::: f", "echo 'a ; rm x'", "ls | xargs -I % echo % ';' rm", "flock F echo 'rm x'",
+                  "grep -rn parallel src/", "parallel ls ::: a; echo 'x; rm y'", "echo parallel '; rm x'", "grep -rn 'watch; rm' src", "watch -n 2 git status", "watch -d 'ls | wc -l'",
+                  "ls | parallel gzip", "ls | parallel -j 4 --colsep ' ' gzip {1}", "ls | parallel -k 'gzip {}' > log", "npm run watch"] {
             assert_eq!(r(c), None, "{c}");
         }
     }
