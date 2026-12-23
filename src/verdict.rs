@@ -29,7 +29,7 @@ fn line(l: &str) -> Option<Verdict> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Asked { pub id: i64, pub again: bool }
 
-const AGAIN: &str = "Still waiting for your verdict: ";
+pub const AGAIN: &str = "Still waiting for your verdict: ";
 
 /// Asks once more for those her turn left unanswered.
 pub fn reminder(ids: &[i64]) -> String {

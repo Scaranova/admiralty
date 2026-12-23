@@ -119,12 +119,15 @@ def model_is_kept(f):
 def a_light_model_does_not_judge(f):
     """An escort left on Haiku by a light errand reviews and gives verdicts on her own model."""
     models = lambda s: [t for t in f.got(s) if t.startswith("/model")]
-    f.tell("Nagato", "send_message", {"to": "Atago", "text": "errand", "effort": "light"})
-    f.order("@Atago report")
+    f.tell("Nagato", "send_message", {"to": "Yahagi", "text": "errand", "effort": "light"})
+    args = f.entries("Yahagi", "args")[0]
+    assert models("Yahagi") == [] and args[args.index("--model") + 1] == "haiku"
+    f.order("@Mutsu join")
     f.idle()
-    assert models("Atago") == [] and f.entries("Atago", "args")[0][f.entries("Atago", "args")[0].index("--model") + 1] == "haiku"
-    f.tell("Nagato", "send_message", {"to": "Atago", "text": "STEP REVIEW of @Mutsu (a..b, in /x)"})
-    assert len(models("Atago")) == 1 and "haiku" not in models("Atago")[0], models("Atago")
+    f.commit("a", f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu")
+    f.tell("Mutsu", "checkpoint", {"summary": "a"})
+    review = next(i for i, t in enumerate(f.got("Yahagi")) if "STEP REVIEW of @Mutsu" in t)
+    assert len(models("Yahagi")) == 1 and "haiku" not in models("Yahagi")[0] and f.got("Yahagi")[review - 1] == models("Yahagi")[0], f.got("Yahagi")
     f.tell("Atago", "send_message", {"to": "Nagato", "text": "errand", "effort": "light"})
     assert models("Nagato")[-1] == "/model haiku", models("Nagato")
     assert f.tell("Mutsu", "approve", RM)["allow"] is True

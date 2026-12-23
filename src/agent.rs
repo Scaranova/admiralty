@@ -194,12 +194,12 @@ fn next_model(asked: Option<String>, current: Option<String>, fresh: bool, own: 
     asked.or(current.filter(|_| !fresh)).unwrap_or_else(|| own.into())
 }
 
-/// A step review or a permission request, wherever it stands in the message: she judges another's work.
+/// A step review, a permission request or the reminder of one, wherever it stands in the message: she judges another's work.
 fn judges(text: &str) -> bool {
     let head = crate::fleet::PERMISSION_HEAD;
     let opens = |l: &str, what: &str| l.starts_with(what) || l.starts_with('[') && l.split_once("] ").is_some_and(|(_, r)| r.starts_with(what))
         || l.split_once(". [").and_then(|(_, r)| r.split_once("] ")).is_some_and(|(_, r)| r.starts_with(what));
-    text.lines().any(|l| opens(l, "STEP REVIEW of @") || opens(l, head) && text.contains(crate::fleet::PERMISSION_TAIL))
+    text.lines().any(|l| opens(l, "STEP REVIEW of @") || opens(l, crate::verdict::AGAIN) || opens(l, head) && text.contains(crate::fleet::PERMISSION_TAIL))
 }
 
 /// What a light order left her on must not judge: her own model, unless the one asked is at least as strong.
@@ -546,6 +546,8 @@ mod tests {
         assert!(judges(&format!("[Akagi] {request}")));
         assert!(judges(&format!("(For information, no order to you:\n[Atago] ok)\n[Akagi] {request}")));
         assert!(judges(&format!("2 messages reached you:\n\n1. [Nagato] Report: ok\n\n2. [Akagi] {request}")));
+        let again = crate::verdict::reminder(&[7]);
+        assert!(judges(&again) && judges(&format!("2 messages reached you:\n\n1. {again}\n\n2. [Nagato] a light errand")));
         assert!(!judges("[Admiral] what did the STEP REVIEW of @Musashi say?"));
         assert!(!judges("[Admiral] Was the Permission request granted?"));
         assert_eq!(at_least("haiku".into(), "opus"), "opus");
