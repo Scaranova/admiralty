@@ -515,8 +515,18 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, mut rx) = oneshot::channel();
     let summary = agent::activity(s(&b, "tool_name"), &b["input"]);
-    let input: String = b["input"].to_string().chars().take(6000).collect();
-    let request = format!("{PERMISSION_HEAD}{id} from @{}: {summary}\n{why}Tool: {}\nInput: {input}", me.name, s(&b, "tool_name"));
+    let request = format!("{PERMISSION_HEAD}{id} from @{}: {summary}\n{why}Tool: {}\nInput: {}", me.name, s(&b, "tool_name"), b["input"].to_string().chars().take(6000).collect::<String>());
+    let request = if sup.is_none() { request } else if crate::switches::on(crate::switches::ONE_CALL_VERDICT) {
+        format!("{request}\nYou answer it in the Admiral's place. {} \
+        Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
+        scope or outside its working directories. {PERMISSION_TAIL}", crate::verdict::form(id))
+    } else { format!("{request}\n\
+        You answer it in the Admiral's place: call answer_permission with id {id} and allow true or false \
+        (always true to grant this tool to her for the rest of the operation, reason to explain a refusal \
+        or to add a note to a grant: she receives the reason, not what you write afterwards, and reads \
+        a grant's note only after her current turn, so a grant cannot be conditional: refuse instead). \
+        Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
+        scope or outside its working directories. {PERMISSION_TAIL}") };
     app.pending.lock().await.insert(id, (tx, op, me.id, s(&b, "tool_name").to_string(), sup.as_ref().map(|x| x.id), request.clone()));
     let to = sup.as_ref().map(|x| x.name.clone()).unwrap_or_else(|| "Admiral".into());
     let body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending", "to": to});
@@ -524,20 +534,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     app.emit(json!({"kind": "message", "message": msg}));
     app.state(me.id, op, "waiting", &format!("asks @{to}: {summary}"));
     match &sup {
-        Some(x) => {
-            let text = if crate::switches::on(crate::switches::ONE_CALL_VERDICT) {
-                format!("{request}\nYou answer it in the Admiral's place. {} \
-                Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
-                scope or outside its working directories. {PERMISSION_TAIL}", crate::verdict::form(id))
-            } else { format!("{request}\n\
-                You answer it in the Admiral's place: call answer_permission with id {id} and allow true or false \
-                (always true to grant this tool to her for the rest of the operation, reason to explain a refusal \
-                or to add a note to a grant: she receives the reason, not what you write afterwards, and reads \
-                a grant's note only after her current turn, so a grant cannot be conditional: refuse instead). \
-                Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
-                scope or outside its working directories. {PERMISSION_TAIL}") };
-            crate::deliver(app.clone(), x.clone(), op, &me.name, &text).await.map_err(err)?;
-        }
+        Some(x) => crate::deliver(app.clone(), x.clone(), op, &me.name, &request).await.map_err(err)?,
         None => notify(&format!("{} requests permission", me.name), &summary),
     }
     let answer = match tokio::time::timeout(std::time::Duration::from_secs(600), &mut rx).await {

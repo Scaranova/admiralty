@@ -315,7 +315,7 @@ def a_reminder_after_a_compaction_repeats_the_request(f):
     assert f.tell("Mutsu", "approve", RM)["allow"] is False
     asked = [t for t in f.got("Nagato") if "GRANT" in t]
     assert len(asked) == 2 and "Still waiting" in asked[1], asked
-    assert f.got("Nagato").count("/compact") == 1 and "Permission request" in asked[1] and "rm x" in asked[1], asked
+    assert f.got("Nagato").count("/compact") == 1 and "Permission request" in asked[1] and "rm x" in asked[1] and "refuse what is destructive" in asked[1], asked
 
 
 def nothing_else_grants(f):
