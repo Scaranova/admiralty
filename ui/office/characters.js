@@ -280,7 +280,7 @@ function hair(b, d) {
       for (let i = -1; i <= 1; i++) b.add('head', TAPER(0), c, [i * 0.09, 1.66, -0.13], [0.13, 0.2, 0.12], [-1.2, -i * 0.4, 0]);
       break;
     case 'braids':
-      for (const s of [1, -1]) for (let i = 0; i < 4; i++) b.ball('head', i === 3 ? d.accent : c, [s * (0.155 + i * 0.012), 1.5 - i * 0.075, 0.03], [0.085, 0.095, 0.085]);
+      for (const s of [1, -1]) for (let i = 0; i < 5; i++) b.ball('head', i === 4 ? d.accent : c, [s * (0.135 + i * 0.004), 1.53 - i * 0.048, 0.04 + i * 0.012], [0.078 - i * 0.006, 0.085, 0.07]);
       break;
     default: // short
       for (const s of [1, -1]) b.box('head', c, [s * 0.122, 1.6, -0.02], [0.035, 0.09, 0.13]);
@@ -292,11 +292,13 @@ function hat(b, d) {
   const top = d.hatColor || d.coat;
   switch (d.hat) {
     case 'peaked': {
-      const k = d.capScale || 1; // a smaller cap shows more of the face
+      const k = d.capScale || 1; // a smaller cap shows more of the face, and sits lower
+      b.within([0, (k - 1) * 0.1, 0], [0, 0, 0], () => {
       b.cyl('head', d.hatBand || DARK, [0, 1.705, -0.01], [0.27 * k, 0.05, 0.275 * k], [-0.08, 0, 0], 10);
       b.add('head', TAPER(1.12, 10), top, [0, 1.757, -0.02], [0.33 * k, 0.065, 0.335 * k], [-0.12, 0, 0]);
       b.box('head', DARK, [0, 1.703, 0.132], [0.17, 0.018, 0.05], [0.2, 0, 0]);
       b.box('head', GOLD, [0, 1.735, 0.143], [0.06, 0.06, 0.02]);
+      });
       break;
     }
     case 'beret':
@@ -317,7 +319,7 @@ function hat(b, d) {
     case 'goggles': // pushed up on the forehead
       b.cyl('head', DARK, [0, 1.69, -0.005], [0.29, 0.035, 0.29], [-0.12, 0, 0], 10);
       for (const s of [1, -1]) {
-        b.cyl('head', GOLD, [s * 0.062, 1.71, 0.135], [0.1, 0.045, 0.1], [1.2, 0, 0]);
+        b.cyl('head', RED, [s * 0.062, 1.71, 0.135], [0.1, 0.045, 0.1], [1.2, 0, 0]);
         b.cyl('head', GLASS, [s * 0.062, 1.716, 0.155], [0.074, 0.02, 0.074], [1.2, 0, 0]);
       }
       break;
@@ -344,19 +346,19 @@ export const DESIGNS = {
     gear(b) {
       b.add('torso', TAPER(0.62, 8), RED, [0, 0.98, -0.15], [0.74, 0.86, 0.17], [0.1, 0, 0]); // cape
       for (const s of [1, -1]) {
-        b.ball('torso', RED, [s * 0.225, 1.33, -0.02], [0.22, 0.09, 0.24]); // shoulder cape, flat, below the chin
+        b.ball('torso', '#3b4770', [s * 0.225, 1.33, -0.02], [0.22, 0.09, 0.24]); // shoulder cape, in the coat's cloth: red there read as fists
         b.box('torso', GOLD, [s * 0.27, 1.36, -0.01], [0.12, 0.025, 0.14]);
         turret(b, 'torso', [s * 0.47, 1.08, -0.26], 2, 1.05);
         b.box('torso', HULL, [s * 0.3, 1.06, -0.26], [0.3, 0.06, 0.08]);
       }
       const tiers = [0.34, 0.24, 0.36, 0.22, 0.3, 0.18, 0.24]; // the pagoda: platforms wide and narrow
-      tiers.forEach((w, i) => b.box('torso', i % 2 ? HULL : PLATE, [0, 1.36 + i * 0.105, -0.3], [w, 0.1, 0.17 - i * 0.01]));
+      tiers.forEach((w, i) => b.box('torso', i % 2 ? GUN : HULL, [0, 1.36 + i * 0.105, -0.3], [w, 0.1, 0.17 - i * 0.01]));
       b.cyl('torso', DARK, [0, 2.13, -0.3], [0.025, 0.2, 0.025], [0, 0, 0], 5);
       b.cyl('torso', STEEL, [0, 1.95, -0.3], [0.03, 0.36, 0.03], [0, 0, Math.PI / 2], 6);
       funnel(b, 'torso', [0, 1.3, -0.44], 0.4, 0.16, [-0.55, 0, 0]);
     } },
-  // The largest: purple greatcoat, a triple 46 cm turret out at each shoulder, gold chrysanthemum, tall raked funnel.
-  yamato: { lapels: '#5d3580', boards: '#5d3580', rings: 2, line: GOLD, skin: '#f3cfae', eyes: '#6b4a86', fringe: 'parted', brow: 0.02, lips: '#b04a5a', coat: '#7a4a9e', pants: '#3d2754', accent: '#f0b8d8', hair: '#23262e', hairStyle: 'short', coatTo: 0.3, trim: GOLD, belt: GOLD, tie: null, front: WHITE, height: 1.12, boots: '#4a2f55', cuffs: GOLD,
+  // The largest: short purple coat, a triple 46 cm turret out at each shoulder, gold chrysanthemum, tall raked funnel.
+  yamato: { lapels: '#5d3580', boards: '#5d3580', rings: 2, line: GOLD, skin: '#f3cfae', eyes: '#6b4a86', fringe: 'parted', brow: 0.02, lips: '#b04a5a', coat: '#7a4a9e', pants: '#3d2754', accent: '#f0b8d8', hair: '#23262e', hairStyle: 'short', coatTo: 0.5, trim: GOLD, belt: GOLD, tie: null, front: WHITE, height: 1.12, boots: '#4a2f55', cuffs: GOLD,
     gear(b) {
       b.box('torso', DECK, [0, 1.27, -0.2], [0.42, 0.5, 0.12]);
       for (const s of [1, -1]) {
@@ -457,6 +459,7 @@ export const DESIGNS = {
     gear(b) {
       for (const [x, y] of [[-0.34, 1.16], [0.34, 1.16], [0, 0.86]]) { // three quintuple mounts, muzzles to the sky
         b.box('torso', HULL, [x, y - 0.06, -0.27], [0.24, 0.2, 0.1]);
+        b.box('torso', PLATE, [x, y + 0.16, -0.27], [0.25, 0.05, 0.07]); // clamp: one mount, not a comb
         for (let i = 0; i < 5; i++) {
           const dx = x + (i - 2) * 0.046;
           b.cyl('torso', '#5d6771', [dx, y + 0.04, -0.27], [0.042, 0.46, 0.042], [0, 0, 0], 5);
