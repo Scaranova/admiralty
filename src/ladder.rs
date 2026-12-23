@@ -97,12 +97,15 @@ pub fn ended(app: &App, ship: Option<i64>, tasks: &[Value], op: i64, id: i64) {
     let Some(ship) = ship else { return };
     let author = tasks.iter().find(|t| t["id"] == id).and_then(|t| t["author"].as_str()).unwrap_or_default();
     let (key, line) = ((ship, op), goes_on(id));
-    let waited = app.inbox.lock().unwrap().get_mut(&key).is_some_and(|v| {
+    {
+        let mut inbox = app.inbox.lock().unwrap();
+        let Some(v) = inbox.get_mut(&key) else { return };
         let n = v.len();
         v.retain(|(from, l)| !(from == author && l.contains(&line)));
-        v.len() < n
-    });
-    if !waited { return; }
+        if v.len() == n { return; }
+        // No mail at all: an empty list would count as mail for the compaction.
+        if v.is_empty() { inbox.remove(&key); }
+    }
     if let Some(v) = app.orders.lock().unwrap().get_mut(&key) { v.retain(|l| !l.contains(&line)); }
     if let Some(t) = app.turn.lock().unwrap().get_mut(&key) { t.1.remove(author); }
 }
