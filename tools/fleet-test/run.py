@@ -125,7 +125,34 @@ def model_is_kept(f):
     f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "look", "effort": "light"}, idle=False)
     f.order("!@Mutsu quick")
     f.idle()
-    assert models()[6:] == ["haiku"] and "quick" in f.got("Mutsu")[-3] and "look" in f.got("Mutsu")[-1], f.got("Mutsu")
+    assert models()[6:] == ["haiku"] and "quick" in f.got("Mutsu")[-4] and "look" in f.got("Mutsu")[-1], f.got("Mutsu")
+
+
+def an_effort_ends_with_its_order(f):
+    efforts = lambda: [t.split()[1] for t in f.got("Mutsu") if t.startswith("/effort")]
+    said = lambda text, **k: f.tell("Nagato", "send_message", {"to": "Mutsu", "text": text, **k})
+    said("first")
+    said("look", effort="light")
+    assert efforts() == ["low"], efforts()
+    f.order("@Mutsu and you?")
+    f.idle()
+    assert efforts() == ["low", "auto"], efforts()
+    # An order of the board: until it is done, the Admiral's own words apart.
+    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu", "think": "xhigh"})
+    said("a finding")
+    f.order("@Mutsu and you?")
+    f.idle()
+    said("another finding")
+    assert efforts()[2:] == ["xhigh", "auto", "xhigh"], efforts()
+    # Her own setting goes before it, and is still hers when the order is done.
+    f.tell("Mutsu", "set_effort", {"think": "medium"})
+    said("go on")
+    said("quick", think="low")
+    said("go on")
+    assert efforts()[5:] == ["auto", "medium", "low", "xhigh"], efforts()
+    f.tell("Mutsu", "complete_task", {"id": 1})
+    said("thanks")
+    assert efforts()[9:] == ["medium"], efforts()
 
 
 def a_light_model_does_not_judge(f):
@@ -139,7 +166,7 @@ def a_light_model_does_not_judge(f):
     f.commit("a", f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu")
     f.tell("Mutsu", "checkpoint", {"summary": "a"})
     review = next(i for i, t in enumerate(f.got("Yahagi")) if "STEP REVIEW of @Mutsu" in t)
-    assert len(models("Yahagi")) == 1 and "haiku" not in models("Yahagi")[0] and f.got("Yahagi")[review - 1] == models("Yahagi")[0], f.got("Yahagi")
+    assert len(models("Yahagi")) == 1 and "haiku" not in models("Yahagi")[0] and models("Yahagi")[0] in f.got("Yahagi")[review - 2:review], f.got("Yahagi")
     f.tell("Atago", "send_message", {"to": "Nagato", "text": "errand", "effort": "light"})
     assert models("Nagato")[-1] == "/model haiku", models("Nagato")
     assert f.tell("Mutsu", "approve", RM)["allow"] is True
@@ -382,7 +409,7 @@ TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE
          (a_reminder_after_a_compaction_repeats_the_request, {**ON, "FAKE_JUDGE_CONTEXT": "50000", "FAKE_VERDICTS": '["hm", "REFUSE {id}: no need"]'}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 
 

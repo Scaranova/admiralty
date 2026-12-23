@@ -203,9 +203,12 @@ fn short_tools(role: &str) -> String {
     if role.starts_with("escort") { format!("{list},Skill") } else { list.into() }
 }
 
-/// The model an author asked for, until the message it goes with is handed over. `board`: an order of the board, which
-/// says itself when it ends.
-pub struct Wanted { pub from: String, pub model: String, pub board: bool }
+/// The model and the effort (`think`) an author asked for, until the message they go with is handed over. `board`: an
+/// order of the board, which says itself when it ends.
+pub struct Wanted { pub from: String, pub model: Option<String>, pub think: Option<String>, pub board: bool }
+
+/// The effort Claude Code picks itself when nobody chose one.
+const AUTO: &str = "auto";
 
 /// A line that Claude Code answers itself.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -223,25 +226,34 @@ fn authors(reply_to: &str) -> Authors {
     }
 }
 
-/// The model for her next message: the one asked with it; else that of the work she is on (`work`), so that neither a
-/// question nor a compaction in the middle of an order changes it; else her own. The Admiral's own words are never read
-/// on less than her own, and on nothing else when they come alone.
-fn next_model(asked: Option<String>, work: Vec<String>, authors: Authors, own: &str) -> String {
+/// The model, or the effort, for her next message: the one asked with it; else that of the work she is on (`work`), so
+/// that neither a question nor a compaction in the middle of an order changes it; else her own. The Admiral's own words
+/// are never read on less than her own, and on nothing else when they come alone.
+fn next_level(asked: Option<String>, work: Vec<String>, authors: Authors, own: &str) -> String {
     let work = if authors == Authors::Admiral { None } else { strongest(work) };
     let asked_here = asked.is_some();
-    let model = asked.or(work).unwrap_or_else(|| own.into());
-    if authors == Authors::Ships || authors == Authors::Admiral && asked_here { model } else { at_least(model, own) }
+    let level = asked.or(work).unwrap_or_else(|| own.into());
+    if authors == Authors::Ships || authors == Authors::Admiral && asked_here { level } else { at_least(level, own) }
 }
 
-/// The models of the orders she has open on the board; without an effort, her own.
-fn open_orders(tasks: &[Value], ship: &Ship) -> Vec<String> {
-    tasks.iter().filter(|t| t["status"] == "open" && t["assignee"].as_str().is_some_and(|a| a.trim_start_matches('@').eq_ignore_ascii_case(&ship.name)))
-        .map(|t| crate::models::for_effort(ship, t["effort"].as_str().unwrap_or(""))).collect()
+/// The orders she has open on the board.
+fn open_orders<'a>(tasks: &'a [Value], ship: &Ship) -> Vec<&'a Value> {
+    tasks.iter().filter(|t| t["status"] == "open" && t["assignee"].as_str().is_some_and(|a| a.trim_start_matches('@').eq_ignore_ascii_case(&ship.name))).collect()
 }
 
-fn rank(model: &str) -> Option<usize> { ["haiku", "sonnet", "opus", "fable"].iter().position(|k| model.contains(k)) }
+/// Of a model or of an effort; one is never compared with the other. AUTO stands with high, the API's own default.
+fn rank(level: &str) -> Option<usize> {
+    let level = if level == AUTO { "high" } else { level };
+    ["haiku", "sonnet", "opus", "fable"].iter().position(|k| level.contains(k)).or_else(|| crate::models::THINKS.iter().position(|t| *t == level))
+}
 
-fn strongest(models: Vec<String>) -> Option<String> { models.into_iter().max_by_key(|m| rank(m)) }
+fn strongest(levels: Vec<String>) -> Option<String> { levels.into_iter().max_by_key(|m| rank(m)) }
+
+/// What an order off the board asked for lasts until the next order (`renewed`; `asked`: what that one asks for off the
+/// board), or until the Admiral speaks.
+fn lasting(given: &mut Option<String>, asked: Vec<String>, renewed: bool, from: Authors) {
+    if renewed || from != Authors::Ships { *given = strongest(asked); }
+}
 
 /// A step review, a permission request or the reminder of one, wherever it stands in the message: she judges another's work.
 fn judges(text: &str) -> bool {
@@ -251,7 +263,7 @@ fn judges(text: &str) -> bool {
     text.lines().any(|l| opens(l, "STEP REVIEW of @") || opens(l, crate::verdict::AGAIN) || opens(l, head) && text.contains(crate::fleet::PERMISSION_TAIL))
 }
 
-/// Her own model, unless this one is at least as strong: what a light order runs on must not judge.
+/// Her own model (or effort), unless this one is at least as strong: what a light order runs on must not judge.
 fn at_least(target: String, own: &str) -> String {
     match (rank(&target), rank(own)) {
         (Some(t), Some(o)) if t >= o => target,
@@ -264,11 +276,14 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     app.busy.lock().unwrap().insert(key);
     let current = app.models.lock().unwrap().get(&key).cloned();
     // `ship` may come from a process started on another model: her own is in the database.
-    let (own, mut work) = {
+    let (own, mut work, mut thinking) = {
         let db = app.db.lock().await;
         let me = db.ship(ship.id)?.unwrap_or_else(|| ship.clone());
-        let work = open_orders(&db.tasks(op)?, &me);
-        (me.model, work)
+        let tasks = db.tasks(op)?;
+        let open = open_orders(&tasks, &me);
+        // Without an effort, her own model.
+        let models: Vec<String> = open.iter().map(|t| crate::models::for_effort(&me, t["effort"].as_str().unwrap_or(""))).collect();
+        (me.model, models, open.iter().map(|t| crate::models::think_of(t)).collect::<Vec<_>>())
     };
     let from = authors(reply_to);
     // What the authors of this message asked for; what another asked waits for the message it goes with.
@@ -278,22 +293,35 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
         if !later.is_empty() { all.insert(key, later); }
         here
     };
+    // set_effort's, which goes before what her open orders ask until the next order that asks for one.
+    let (own_think, just_set) = {
+        let mut set = app.set_efforts.lock().unwrap();
+        if let Some(s) = set.get_mut(&key).filter(|_| asked.iter().any(|w| w.think.is_some())) { s.1 = false; }
+        set.get(&key).cloned().unwrap_or((AUTO.into(), false))
+    };
     {
-        let mut given = app.given.lock().unwrap();
-        // An order not on the board has no end of its own: it lasts until the next one, or until the Admiral speaks.
-        if !asked.is_empty() || from != Authors::Ships { given.remove(&key); }
-        if let Some(m) = strongest(asked.iter().filter(|w| !w.board).map(|w| w.model.clone()).collect()) { given.insert(key, m); }
+        let mut all = app.given.lock().unwrap();
+        let (model, think) = all.entry(key).or_default();
+        // An order not on the board has no end of its own.
+        let off = |level: fn(&Wanted) -> Option<String>| asked.iter().filter(|w| !w.board).filter_map(level).collect::<Vec<_>>();
+        lasting(model, off(|w| w.model.clone()), asked.iter().any(|w| w.model.is_some()), from);
+        lasting(think, off(|w| w.think.clone()), asked.iter().any(|w| w.board || w.think.is_some()), from);
         // A light message is over with its turn.
-        work.extend(given.get(&key).filter(|m| at_least(m.to_string(), &own) == **m).cloned());
+        let kept = |given: &Option<String>, own: &str| given.clone().filter(|m| at_least(m.clone(), own) == *m);
+        work.extend(kept(model, &own));
+        thinking.extend(kept(think, &own_think).map(Some));
     }
     app.compacted.lock().unwrap().remove(&key);
-    // The effort: the order's, else the one she set herself; nothing asked leaves it where it is.
-    // A report keeps the effort for the next real order: it must not use it up.
-    let think = if text.contains("] Report:") { None } else { app.wanted_think.lock().unwrap().remove(&key) };
-    let cur_think = app.thinks.lock().unwrap().get(&key).cloned();
+    let current_think = app.thinks.lock().unwrap().get(&key).cloned().unwrap_or(AUTO.into());
     let existing = app.procs.lock().await.get(&key).cloned();
-    let target = next_model(strongest(asked.into_iter().map(|w| w.model).collect()), work, from, &own);
-    let target = if judges(text) { at_least(target, &own) } else { target };
+    let judging = judges(text);
+    let level = |asked: Vec<String>, work: Vec<String>, own: &str| {
+        let l = next_level(strongest(asked), work, from, own);
+        if judging { at_least(l, own) } else { l }
+    };
+    let target = level(asked.iter().filter_map(|w| w.model.clone()).collect(), work, &own);
+    let thinking = if just_set { vec![] } else { thinking.into_iter().map(|t| t.unwrap_or(own_think.clone())).collect() };
+    let think = level(asked.iter().filter_map(|w| w.think.clone()).collect(), thinking, &own_think);
     let tx = match existing {
         Some(tx) if !tx.is_closed() => {
             // Claude Code answers /model and /effort with a turn of its own, which is not hers.
@@ -305,14 +333,14 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
                 tx.send(switch(format!("/model {target}"))).await?;
                 app.set_model(key, &target);
             }
-            if let Some(t) = think.filter(|t| cur_think.as_deref() != Some(t.as_str())) {
-                tx.send(switch(format!("/effort {t}"))).await?;
-                app.set_think(key, &t);
+            if think != current_think {
+                tx.send(switch(format!("/effort {think}"))).await?;
+                app.set_think(key, &think);
             }
             tx
         }
         _ => {
-            if let Some(t) = think.or(cur_think) { app.set_think(key, &t); }
+            if think != current_think { app.set_think(key, &think); }
             spawn(app.clone(), Ship { model: target, ..ship.clone() }, op).await?
         }
     };
@@ -360,7 +388,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     // Not --add-dir (nor an Edit rule) for the fleet's other worktrees: with either, Claude Code runs rm there without
     // asking (tried on 2.1.356). fleet::approve grants her edits in them instead.
     cmd.args(["--allowedTools", "mcp__admiralty__*"]);
-    if let Some(t) = app.thinks.lock().unwrap().get(&(ship.id, op)) { cmd.args(["--effort", t]); }
+    if let Some(t) = app.thinks.lock().unwrap().get(&(ship.id, op)).filter(|t| *t != AUTO) { cmd.args(["--effort", t]); }
     if let Some(sid) = &resume { cmd.args(["--resume", sid]); }
     // Inherited by everything she starts: shells that outlive her turn are found by it.
     cmd.env(crate::shells::MARK, crate::shells::mark(ship.id, op));
@@ -596,22 +624,22 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
 
 #[cfg(test)]
 mod tests {
-    use super::{at_least, authors, batch, breaks_in, judges, next_model, open_orders, reply_target, with_context, Authors};
+    use super::{at_least, authors, batch, breaks_in, judges, lasting, next_level, open_orders, reply_target, with_context, Authors};
 
     #[test]
     fn the_model_is_that_of_the_work_she_is_on() {
         let s = |x: &str| Some(x.to_string());
         let v = |x: &[&str]| x.iter().map(|m| m.to_string()).collect::<Vec<_>>();
         let (ships, both, admiral) = (Authors::Ships, Authors::Both, Authors::Admiral);
-        assert_eq!(next_model(s("haiku"), v(&["opus"]), ships, "sonnet"), "haiku");
-        assert_eq!(next_model(None, v(&["opus"]), ships, "sonnet"), "opus"); // a question, a finding, after a compaction too
-        assert_eq!(next_model(None, v(&["haiku"]), ships, "sonnet"), "haiku");
-        assert_eq!(next_model(None, v(&["haiku", "opus", "sonnet"]), ships, "sonnet"), "opus");
-        assert_eq!(next_model(None, vec![], ships, "sonnet"), "sonnet"); // the light order is over
-        assert_eq!(next_model(None, v(&["opus"]), admiral, "sonnet"), "sonnet");
-        assert_eq!(next_model(s("haiku"), vec![], admiral, "sonnet"), "haiku"); // an order he reassigned, with its effort
-        assert_eq!(next_model(s("haiku"), vec![], both, "sonnet"), "sonnet");
-        assert_eq!(next_model(s("opus"), vec![], both, "sonnet"), "opus");
+        assert_eq!(next_level(s("haiku"), v(&["opus"]), ships, "sonnet"), "haiku");
+        assert_eq!(next_level(None, v(&["opus"]), ships, "sonnet"), "opus"); // a question, a finding, after a compaction too
+        assert_eq!(next_level(None, v(&["haiku"]), ships, "sonnet"), "haiku");
+        assert_eq!(next_level(None, v(&["haiku", "opus", "sonnet"]), ships, "sonnet"), "opus");
+        assert_eq!(next_level(None, vec![], ships, "sonnet"), "sonnet"); // the light order is over
+        assert_eq!(next_level(None, v(&["opus"]), admiral, "sonnet"), "sonnet");
+        assert_eq!(next_level(s("haiku"), vec![], admiral, "sonnet"), "haiku"); // an order he reassigned, with its effort
+        assert_eq!(next_level(s("haiku"), vec![], both, "sonnet"), "sonnet");
+        assert_eq!(next_level(s("opus"), vec![], both, "sonnet"), "opus");
         assert_eq!([authors(""), authors("Nagato"), authors("Admiral"), authors("Nagato,Admiral")], [ships, ships, admiral, both]);
     }
 
@@ -621,7 +649,30 @@ mod tests {
             color: String::new(), model: "sonnet".into(), permission_mode: String::new() };
         let t = |who: &str, status: &str, effort: &str| serde_json::json!({"assignee": who, "status": status, "effort": effort});
         let tasks = [t("@mutsu", "open", "deep"), t("Mutsu", "done", "light"), t("Mutsu", "waiting", "light"), t("Atago", "open", "light"), t("Mutsu", "open", "")];
-        assert_eq!(open_orders(&tasks, &ship), ["opus", "sonnet"]);
+        assert_eq!(open_orders(&tasks, &ship), [&tasks[0], &tasks[4]]);
+    }
+
+    #[test]
+    fn an_effort_follows_the_same_rule_as_a_model() {
+        let s = |x: &str| Some(x.to_string());
+        let v = |x: &[&str]| x.iter().map(|m| m.to_string()).collect::<Vec<_>>();
+        let (ships, both, admiral) = (Authors::Ships, Authors::Both, Authors::Admiral);
+        assert_eq!(next_level(s("low"), v(&["high"]), ships, "auto"), "low");
+        assert_eq!(next_level(None, v(&["low", "xhigh"]), ships, "auto"), "xhigh");
+        assert_eq!(next_level(None, vec![], ships, "auto"), "auto"); // the light order is over
+        assert_eq!(next_level(None, v(&["low"]), admiral, "medium"), "medium");
+        assert_eq!(next_level(s("low"), vec![], both, "auto"), "auto");
+        assert_eq!([at_least("low".into(), "auto"), at_least("max".into(), "auto"), at_least("low".into(), "medium")], ["auto", "max", "medium"]);
+        // Off the board: until the next order, or the Admiral.
+        let mut given = None;
+        lasting(&mut given, v(&["max"]), true, ships);
+        lasting(&mut given, vec![], false, ships);
+        assert_eq!(given.as_deref(), Some("max"));
+        lasting(&mut given, vec![], true, ships);
+        assert_eq!(given, None);
+        lasting(&mut given, v(&["high"]), true, ships);
+        lasting(&mut given, vec![], false, both);
+        assert_eq!(given, None);
     }
 
     #[test]

@@ -19,11 +19,10 @@ async fn ship_by_name(app: &App, name: &str) -> Option<crate::db::Ship> {
 /// The model and the effort of the assignee's next turn, read from an order (or a message) and its `effort` / `think`.
 /// `from`: the author, as her message will name them. An order of the `board` without an effort asks for her own model.
 fn want(app: &App, to: &crate::db::Ship, op: i64, from: &str, order: &Value, board: bool) {
-    if let Some(e) = crate::models::effort_of(order).or(board.then(String::new)) {
-        let w = agent::Wanted { from: from.into(), model: crate::models::for_effort(to, &e), board };
-        app.wanted.lock().unwrap().entry((to.id, op)).or_default().push(w);
-    }
-    if let Some(t) = crate::models::think_of(order) { app.wanted_think.lock().unwrap().insert((to.id, op), t); }
+    let model = crate::models::effort_of(order).or(board.then(String::new)).map(|e| crate::models::for_effort(to, &e));
+    let think = crate::models::think_of(order);
+    if model.is_none() && think.is_none() { return; }
+    app.wanted.lock().unwrap().entry((to.id, op)).or_default().push(agent::Wanted { from: from.into(), model, think, board });
 }
 
 /// One order on the board; handed to its assignee now, or later when its prerequisites are done.
@@ -286,7 +285,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
                 }
                 ship_by_name(&app, s(&b, "name")).await.ok_or_else(|| err("no such ship"))?
             };
-            app.wanted_think.lock().unwrap().insert((who.id, op), t.clone());
+            app.set_efforts.lock().unwrap().insert((who.id, op), (t.clone(), true));
             if who.id != me.id { app.post_by(op, me.id, &format!("🎚 @{} sets @{}'s effort to {t}.", me.name, who.name)).await; }
             json!({"ok": true, "note": format!("{} thinks at {t} from {} next turn", who.name, if who.id == me.id { "your" } else { "her" }),
                    "admiral_plan_usage": app.usage_line()})

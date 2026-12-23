@@ -98,8 +98,8 @@ pub struct App {
     /// The thread each ship's current turn belongs to (see `post`).
     pub threads: std::sync::Mutex<HashMap<Key, i64>>,
     pub wanted: std::sync::Mutex<HashMap<Key, Vec<agent::Wanted>>>,
-    /// The model of the last order she got as a message, off the board, when its author gave an effort.
-    pub given: std::sync::Mutex<HashMap<Key, String>>,
+    /// The model and the effort of the last order she got as a message, off the board, when its author gave them.
+    pub given: std::sync::Mutex<HashMap<Key, (Option<String>, Option<String>)>>,
     /// Lines Claude Code answers with a result of its own, not a turn of hers, in the order they were sent.
     pub own_answers: std::sync::Mutex<HashMap<Key, std::collections::VecDeque<agent::Own>>>,
     /// Ships whose order was marked done since their last turn ended.
@@ -108,8 +108,9 @@ pub struct App {
     pub to_judge: std::sync::Mutex<HashMap<Key, Vec<verdict::Asked>>>,
     /// Compacted since her last message.
     pub compacted: std::sync::Mutex<HashSet<Key>>,
-    /// The effort (--effort) wanted for a ship's next turn, and the one her session runs at.
-    pub wanted_think: std::sync::Mutex<HashMap<Key, String>>,
+    /// The effort (--effort) set_effort gave a ship, true while no order has asked for another since.
+    pub set_efforts: std::sync::Mutex<HashMap<Key, (String, bool)>>,
+    /// The effort her session runs at.
     pub thinks: std::sync::Mutex<HashMap<Key, String>>,
     /// Required on /api/hub: only the hub processes of this daemon's ships know it.
     pub hub_key: String,
@@ -587,7 +588,7 @@ async fn serve() -> anyhow::Result<()> {
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), wanted_think: Default::default(), thinks: Default::default(), home,
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), set_efforts: Default::default(), thinks: Default::default(), home,
     });
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
