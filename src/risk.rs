@@ -372,7 +372,7 @@ fn names_repository(low: &str) -> bool {
     low.match_indices("admiralty").any(|(i, n)| {
         let (before, after) = (&low[..i], &low[i + n.len()..]);
         let whole = (before.is_empty() || before.ends_with(|c: char| c.is_whitespace() || "/\"'=(".contains(c)))
-            && (after.is_empty() || after.starts_with(|c: char| c.is_whitespace() || "/\"';&|)`".contains(c)));
+            && (after.is_empty() || after.starts_with(|c: char| c.is_whitespace() || "-_./\"';&|)`".contains(c)));
         let branch = after.strip_prefix("/op").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
         whole && !before.ends_with("share/") && (before.ends_with("worktrees/") || !branch)
     })
@@ -666,7 +666,8 @@ mod tests {
             assert_eq!(r(c), None, "{c}");
         }
         for c in ["cd ~/perso/admiralty && cargo run", "cd admiralty; cargo run", "cargo run --manifest-path=/x/admiralty/Cargo.toml",
-                  "cd ~/.local/share/admiralty/worktrees/admiralty/op4-musashi && cargo run", "D=/x/admiralty; cd \"$D\" && cargo run"] {
+                  "cd ~/.local/share/admiralty/worktrees/admiralty/op4-musashi && cargo run", "D=/x/admiralty; cd \"$D\" && cargo run",
+                  "cd ~/perso/admiralty-fix && cargo run", "git clone git@github.com:x/admiralty.git /tmp/t && cd /tmp/t && cargo run"] {
             assert!(r(c).is_some(), "{c}");
         }
     }
