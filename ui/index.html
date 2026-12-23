@@ -342,7 +342,7 @@ function gauges(mode){
   if(!$('usage').classList.contains('open'))return
   const now=Date.now(),hour=S.tok=(S.tok||[]).filter(x=>x.at>now-36e5),last=hour.filter(x=>x.at>now-6e4),add=(l,f)=>l.reduce((a,x)=>a+f(x.n),0)
   const all=add(last,sum),out=add(last,n=>n[3])
-  dial('g-rate',{big:1,max:1e6,value:S.ready?all:null,label:'TOKENS',unit:'PER MINUTE',fmt:human,red:[.8,1]},mode)
+  dial('g-rate',{big:1,max:3e6,value:S.ready?all:null,label:'TOKENS',unit:'PER MINUTE',fmt:human,red:[.8,1]},mode)
   dial('g-out',{max:2e4,value:S.ready?out:null,label:'WRITTEN',unit:'PER MIN',fmt:human,red:[.8,1]},mode)
   const w=S.usage?.info?.unifiedWindows?.five_hour,left=w?Math.max(0,w.resetsAt*1000<now?100:100-w.utilization*100):null
   dial('g-fuel',{max:100,value:left,label:'FUEL',unit:'5 H WINDOW',fmt:v=>Math.round(v)+'%',red:[0,.2]},mode)
