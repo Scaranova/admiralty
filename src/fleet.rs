@@ -17,12 +17,14 @@ async fn ship_by_name(app: &App, name: &str) -> Option<crate::db::Ship> {
 }
 
 /// The model and the effort of the assignee's next turn, read from an order (or a message) and its `effort` / `think`.
-/// `from`: the author, as her message will name them. An order of the `board` without an effort asks for her own model.
+/// `from`: the author, as her message will name them. An order of the `board` without an effort asks for her own model, and
+/// the ladder may start one lower than its effort says; a message takes its model at once.
 fn want(app: &App, to: &crate::db::Ship, op: i64, from: &str, order: &Value, board: bool) {
-    let model = crate::models::effort_of(order).or(board.then(String::new)).map(|e| crate::models::for_effort(to, &e));
+    let (model, with) = if board { (Some(crate::ladder::model_for(app, to, op, order)), agent::Source::Board) }
+        else { (crate::models::effort_of(order).map(|e| crate::models::for_effort(to, &e)), agent::Source::Message) };
     let think = crate::models::think_of(order);
     if model.is_none() && think.is_none() { return; }
-    app.wanted.lock().unwrap().entry((to.id, op)).or_default().push(agent::Wanted { from: from.into(), model, think, board });
+    app.wanted.lock().unwrap().entry((to.id, op)).or_default().push(agent::Wanted { from: from.into(), model, think, with });
 }
 
 /// One order on the board; handed to its assignee now, or later when its prerequisites are done.
@@ -83,6 +85,16 @@ async fn order_ended(app: &App, op: i64, id: i64, closed_by: Option<i64>) {
         app.order_ended.lock().unwrap().insert((x, op));
         app.given.lock().unwrap().remove(&(x, op));
     }
+    crate::ladder::ended(app, ship, &tasks, op, id);
+}
+
+/// Gives an order to another ship. False: no open order with that number.
+async fn reassign(app: &App, op: i64, id: i64, to: &crate::db::Ship) -> anyhow::Result<bool> {
+    let (before, n) = { let db = app.db.lock().await; (db.tasks(op)?, db.reassign_task(op, id, &to.name)?) };
+    if n == 0 { return Ok(false); }
+    let had = before.iter().find(|t| t["id"] == id).map(|t| s(t, "assignee")).unwrap_or_default();
+    if let Some(x) = ship_by_name(app, had).await.filter(|x| x.id != to.id) { crate::ladder::left(app, x.id, &before, op, id); }
+    Ok(true)
 }
 
 /// Orders waiting on others are handed over once every prerequisite is done.
@@ -178,8 +190,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         }
         "reassign_task" => {
             let to = ship_by_name(&app, s(&b, "assignee")).await.ok_or_else(|| err("no such ship"))?;
-            let n = app.db.lock().await.reassign_task(op, i(&b, "id"), &to.name).map_err(err)?;
-            if n == 0 { return Ok(Json(json!({"error": "no open order with that id"}))); }
+            if !reassign(&app, op, i(&b, "id"), &to).await.map_err(err)? { return Ok(Json(json!({"error": "no open order with that id"}))); }
             app.post_by(op, me.id, &format!("🔁 Order {} reassigned to @{} by @{}.", i(&b, "id"), to.name, me.name)).await;
             let task = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == i(&b, "id")).unwrap_or_default();
             want(&app, &to, op, &me.name, &task, true);
@@ -223,6 +234,23 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         }
         "declare_run" => crate::elsewhere::declare(&app, &me, op, &b).await.map_err(err)?,
         "end_run" => crate::elsewhere::end(&app, &me, op, &b).await.map_err(err)?,
+        "escalate" if crate::switches::on(crate::switches::LADDER) => {
+            if !app.allow_chatter(op).await { return Ok(Json(json!({"error": "budget limit reached for this operation; report to the Admiral and wait for orders"}))); }
+            match crate::ladder::climb(&app, &me, op, "escalate", s(&b, "reason")).await.map_err(err)? {
+                Some(c) => {
+                    // Her last words of this turn are no report to the author: the order goes on. Any other ship who set off this
+                    // turn still gets her answer.
+                    app.turn.lock().unwrap().entry((ship, op)).or_default().2.insert(c.order, c.author.clone());
+                    // Asked for with the message, so that a lighter one handed over with it does not go before it.
+                    app.wanted.lock().unwrap().entry((ship, op)).or_default()
+                        .push(agent::Wanted { from: c.author.clone(), model: Some(c.to.clone()), think: None, with: agent::Source::Climb(c.order) });
+                    // From the order's author: it waits for the end of this turn, and the report goes to her.
+                    crate::deliver(app.clone(), me.clone(), op, &c.author, &c.goes_on()).await.map_err(err)?;
+                    json!({"ok": true, "note": format!("Order {} goes on, on {}, once your turn ends: end it now.", c.order, c.to)})
+                }
+                None => json!({"ok": false, "note": "nothing changed: no open order of yours can go higher than this. If you have just climbed, end your turn; otherwise tell the order's author what blocks you."}),
+            }
+        }
         "lock_file" => {
             let mut l = app.locks.lock().await;
             let path = s(&b, "path").to_string();
@@ -436,7 +464,7 @@ pub async fn pins(State(app): S, Path(op): Path<i64>) -> R {
 pub async fn admiral_task(State(app): S, Path((op, id)): Path<(i64, i64)>, Json(b): Json<Value>) -> R {
     if let Some(name) = b["assignee"].as_str() {
         let to = ship_by_name(&app, name).await.ok_or_else(|| err("no such ship"))?;
-        if app.db.lock().await.reassign_task(op, id, &to.name).map_err(err)? == 0 { return Err(err("no open order with that number")); }
+        if !reassign(&app, op, id, &to).await.map_err(err)? { return Err(err("no open order with that number")); }
         let task = app.db.lock().await.tasks(op).map_err(err)?.into_iter().find(|t| t["id"] == id).unwrap_or_default();
         app.post(op, "system", "text", &format!("🔁 Order {id} reassigned to @{} by the Admiral.", to.name)).await;
         if task["status"] == "open" {

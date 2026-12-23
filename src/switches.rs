@@ -35,6 +35,9 @@ pub const CACHE_BY_ROLE: &str = "ADMIRALTY_CACHE_BY_ROLE";
 pub const SMALL_OUTPUT: &str = "ADMIRALTY_SMALL_OUTPUT";
 pub const SMALL_OUTPUT_CHARS: &str = "10000";
 
+/// The effort of an order on the board is the strongest model it may climb to, no longer the one it starts on (ladder.rs).
+pub const LADDER: &str = "ADMIRALTY_LADDER";
+
 pub fn on(name: &str) -> bool { is_on(std::env::var(name).ok().as_deref()) }
 
 fn is_on(v: Option<&str>) -> bool { matches!(v.map(str::trim), Some("1" | "true" | "on" | "yes")) }

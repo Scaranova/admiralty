@@ -87,6 +87,10 @@ what is running and where, why the order would disturb it, until when, and what 
 the decision on the rest. If nothing conflicts, just work and do not mention it. Put such limits into the orders you give. \
 Before you start a run that must not be disturbed (a benchmark, timed runs, a long job on the GPU): declare_run; when it is over: end_run.";
 
+/// What RULES says of an order's effort, and what stands there instead with the ladder.
+const EFFORT_PICKS: &str = "which picks the model it is worked on (the ship keeps her role)";
+const EFFORT_CAPS: &str = "which on a board order is the strongest model it may climb to, and on a message picks its model at once (the ship keeps her role)";
+
 pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
     let place = if op.kind == "dm" {
         "You are on a DIRECT LINE with the Admiral: a private one-to-one channel. No other ship can join it or \
@@ -94,8 +98,10 @@ be messaged from it. To involve other ships, open an operation with create_opera
 give it) and point the Admiral to it.".to_string()
     } else { format!("Current operation: #{}.", op.name) };
     let review = if ship.role.starts_with("escort") { crate::review::escort_rules() } else { String::new() };
-    format!("{RULES}\nYou are {} ({}), role: {}. Personality: {}\n{place}\n\
-Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].{review}",
+    let (rules, ladder) = if crate::switches::on(crate::switches::LADDER) { (RULES.replacen(EFFORT_PICKS, EFFORT_CAPS, 1), crate::ladder::RULE) }
+        else { (RULES.into(), "") };
+    format!("{rules}\nYou are {} ({}), role: {}. Personality: {}\n{place}\n\
+Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].{review}{ladder}",
             ship.name, ship.class, ship.role, ship.persona)
 }
 
@@ -239,9 +245,13 @@ fn short_tools(role: &str) -> String {
     if role.starts_with("escort") { format!("{list},Skill") } else { list.into() }
 }
 
-/// The model and the effort (`think`) an author asked for, until the message they go with is handed over. `board`: an
-/// order of the board, which says itself when it ends.
-pub struct Wanted { pub from: String, pub model: Option<String>, pub think: Option<String>, pub board: bool }
+/// The model and the effort (`think`) an author asked for, until the message they go with is handed over.
+pub struct Wanted { pub from: String, pub model: Option<String>, pub think: Option<String>, pub with: Source }
+
+/// What asked for them: an order of the board, which says itself when it ends; a message; or an order of hers that climbed
+/// and goes on (ladder.rs), which is no new one.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Source { Board, Message, Climb(i64) }
 
 /// The effort Claude Code picks itself when nobody chose one.
 const AUTO: &str = "auto";
@@ -280,10 +290,10 @@ pub fn open_orders<'a>(tasks: &'a [Value], ship: &Ship) -> Vec<&'a Value> {
 /// Of a model or of an effort; one is never compared with the other. AUTO stands with high, the API's own default.
 fn rank(level: &str) -> Option<usize> {
     let level = if level == AUTO { "high" } else { level };
-    ["haiku", "sonnet", "opus", "fable"].iter().position(|k| level.contains(k)).or_else(|| crate::models::THINKS.iter().position(|t| *t == level))
+    crate::models::rank(level).or_else(|| crate::models::THINKS.iter().position(|t| *t == level))
 }
 
-fn strongest(levels: Vec<String>) -> Option<String> { levels.into_iter().max_by_key(|m| rank(m)) }
+pub fn strongest(levels: Vec<String>) -> Option<String> { levels.into_iter().max_by_key(|m| rank(m)) }
 
 /// What an order off the board asked for lasts until the next order (`renewed`; `asked`: what that one asks for off the
 /// board), or until the Admiral speaks.
@@ -300,7 +310,7 @@ fn judges(text: &str) -> bool {
 }
 
 /// Her own model (or effort), unless this one is at least as strong: what a light order runs on must not judge.
-fn at_least(target: String, own: &str) -> String {
+pub fn at_least(target: String, own: &str) -> String {
     match (rank(&target), rank(own)) {
         (Some(t), Some(o)) if t >= o => target,
         _ => own.into(),
@@ -322,14 +332,14 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     app.meters.lock().unwrap().entry(key).or_default().began = Some(std::time::Instant::now());
     let current = app.models.lock().unwrap().get(&key).cloned();
     // `ship` may come from a process started on another model: her own is in the database.
-    let (own, mut work, mut thinking) = {
+    let (own, mut work, mut thinking, open) = {
         let db = app.db.lock().await;
         let me = db.ship(ship.id)?.unwrap_or_else(|| ship.clone());
         let tasks = db.tasks(op)?;
         let open = open_orders(&tasks, &me);
         // Without an effort, her own model.
-        let models: Vec<String> = open.iter().map(|t| crate::models::for_effort(&me, t["effort"].as_str().unwrap_or(""))).collect();
-        (me.model, models, open.iter().map(|t| crate::models::think_of(t)).collect::<Vec<_>>())
+        let models: Vec<String> = open.iter().map(|t| crate::ladder::model_for(&app, &me, op, t)).collect();
+        (me.model, models, open.iter().map(|t| crate::models::think_of(t)).collect::<Vec<_>>(), open.iter().filter_map(|t| t["id"].as_i64()).collect::<Vec<_>>())
     };
     // A wake-up to decide is nobody's words, whoever her report goes to.
     let from = if crate::decisions::bare(text).is_some() { Authors::Ships } else { authors(reply_to) };
@@ -338,7 +348,8 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
         let mut all = app.wanted.lock().unwrap();
         let (here, later): (Vec<Wanted>, Vec<Wanted>) = all.remove(&key).unwrap_or_default().into_iter().partition(|w| reply_to.split(',').any(|f| f == w.from));
         if !later.is_empty() { all.insert(key, later); }
-        here
+        // An order that climbed and was closed, or given to another, before this message.
+        here.into_iter().filter(|w| !matches!(w.with, Source::Climb(id) if !open.contains(&id))).collect()
     };
     // set_effort's, which goes before what her open orders ask until the next order that asks for one.
     let (own_think, just_set) = {
@@ -350,9 +361,9 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
         let mut all = app.given.lock().unwrap();
         let (model, think) = all.entry(key).or_default();
         // An order not on the board has no end of its own.
-        let off = |level: fn(&Wanted) -> Option<String>| asked.iter().filter(|w| !w.board).filter_map(level).collect::<Vec<_>>();
-        lasting(model, off(|w| w.model.clone()), asked.iter().any(|w| w.model.is_some()), from);
-        lasting(think, off(|w| w.think.clone()), asked.iter().any(|w| w.board || w.think.is_some()), from);
+        let off = |level: fn(&Wanted) -> Option<String>| asked.iter().filter(|w| w.with == Source::Message).filter_map(level).collect::<Vec<_>>();
+        lasting(model, off(|w| w.model.clone()), asked.iter().any(|w| w.model.is_some() && !matches!(w.with, Source::Climb(_))), from);
+        lasting(think, off(|w| w.think.clone()), asked.iter().any(|w| w.with == Source::Board || w.think.is_some()), from);
         // A light message is over with its turn.
         let kept = |given: &Option<String>, own: &str| given.clone().filter(|m| at_least(m.clone(), own) == *m);
         work.extend(kept(model, &own));
@@ -588,7 +599,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             app.orders.lock().unwrap().remove(&(ship.id, op));
             let quiet = app.unreported.lock().unwrap().remove(&(ship.id, op));
             let froms = if quiet { String::new() } else { app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default() };
-            let (text, sent) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
+            let (text, sent, climbs) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
             let judged = app.to_judge.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
             app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));
             let asked = app.asked.lock().unwrap().contains(&(ship.id, op));
@@ -598,9 +609,9 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             if v["is_error"] != true { auto_compact(app, ship, op).await; }
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
             // A ship ordered by another ship reports back on her own: her last words of the
-            // turn go to whoever gave the order, unless she already wrote to her.
+            // turn go to whoever gave the order, unless she already wrote to her or the order goes on (ladder.rs).
             // Several senders when she answered a batch: each ship among them gets the report.
-            for from in froms.split(',').filter(|f| !f.is_empty()) {
+            for from in froms.split(',').filter(|f| !f.is_empty() && !climbs.values().any(|a| a == f)) {
             if from != "Admiral" && !text.is_empty() && !sent.contains(from) {
                 let to = app.db.lock().await.ships().ok().and_then(|v| v.into_iter().find(|x| x.name == from));
                 if let Some(to) = to {
@@ -835,6 +846,11 @@ mod tests {
     fn each_name_gets_the_report_once() {
         let mail: Vec<(String, String)> = ["Nagato,Admiral", "", "Nagato", "Mutsu,Nagato"].iter().map(|r| (r.to_string(), String::new())).collect();
         assert_eq!(recipients(&mail), ["Nagato", "Admiral", "Mutsu"]);
+    }
+
+    #[test]
+    fn the_ladder_has_a_sentence_of_the_rules_to_reword() {
+        assert!(super::RULES.contains(super::EFFORT_PICKS));
     }
 
     #[test]

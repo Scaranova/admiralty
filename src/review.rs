@@ -130,6 +130,11 @@ pub async fn request_review(app: Arc<App>, me: Ship, op: i64, summary: &str, tes
         for s in [&finder, &judge] { app.state(s.id, op, "standby", ""); }
         // The operation may have been deleted meanwhile.
         if app.db.lock().await.operation(op).ok().flatten().is_none() { return; }
+        // Before the report, so that she reads the findings on the stronger model.
+        let goes_on = match &outcome {
+            Ok(t) if crate::switches::on(crate::switches::LADDER) => crate::ladder::reviewed(&app, &me, op, t).await,
+            _ => String::new(),
+        };
         let text = match outcome {
             Ok(t) => { full_review_done(&app, me.id, op, &c).await; t }
             Err(e) => format!("the review could not be completed, the branch is NOT reviewed: {e}"),
@@ -138,7 +143,7 @@ pub async fn request_review(app: Arc<App>, me: Ship, op: i64, summary: &str, tes
         // A report wakes the author without becoming an order: she still answers to whoever gave her the work. In the
         // middle of a turn, the mark is that turn's.
         let idle = !app.busy.lock().unwrap().contains(&(me.id, op));
-        let _ = crate::deliver(app.clone(), me.clone(), op, &judge.name, &format!("Report: full review of your branch.\n{text}\n\
+        let _ = crate::deliver(app.clone(), me.clone(), op, &judge.name, &format!("Report: full review of your branch.\n{goes_on}{text}\n\
 This is information, not an order: what the Admiral or your flagship told you to do with it comes first. Otherwise check each \
 finding against the code, fix exactly what it asks and nothing more, and say what you fixed, what you left out, and why.")).await;
         if idle { app.unreported.lock().unwrap().remove(&(me.id, op)); }
