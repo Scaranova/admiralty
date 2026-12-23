@@ -829,7 +829,7 @@ function createGait() {
     const rate = moving ? max(1.6, speed * g.duty / 0.54) : 2.8;
     g.phase = (g.phase + rate * dt) % 1;
     const c = cos(yaw), n = sin(yaw);
-    // What stays put on the floor while she moves by (dx, dz): a planted sole, or a spot the foot aims at or leaves from.
+    // What stays put on the floor while she moves by (dx, dz): a planted sole.
     const slide = (p, side) => { const x = side * 0.1 + p.x, z = p.z; p.x = x * c - z * n - side * 0.1 - dx; p.z = x * n + z * c - dz; };
     feet.forEach((f, i) => {
       const p = (g.phase + i * 0.5) % 1;
@@ -945,7 +945,7 @@ function fromGeometry(ship) {
     place = now;
     const dx = now.x - was.x, dz = now.z - was.z, c = cos(now.yaw), n = sin(now.yaw), size = design.height * design.bulk;
     const turn = atan2(sin(now.yaw - was.yaw), cos(now.yaw - was.yaw)); // through the door she turns about pi: a jump, not a turn
-    if (hypot(dx, dz) > dt * 8 + 0.02 || abs(turn) > dt * 35) { footing = null; return gait.home(); } // put elsewhere, not walked there
+    if (hypot(dx, dz) > dt * 8 + 0.02 || abs(turn) > min(dt * 35, 2.5)) { footing = null; return gait.home(); } // put elsewhere, not walked there
     unmoved = walking && hypot(dx, dz) < 1e-5 ? unmoved + dt : 0;
     if (unmoved > 0.15) return gait.step(0, 1.4 * dt, 0, dt); // walking on the spot (the test page)
     gait.step((dx * c - dz * n) / size, (dx * n + dz * c) / size, turn, dt);
