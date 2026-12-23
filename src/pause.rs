@@ -68,6 +68,16 @@ impl App {
         found
     }
 
+    /// No question of hers is open any more: /resume does not say that one is.
+    pub async fn unasked(&self, ship: i64, op: i64) {
+        let changed = self.paused.lock().unwrap().as_mut().is_some_and(|p| {
+            let n = p.asked.len();
+            p.asked.retain(|k| *k != (ship, op));
+            p.asked.len() < n
+        });
+        if changed { let _ = self.save_pause().await; }
+    }
+
     /// Whether /resume has a line for her that `it` knows.
     pub fn holds(&self, ship: i64, op: i64, it: impl Fn(&str) -> bool) -> bool {
         self.paused.lock().unwrap().as_ref().is_some_and(|p| p.ships.iter().any(|s| (s.ship, s.op) == (ship, op) && s.orders.iter().any(|l| it(l)))
@@ -113,12 +123,13 @@ pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
         if g.is_some() { return Ok("Already paused: `/resume` takes up the work.".into()); }
         let (states, asked, reply, orders) = (app.states.lock().unwrap(), app.asked.lock().unwrap(), app.reply_to.lock().unwrap(), app.orders.lock().unwrap());
         let shells = app.shells.lock().unwrap();
+        let busy = app.busy.lock().unwrap();
         let mut keys: Vec<Key> = states.keys().chain(shells.keys()).copied().collect();
         keys.sort_unstable(); keys.dedup();
         let ships: Vec<Stopped> = keys.into_iter().filter_map(|k| {
             let (state, doing) = states.get(&k).cloned().unwrap_or_default();
-            // Waiting for the Admiral's answer is no work; waiting for a permission is.
-            let midturn = matches!(state.as_str(), "thinking" | "working") || state == "waiting" && !asked.contains(&k);
+            // Waiting for the Admiral's answer is no work; waiting for a permission is, also with a question of hers open.
+            let midturn = matches!(state.as_str(), "thinking" | "working") || state == "waiting" && (!asked.contains(&k) || busy.contains(&k));
             let left: Vec<String> = shells.get(&k).map(|(a, b)| a.iter().chain(b).map(|s| s.label.clone()).collect()).unwrap_or_default();
             (midturn || !left.is_empty()).then(|| Stopped { ship: k.0, op: k.1, doing, shells: left,
                 reply_to: reply.get(&k).cloned().unwrap_or_default(), orders: orders.get(&k).cloned().unwrap_or_default(), midturn })
@@ -172,7 +183,7 @@ fn wake(s: &Stopped, minutes: i64) -> String {
     t += "Files on disk are as you left them, but a command cut short may have left things half done, and /tmp may be empty. \
 First check where the work stands (git status, your files, the outputs), then carry on from there: start again what was lost and is still needed, \
 do not redo what is finished. If all was finished, just report.";
-    if !s.orders.is_empty() { t += &format!("\nThe orders you were on, as a reminder:\n{}", s.orders.iter().map(|o| clip(&crate::decisions::bare(o))).collect::<Vec<_>>().join("\n")); }
+    if !s.orders.is_empty() { t += &format!("\nThe orders you were on, as a reminder:\n{}", s.orders.iter().map(|o| crate::decisions::bare(o).unwrap_or_else(|| clip(o))).collect::<Vec<_>>().join("\n")); }
     t
 }
 

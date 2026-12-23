@@ -88,6 +88,7 @@ fn work(app: &App, db: &Db, to: &Ship, here: &Operation) -> anyhow::Result<Vec<E
     let states = app.states.lock().unwrap().clone();
     let shells = app.shells.lock().unwrap().clone();
     let asked = app.asked.lock().unwrap().clone();
+    let busy = app.busy.lock().unwrap().clone();
     let clock = clock(db);
     let mut out = vec![];
     for o in db.operations()?.iter().filter(|o| o.id != here.id) {
@@ -103,8 +104,9 @@ fn work(app: &App, db: &Db, to: &Ship, here: &Operation) -> anyhow::Result<Vec<E
         let tasks = if o.status == "done" { None } else { Some(db.tasks(o.id)?) };
         let at_work: Vec<(String, String, String)> = tasks.iter().flat_map(|tasks| ships.iter().filter_map(|s| {
             let (state, action) = states.get(&(s.id, o.id))?;
-            // Waiting for the Admiral's answer is no work; waiting for a permission is.
-            if !(matches!(state.as_str(), "thinking" | "working") || state == "waiting" && !asked.contains(&(s.id, o.id))) { return None; }
+            // Waiting for the Admiral's answer is no work; waiting for a permission is, also with a question of hers open.
+            let k = (s.id, o.id);
+            if !(matches!(state.as_str(), "thinking" | "working") || state == "waiting" && (!asked.contains(&k) || busy.contains(&k))) { return None; }
             if private { return Some((who(s), String::new(), String::new())); }
             let order = crate::agent::open_orders(tasks, s).first()
                 .map(|t| crate::fleet::headline(t["summary"].as_str().unwrap_or(""), t["title"].as_str().unwrap_or(""))).unwrap_or_default();

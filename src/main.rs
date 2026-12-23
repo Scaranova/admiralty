@@ -470,6 +470,7 @@ pub async fn give_order(app: Arc<App>, op: i64, shown: &str, sent: &str, from: &
     }
     for t in targets {
         let sent = match &copy { Some((id, note)) if *id == t.id => format!("{sent}{note}"), _ => sent.to_string() };
+        let sent = if from == "Admiral" { decisions::answered(&app, &t, op, &sent).await } else { sent };
         deliver(app.clone(), t, op, from, &sent).await.map_err(err)?;
     }
     Ok(())
@@ -612,7 +613,10 @@ async fn serve() -> anyhow::Result<()> {
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
     // Questions asked before a restart still wait for him.
-    let (unread, open): (Vec<_>, Vec<_>) = app.db.lock().await.questions()?.into_iter().partition(|q| q.sent);
+    let questions = app.db.lock().await.questions()?;
+    // Who had ordered the work: her report after deciding goes there.
+    for q in questions.iter().filter(|q| !q.reply_to.is_empty()) { app.reply_to.lock().unwrap().insert((q.ship, q.op), q.reply_to.clone()); }
+    let (unread, open): (Vec<_>, Vec<_>) = questions.into_iter().partition(|q| q.sent);
     for q in open {
         app.asked.lock().unwrap().insert((q.ship, q.op));
         app.state(q.ship, q.op, "waiting", "question to the Admiral");

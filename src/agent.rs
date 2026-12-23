@@ -139,8 +139,6 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
         match t { Some(t) => { app.threads.lock().unwrap().insert((ship.id, op), t); }
                   None => { app.threads.lock().unwrap().remove(&(ship.id, op)); } }
     }
-    let text = if from == "Admiral" { crate::decisions::answered(&app, &ship, op, text).await } else { text.to_string() };
-    let text = text.as_str();
     if app.queued(ship.id, op, from, text).await? { return Ok(()); }
     // A report is an answer, not an order: answering it back would start a ping-pong.
     // Woken to decide a question herself: her report goes to whoever has ordered the work it is about.
@@ -222,7 +220,7 @@ fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::futur
         };
         if mail.is_empty() { return; }
         let mut to: Vec<String> = vec![];
-        for (r, _) in &mail { if !r.is_empty() && !to.contains(r) { to.push(r.clone()); } }
+        for name in mail.iter().flat_map(|(r, _)| r.split(',')) { if !name.is_empty() && !to.iter().any(|t| t == name) { to.push(name.into()); } }
         let text = batch(&mail, crate::switches::on(crate::switches::ONE_CALL_VERDICT));
         app.orders.lock().unwrap().insert((ship.id, op), mail.iter().map(|m| m.1.clone()).collect());
         let _ = say(app.clone(), ship, op, &to.join(","), &text).await;
@@ -319,7 +317,8 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
         let models: Vec<String> = open.iter().map(|t| crate::models::for_effort(&me, t["effort"].as_str().unwrap_or(""))).collect();
         (me.model, models, open.iter().map(|t| crate::models::think_of(t)).collect::<Vec<_>>())
     };
-    let from = authors(reply_to);
+    // A wake-up to decide is nobody's words, whoever her report goes to.
+    let from = if crate::decisions::bare(text).is_some() { Authors::Ships } else { authors(reply_to) };
     // What the authors of this message asked for; what another asked waits for the message it goes with.
     let asked: Vec<Wanted> = {
         let mut all = app.wanted.lock().unwrap();

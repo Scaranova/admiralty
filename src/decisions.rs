@@ -24,11 +24,12 @@ fn minutes(b: &Value) -> f64 { b["wait_minutes"].as_f64().unwrap_or(20.0).clamp(
 fn must_answer(b: &Value, held: bool) -> Option<String> {
     if held { return Some("the work here starts on your go only".into()); }
     match &b["must_answer"] {
-        Value::String(why) if !why.trim().is_empty() => Some(why.trim().into()),
-        Value::Bool(true) => Some("no reason given".into()),
-        _ if b["recommended"].as_str().unwrap_or("").trim().is_empty() => Some("she gave no recommendation".into()),
-        _ => None,
+        Value::Null | Value::Bool(false) => {}
+        Value::String(why) if why.trim().is_empty() => {}
+        Value::String(why) => return Some(why.trim().into()),
+        _ => return Some("no reason given".into()),
     }
+    b["recommended"].as_str().unwrap_or("").trim().is_empty().then(|| "she gave no recommendation".into())
 }
 
 /// The questions a text of the Admiral's names: the buttons of a card add "[question 12]".
@@ -38,13 +39,15 @@ fn named(text: &str) -> Vec<i64> {
 
 /// The question that a line of hers wakes her for.
 fn woken(line: &str) -> Option<i64> {
-    line.strip_prefix(&format!("[{FROM}] "))?.lines().find_map(|l| l.strip_prefix(HEAD))?
+    // The last one: the context put before the wake-up may quote an earlier one.
+    line.strip_prefix(&format!("[{FROM}] "))?.lines().rev().find_map(|l| l.strip_prefix(HEAD))?
         .split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
-/// The wake-up without the context put before it: a reminder cuts long messages short.
-pub fn bare(line: &str) -> String {
-    match woken(line).and_then(|_| line.find(HEAD)) { Some(at) => format!("[{FROM}] {}", &line[at..]), None => line.into() }
+/// A line that wakes her, without the context put before it; None for any other.
+pub fn bare(line: &str) -> Option<String> {
+    woken(line)?;
+    line.rfind(HEAD).map(|at| format!("[{FROM}] {}", &line[at..]))
 }
 
 /// The questions a message wakes her for, also one that repeats or gathers other messages.
@@ -70,9 +73,14 @@ fn card(db: &Db, id: i64) -> Value { db.message(id).ok().flatten().and_then(|m| 
 /// Changes one field of a question's card, on the page too.
 fn mark(app: &App, db: &Db, id: i64, field: &str, value: Value) {
     let Ok(Some(m)) = db.message(id) else { return };
-    let mut v: Value = serde_json::from_str(&m.body).unwrap_or_default();
+    let Some(mut v) = serde_json::from_str::<Value>(&m.body).ok().filter(|v| m.kind == "question" && v.is_object()) else { return };
     v[field] = value;
     if db.update_message(id, &v.to_string()).is_ok() { app.emit(json!({"kind": "update", "id": id, "op": m.op, "body": v.to_string()})); }
+}
+
+/// Whether this number is a question that she asked here.
+fn hers(db: &Db, id: i64, ship: i64, op: i64) -> bool {
+    db.message(id).ok().flatten().is_some_and(|m| m.kind == "question" && m.author == ship.to_string() && m.op == op)
 }
 
 /// She no longer awaits him, unless another question of hers does.
@@ -83,11 +91,16 @@ fn unask(app: &App, db: &Db, ship: i64, op: i64) {
 pub async fn ask(app: &Arc<App>, me: &Ship, op: i64, b: &Value) -> anyhow::Result<Value> {
     let text = |k: &str| b[k].as_str().unwrap_or("").trim().to_string();
     let question = text("question");
-    let must = must_answer(b, app.held.lock().unwrap().contains(&op));
+    let locked = app.held.lock().unwrap().contains(&op);
+    let held = locked || app.db.lock().await.awaits_go(op)?;
+    let must = must_answer(b, held);
     let careless = must.is_some() && text("recommended").is_empty() && text("must_answer").is_empty();
     let wait = must.is_none().then(|| test_wait().map_or(minutes(b) * 60_000.0, |s| s * 1000.0) as i64);
-    let body = json!({"question": question, "options": b["options"].as_array().cloned().unwrap_or_default(), "ship": me.name,
+    let options: Vec<Value> = b["options"].as_array().into_iter().flatten()
+        .map(|o| o.as_str().map_or_else(|| o.clone(), |o| json!(o.replace("[question ", "(question ")))).collect();
+    let body = json!({"question": question, "options": options, "ship": me.name,
         "recommended": text("recommended"), "must_answer": must.unwrap_or_default(), "due": wait.map_or(0, |w| now() + w), "status": "open"});
+    let reply_to = app.reply_to.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or_default();
     let (m, at) = {
         let db = app.db.lock().await;
         // The same question again, now with a recommendation: it takes the place of the first.
@@ -95,7 +108,7 @@ pub async fn ask(app: &Arc<App>, me: &Ship, op: i64, b: &Value) -> anyhow::Resul
             if db.close_question(q.id)? { mark(app, &db, q.id, "status", json!("closed")); }
         }
         let m = db.add_message(op, &me.id.to_string(), "question", &body.to_string(), now(), 0)?;
-        db.add_question(m.id, op, me.id, wait)?;
+        db.add_question(m.id, op, me.id, wait, &reply_to)?;
         (m, wait.map(|w| db.clock(now() + w)).transpose()?)
     };
     let id = m.id;
@@ -116,10 +129,9 @@ If it is not dangerous, ask the same question again with recommended.".into(),
 /// since she must not decide against words she has just had. Returns his text, with what this changes for her in front.
 pub async fn answered(app: &App, ship: &Ship, op: i64, text: &str) -> String {
     let key = (ship.id, op);
-    let author = ship.id.to_string();
     let tagged: Vec<i64> = {
         let db = app.db.lock().await;
-        named(text).into_iter().filter(|id| db.message(*id).ok().flatten().is_some_and(|m| m.kind == "question" && m.author == author && m.op == op)).collect()
+        named(text).into_iter().filter(|id| hers(&db, *id, ship.id, op)).collect()
     };
     let meant = |id: &i64| tagged.is_empty() || tagged.contains(id);
     // She was to decide it, but has not read that yet: she never will.
@@ -137,6 +149,7 @@ pub async fn answered(app: &App, ship: &Ship, op: i64, text: &str) -> String {
     let db = app.db.lock().await;
     ids.extend(db.questions().unwrap_or_default().iter().filter(|q| (q.ship, q.op) == key && !handed.contains(&q.id)).map(|q| q.id).filter(meant));
     ids.extend(&tagged);
+    ids.retain(|id| hers(&db, *id, ship.id, op));
     ids.sort_unstable();
     ids.dedup();
     let mut notes = String::new();
@@ -155,6 +168,9 @@ pub async fn answered(app: &App, ship: &Ship, op: i64, text: &str) -> String {
         }
     }
     unask(app, &db, ship.id, op);
+    drop(db);
+    let awaits = app.asked.lock().unwrap().contains(&key);
+    if !awaits { app.unasked(ship.id, op).await; }
     agent::with_context(&notes, "Admiral", text)
 }
 
@@ -211,7 +227,11 @@ again with must_answer. Then report to @Admiral: what you decided, why, and how 
 
 async fn wake(app: &Arc<App>, q: &Question, o: &Operation) -> anyhow::Result<()> {
     // The budget is spent: the operation awaits him anyway.
-    if !app.allow_chatter(q.op).await { return Ok(()); }
+    if !app.allow_chatter(q.op).await {
+        let db = app.db.lock().await;
+        if card(&db, q.id)["due"] != 0 { mark(app, &db, q.id, "due", json!(0)); }
+        return Ok(());
+    }
     hand(app, q, o).await
 }
 
@@ -258,7 +278,8 @@ mod tests {
         assert_eq!(must_answer(&json!({"recommended": "redo"}), false), None);
         assert_eq!(must_answer(&json!({"recommended": "redo", "must_answer": ""}), false), None);
         assert_eq!(must_answer(&json!({"recommended": "push", "must_answer": "it is public"}), false).as_deref(), Some("it is public"));
-        for b in [json!({}), json!({"recommended": " "}), json!({"recommended": "x", "must_answer": true})] { assert!(must_answer(&b, false).is_some(), "{b}"); }
+        for b in [json!({}), json!({"recommended": " "}), json!({"recommended": "x", "must_answer": true}),
+                  json!({"recommended": "x", "must_answer": ["public"]}), json!({"recommended": "x", "must_answer": 1})] { assert!(must_answer(&b, false).is_some(), "{b}"); }
         assert!(must_answer(&json!({"recommended": "launch it"}), true).is_some(), "a plan awaits his go");
     }
 
@@ -283,8 +304,11 @@ mod tests {
         assert_eq!(woken(&format!("[Admiralty] {t}")), Some(12));
         assert_eq!(woken(&format!("[Admiralty] (For information, no order to you:\nnews)\n{t}")), Some(12));
         for l in [format!("[Admiral] {t}"), format!("[Nagato] {t}"), "[Admiralty] Still waiting".into()] { assert_eq!(woken(&l), None, "{l}"); }
-        assert_eq!(bare(&format!("[Admiralty] (For information:\nnews)\n{t}")), format!("[Admiralty] {t}"));
-        assert_eq!(bare("[Admiral] redo"), "[Admiral] redo");
+        assert_eq!(bare(&format!("[Admiralty] (For information:\nnews)\n{t}")), Some(format!("[Admiralty] {t}")));
+        // A wake-up quoted in the context is not the one she is woken for.
+        let quoted = format!("[Admiralty] (For information:\n{HEAD}99, and so on)\n{t}");
+        assert_eq!((woken(&quoted), bare(&quoted)), (Some(12), Some(format!("[Admiralty] {t}"))));
+        assert_eq!(bare("[Admiral] redo"), None);
         assert_eq!(in_text(&format!("2 messages:\n1. [Admiralty] {t}\n2. [Admiralty] {HEAD}14, and")), [12, 14]);
     }
 }

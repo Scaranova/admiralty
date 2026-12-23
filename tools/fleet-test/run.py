@@ -653,6 +653,11 @@ def a_plan_waits_for_his_go(f):
     f.until(lambda: cards(f))
     time.sleep(1.5)
     assert cards(f)[0]["must_answer"] and cards(f)[0]["status"] == "open" and not woken(f), cards(f)
+    # A comment is no go: the revised plan waits too, though she gives only a recommendation.
+    f.order("@Nagato shorter, please", ["ask_admiral", {**CHOICE, "question": "Revised plan?"}])
+    f.until(lambda: len(cards(f)) == 2)
+    time.sleep(1.5)
+    assert cards(f)[1]["must_answer"] and cards(f)[1]["status"] == "open" and not woken(f), cards(f)
 
 
 def the_clock_goes_on_after_a_restart(f):
@@ -669,6 +674,13 @@ def the_clock_goes_on_after_a_restart(f):
     f.start()
     time.sleep(1)
     assert len(woken(f)) == 1 and cards(f)[0]["status"] == "decided"
+    # Ordered by another ship, restarted before the time is over: the report still reaches her.
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "work\nDO: " + json.dumps([["ask_admiral", CHOICE]])}, idle=False)
+    f.until(lambda: len([t for t in f.got("Nagato") if t.startswith("[Mutsu] Report:")]) == 1)
+    f.stop()
+    f.start()
+    f.until(lambda: woken(f, "Mutsu"))
+    f.until(lambda: len([t for t in f.got("Nagato") if t.startswith("[Mutsu] Report:")]) == 2)
 
 
 def the_clock_stands_still_in_a_pause(f):
@@ -722,6 +734,15 @@ def a_wake_up_lost_in_a_restart_is_sent_again(f):
     assert len(woken(f)) == 1 and cards(f)[0]["status"] == "decided", f.got("Nagato")
 
 
+def a_reassigned_order_answers_nothing(f):
+    ask(f, "Mutsu", must_answer="It pushes")
+    f.tell("Nagato", "post_task", {"title": "look", "assignee": "Atago"})
+    id, = f.sql("SELECT MAX(id) FROM tasks")[0]
+    f.api(f"operations/{f.op}/tasks/{id}", {"assignee": "Mutsu"})
+    f.until(lambda: "is now yours" in f.got("Mutsu")[-1])
+    assert cards(f)[0]["status"] == "open" and "your question" not in f.got("Mutsu")[-1], (cards(f), f.got("Mutsu")[-1])
+
+
 def nobody_is_woken_where_nothing_goes_on(f):
     ask(f, "Mutsu")
     f.api(f"operations/{f.op}/recall/{f.id['Mutsu']}", {})
@@ -740,7 +761,7 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (an_answer_overtakes_the_wake_up, {"ADMIRALTY_DECISION_S": "1"}), (a_dangerous_question_waits_for_ever, {"ADMIRALTY_DECISION_S": "1"}),
          (a_plan_waits_for_his_go, {"ADMIRALTY_DECISION_S": "0.5"}), (the_clock_goes_on_after_a_restart, {"ADMIRALTY_DECISION_S": "3"}),
          (the_clock_stands_still_in_a_pause, {"ADMIRALTY_DECISION_S": "2"}), (nobody_is_woken_where_nothing_goes_on, {"ADMIRALTY_DECISION_S": "1.5"}),
-         (a_wake_up_lost_in_a_restart_is_sent_again, {"ADMIRALTY_DECISION_S": "1"}),
+         (a_wake_up_lost_in_a_restart_is_sent_again, {"ADMIRALTY_DECISION_S": "1"}), (a_reassigned_order_answers_nothing, {}),
          (a_run_elsewhere_is_told, {}), (cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE_5M": "1"}),
          (cache_follows_the_role, {"ADMIRALTY_CACHE_BY_ROLE": "1"}), (shell_output_is_short, {"ADMIRALTY_SMALL_OUTPUT": "1"}),
          (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1", "ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),

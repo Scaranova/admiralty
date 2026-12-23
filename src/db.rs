@@ -62,6 +62,8 @@ pub struct Question {
     pub left: Option<i64>,
     /// She has been woken to decide it, and has not been seen to read that yet.
     pub sent: bool,
+    /// Who had ordered the work she was on when she asked.
+    pub reply_to: String,
 }
 
 /// A finished turn as Claude Code reports it. `totals`: per model, input, cache written, cache read, output, and dollars.
@@ -96,7 +98,9 @@ CREATE TABLE IF NOT EXISTS pins(msg INTEGER PRIMARY KEY, op INTEGER, by TEXT, at
 CREATE TABLE IF NOT EXISTS sessions(ship INTEGER, op INTEGER, session_id TEXT, PRIMARY KEY(ship, op));
 CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY AUTOINCREMENT, op INTEGER, ship INTEGER, what TEXT, disturbed_by TEXT,
   at INTEGER, ends INTEGER);
-CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY, op INTEGER, ship INTEGER, ms_left INTEGER, sent INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY, op INTEGER, ship INTEGER, ms_left INTEGER, sent INTEGER DEFAULT 0,
+  reply_to TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS plans(op INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS reviewed(ship INTEGER, op INTEGER, head TEXT, PRIMARY KEY(ship, op));
 CREATE TABLE IF NOT EXISTS spending(id INTEGER PRIMARY KEY, at INTEGER, ship INTEGER, op INTEGER, session TEXT, kind TEXT,
   model TEXT, input INTEGER, cache_write INTEGER, cache_read INTEGER, output INTEGER, usd REAL, calls INTEGER, ms INTEGER);
@@ -224,7 +228,7 @@ impl Db {
     /// Forget an operation's conversation: messages, tasks and the ships' sessions.
     pub fn clear_operation(&self, op: i64) -> Result<()> {
         // "Always" grants belong to this conversation: a later operation with the same number must not inherit them.
-        for t in ["messages", "tasks", "sessions", "seen", "approvals", "pins", "runs", "questions"] {
+        for t in ["messages", "tasks", "sessions", "seen", "approvals", "pins", "runs", "questions", "plans"] {
             self.0.execute(&format!("DELETE FROM {t} WHERE op=?"), [op])?;
         }
         Ok(())
@@ -267,8 +271,21 @@ impl Db {
         Ok(v)
     }
 
-    pub fn add_question(&self, id: i64, op: i64, ship: i64, left: Option<i64>) -> Result<()> {
-        self.0.execute("INSERT INTO questions(id,op,ship,ms_left) VALUES(?,?,?,?)", params![id, op, ship, left])?;
+    /// A plan was asked for in this operation: its questions wait for him until it is dispatched.
+    pub fn await_go(&self, op: i64) -> Result<()> {
+        self.0.execute("INSERT OR IGNORE INTO plans(op) VALUES(?)", [op])?;
+        Ok(())
+    }
+
+    pub fn go_given(&self, op: i64) -> Result<()> {
+        self.0.execute("DELETE FROM plans WHERE op=?", [op])?;
+        Ok(())
+    }
+
+    pub fn awaits_go(&self, op: i64) -> Result<bool> { Ok(self.0.query_row("SELECT COUNT(*) FROM plans WHERE op=?", [op], |r| r.get::<_, i64>(0))? > 0) }
+
+    pub fn add_question(&self, id: i64, op: i64, ship: i64, left: Option<i64>, reply_to: &str) -> Result<()> {
+        self.0.execute("INSERT INTO questions(id,op,ship,ms_left,reply_to) VALUES(?,?,?,?,?)", params![id, op, ship, left, reply_to])?;
         Ok(())
     }
 
@@ -291,8 +308,8 @@ impl Db {
 
     /// The open questions of all operations.
     pub fn questions(&self) -> Result<Vec<Question>> {
-        let mut s = self.0.prepare("SELECT id,op,ship,ms_left,sent FROM questions ORDER BY id")?;
-        let v = s.query_map([], |r| Ok(Question { id: r.get(0)?, op: r.get(1)?, ship: r.get(2)?, left: r.get(3)?, sent: r.get(4)? }))?.collect::<rusqlite::Result<_>>()?;
+        let mut s = self.0.prepare("SELECT id,op,ship,ms_left,sent,reply_to FROM questions ORDER BY id")?;
+        let v = s.query_map([], |r| Ok(Question { id: r.get(0)?, op: r.get(1)?, ship: r.get(2)?, left: r.get(3)?, sent: r.get(4)?, reply_to: r.get(5)? }))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
 
@@ -570,8 +587,8 @@ mod tests {
     #[test]
     fn a_question_is_closed_once() {
         let db = Db::open(":memory:").unwrap();
-        db.add_question(7, 1, 3, Some(900)).unwrap();
-        db.add_question(8, 2, 3, None).unwrap();
+        db.add_question(7, 1, 3, Some(900), "Nagato").unwrap();
+        db.add_question(8, 2, 3, None, "").unwrap();
         db.set_question_left(7, 800).unwrap();
         assert_eq!(db.questions().unwrap().iter().map(|q| (q.id, q.op, q.ship, q.left)).collect::<Vec<_>>(), [(7, 1, 3, Some(800)), (8, 2, 3, None)]);
         assert!(db.close_question(7).unwrap() && !db.close_question(7).unwrap());
@@ -582,7 +599,7 @@ mod tests {
         assert_eq!(db.questions().unwrap().len(), 1);
         db.read_question(8, 2, 3).unwrap();
         assert!(db.questions().unwrap().is_empty());
-        db.add_question(9, 2, 3, None).unwrap();
+        db.add_question(9, 2, 3, None, "").unwrap();
         db.clear_operation(2).unwrap();
         assert!(db.questions().unwrap().is_empty());
     }

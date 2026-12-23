@@ -268,7 +268,10 @@ async fn order(app: Arc<App>, t: Template, args: &str, channel: Option<Operation
             }
         };
         crate::give_order(app.clone(), id, &typed, &sent, "Admiral", to).await.map_err(|e| anyhow::anyhow!(e.1))?;
-        if t.hold { app.held.lock().unwrap().insert(id); }
+        if t.hold {
+            app.held.lock().unwrap().insert(id);
+            app.db.lock().await.await_go(id)?;
+        }
     }
     Ok(json!({"ok": true, "id": id}))
 }
