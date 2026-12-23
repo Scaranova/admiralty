@@ -13,7 +13,8 @@ pub const FLAGSHIP_ENV: &str = "ADMIRALTY_FLAGSHIP";
 
 pub const STATES: [&str; 5] = ["waiting", "in progress", "done", "blocked", "left out"];
 const MAX_STEPS: usize = 9;
-const MAX_CHARS: usize = 120;
+// A step may carry a second short sentence: it is wrapped on the page, not cut.
+const MAX_CHARS: usize = 300;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Step {
@@ -30,6 +31,9 @@ pub struct Step {
 pub struct Plan {
     /// The ship /night-watch was given to: only she writes the plan.
     pub ship: i64,
+    /// The plan's title, e.g. "Plan for the night"; empty when she gave none.
+    #[serde(default)]
+    pub title: String,
     /// When /night-watch was used; tells one plan from the next.
     pub at: i64,
     /// Empty until she has written it.
@@ -63,7 +67,7 @@ pub async fn begin(app: &App, ship: i64, op: i64) -> anyhow::Result<()> {
     let db = app.db.lock().await;
     // Never the time of the last one, or a click meant for that one would dismiss this one.
     let at = crate::now().max(read(&db)?.map_or(0, |p| p.at + 1));
-    write(app, &db, Some(&Plan { ship, at, steps: vec![], op, owed: vec![], final_sent: false }))
+    write(app, &db, Some(&Plan { ship, at, title: String::new(), steps: vec![], op, owed: vec![], final_sent: false }))
 }
 
 /// Only these states call the Admiral: a step that reaches one of them is owed his report.
@@ -153,6 +157,7 @@ pub async fn tool(app: &App, me: &Ship, op: i64, b: &Value) -> anyhow::Result<Va
                 Ok(v) => {
                     owe(&mut plan, &v);
                     plan.steps = v;
+                    if b["title"].is_string() { plan.title = line(&b["title"]); }
                 }
                 Err(e) => return refused(e),
             }
@@ -275,7 +280,8 @@ mod tests {
         begin(&app, me.id, a).await.unwrap();
         assert_eq!(said(&app, a, me.id, "@Admiral the plan is not written").await, Some(true), "no plan yet: as before");
         assert_eq!(said(&app, a, other.id, "@Admiral from a ship, no plan yet").await, Some(false), "only a flagship calls");
-        tool(&app, &me, a, &json!({"steps": [{"text": "one", "operation": "b"}, {"text": "two"}]})).await.unwrap();
+        tool(&app, &me, a, &json!({"title": "Plan for the night", "steps": [{"text": "one", "operation": "b"}, {"text": "two"}]})).await.unwrap();
+        assert_eq!(plan(&app).await.unwrap().title, "Plan for the night");
         assert_eq!(said(&app, a, other.id, "@Admiral from a ship").await, Some(false), "only a flagship calls");
         assert_eq!(said(&app, a, me.id, "@Admiralty is not him").await, Some(false));
         assert_eq!(said(&app, a, me.id, "no name in it").await, Some(false));
@@ -295,5 +301,7 @@ mod tests {
     #[test]
     fn a_long_line_is_cut() {
         assert_eq!(line(&json!("é".repeat(500))).chars().count(), MAX_CHARS);
+        let two = format!("Benchmark the POC against 1.1.0. {}", "An unclear result counts as a no.".repeat(3));
+        assert_eq!(line(&json!(two)), two, "a second sentence is wrapped, not cut");
     }
 }

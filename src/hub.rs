@@ -128,8 +128,8 @@ fn tools(flagship: bool) -> Value {
          "inputSchema": s(json!({"tool_name": {"type": "string"}, "input": {"type": "object"}}), &["tool_name"])}
     ]);
     if let Some(v) = all.as_array_mut().filter(|_| flagship) {
-        v.push(json!({"name": "night_watch_plan", "description": "After /night-watch: write the Admiral's plan (steps), or change one step (step, state).",
-            "inputSchema": s(json!({"steps": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "operation": {"type": "string"},
+        v.push(json!({"name": "night_watch_plan", "description": "After /night-watch: write the Admiral's plan (a title and steps), or change one step (step, state).",
+            "inputSchema": s(json!({"title": {"type": "string"}, "steps": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "operation": {"type": "string"},
                                         "state": {"type": "string"}, "why": {"type": "string"}}, "required": ["text"]}},
                                     "step": {"type": "integer"}, "state": {"type": "string", "enum": crate::night_watch::STATES}, "why": {"type": "string"}}), &[])}));
     }

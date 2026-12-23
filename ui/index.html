@@ -22,7 +22,7 @@ h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2
 #upanel,#fpanel{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}.box2.open #upanel,.box2.open #fpanel{grid-template-rows:1fr}
 #upanel>div,#fpanel>div{overflow:hidden;min-height:0;visibility:hidden;transition:visibility .3s}.box2.open #upanel>div,.box2.open #fpanel>div{visibility:visible}
 /* The operations plan, after /night-watch. */
-#fnow .cur{color:var(--ink2);overflow-wrap:anywhere}#fnow .cur b{color:var(--ink);font-weight:400}#finplan.open #fnow .cur:not(.end){display:none}
+#fnow .cur{color:var(--ink2);overflow-wrap:anywhere}#fnow .cur b{color:var(--ink);font-weight:400}#finplan.open #fnow .cur:not(.end){display:none}#fnow .ttl{color:var(--ink);font-weight:600;margin-bottom:4px;overflow-wrap:anywhere}#finplan .fs .tx{overflow-wrap:anywhere}
 .fs{display:grid;grid-template-columns:16px minmax(0,1fr);width:100%;margin:0;padding:5px 2px;background:none;border:0;border-top:1px solid var(--line);border-radius:0;color:var(--ink);font:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
 .fs:hover:enabled{background:var(--line)}.fs:disabled{cursor:default;opacity:1}
 .fs .mk{color:var(--c)}.fs .sub{display:block;font-size:11px;color:var(--ink2)}.fs .sub b{color:var(--c);font-weight:400}
@@ -322,7 +322,7 @@ function finPlan(){const p=S.fin;$('finplan').hidden=!p;if(!p)return
   const v=p.steps,n=v.filter(s=>s.state==='done').length,all=v.length>0&&v.every(FINISHED)
   const now=v.find(s=>s.state==='blocked')||v.find(s=>s.state==='in progress')||v.find(s=>!FINISHED(s))
   $('fnum').textContent=v.length?`${n} of ${v.length}`:''
-  $('fnow').innerHTML=(v.length?`<div class="bar" role="progressbar" aria-label="Steps done" aria-valuemin="0" aria-valuemax="${v.length}" aria-valuenow="${n}"><b style="width:${100*n/v.length}%;background:#2ecc71"></b></div>`:'')
+  $('fnow').innerHTML=(p.title?`<div class="ttl">${esc(p.title)}</div>`:'')+(v.length?`<div class="bar" role="progressbar" aria-label="Steps done" aria-valuemin="0" aria-valuemax="${v.length}" aria-valuenow="${n}"><b style="width:${100*n/v.length}%;background:#2ecc71"></b></div>`:'')
     +(all?'<div class="cur end"><b>✓ All steps are done.</b></div>':!v.length?`<div class="cur end">${esc(ship(p.ship)?.name||'The flagship')} has not written the plan yet.</div>`
       :`<div class="cur">${esc(now.state)}: <b>${esc(now.text)}</b></div>`)
   draw($('fsteps'),v.map((s,i)=>{const[mark,c]=FIN[s.state]||FIN.waiting,o=S.ops.find(o=>o.id===s.op)
