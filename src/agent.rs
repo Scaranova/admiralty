@@ -116,7 +116,7 @@ pub fn command(app: Arc<App>, ship: Ship, op: i64, cmd: &str)
         let line = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": cmd}]}});
         tx.send(line.to_string()).await?;
         // After it is sent: what she is told from here on stands behind the compaction, and she keeps it.
-        if cmd == "/compact" { app.told.lock().unwrap().remove(&(ship.id, op)); }
+        if cmd == "/compact" { app.told.lock().unwrap().entry((ship.id, op)).or_default().compacted(); }
         app.state(ship.id, op, "thinking", &cmd);
         Ok(())
     })
@@ -493,7 +493,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             // Claude Code's own, in the middle of a turn.
             if meta["trigger"] == "auto" {
                 app.compacted.lock().unwrap().insert((ship.id, op));
-                app.told.lock().unwrap().remove(&(ship.id, op));
+                app.told.lock().unwrap().entry((ship.id, op)).or_default().compacted();
             }
             compaction_done(app, ship, op, meta).await;
         }
