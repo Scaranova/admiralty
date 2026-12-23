@@ -45,8 +45,8 @@ fn changed(title: &str, entries: &[Entry], max: usize, told: &mut String) -> Opt
     if key == *told { return None; }
     *told = key;
     if entries.is_empty() { return Some(format!("{title}: none any more.")); }
-    let mut lines: Vec<&str> = entries.iter().take(max).map(|e| e.text.as_str()).collect();
     let more = format!("- and {} more: see list_operations", entries.len().saturating_sub(max));
+    let mut lines: Vec<&str> = entries.iter().take(max).map(|e| e.text.as_str()).collect();
     if entries.len() > max { lines.push(&more); }
     Some(format!("{title}:\n{}", lines.join("\n")))
 }
@@ -70,7 +70,7 @@ fn place(name: &str, dir: &str, ships: &[(String, String, String)], shells: &[St
     Some(Entry { text: list(true), key: list(false) })
 }
 
-fn clock(db: &Db) -> impl Fn(i64) -> String + '_ { |t| db.clock(t).unwrap_or_default() }
+fn clock(db: &Db) -> impl Fn(i64) -> String + '_ { move |t| db.clock(t).unwrap_or_default() }
 
 /// Every declared run as a line, with its operation. `here`: the operation of the ship who reads it.
 pub fn run_lines(db: &Db, here: i64) -> anyhow::Result<Vec<(i64, String)>> {
