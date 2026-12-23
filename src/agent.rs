@@ -307,10 +307,18 @@ fn at_least(target: String, own: &str) -> String {
     }
 }
 
+/// Frees her again if the line never reaches her: no turn of hers would end to do it.
+struct Claim<'a>(&'a App, (i64, i64), bool);
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) { if self.2 { self.0.busy.lock().unwrap().remove(&self.1); } }
+}
+
 async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> anyhow::Result<()> {
     let key = (ship.id, op);
     // The Admiral breaking in.
     let mid_turn = !app.busy.lock().unwrap().insert(key);
+    let mut claim = Claim(&app, key, !mid_turn);
     app.meters.lock().unwrap().entry(key).or_default().began = Some(std::time::Instant::now());
     let current = app.models.lock().unwrap().get(&key).cloned();
     // `ship` may come from a process started on another model: her own is in the database.
@@ -400,6 +408,7 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     // Counted before it is sent: a compaction asked from now on stands behind it.
     let ahead = app.own_answers.lock().unwrap().get(&key).map_or(0, |v| v.len());
     tx.send(line.to_string()).await?;
+    claim.2 = false;
     let woken = crate::decisions::in_text(text);
     if !woken.is_empty() { app.unread.lock().unwrap().entry(key).or_default().extend(woken.into_iter().map(|id| (id, ahead))); }
     // A report, a permission request or the note of a grant gets no report back, but it does not relieve her of the one

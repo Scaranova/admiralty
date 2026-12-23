@@ -65,7 +65,10 @@ for line in sys.stdin:
     out(type="system", subtype="init", session_id=sid)
     if text.startswith("/"):
         if text == "/compact":
-            time.sleep(0.2)
+            time.sleep(float(os.environ.get("FAKE_COMPACT_S", 0.2)))
+            # A slow one, in which she also writes something that answers no line sent after it.
+            if "FAKE_COMPACT_S" in os.environ:
+                out(type="assistant", message={"model": "fake", "content": [{"type": "text", "text": "still at the turn before"}]})
             out(type="system", subtype="compact_boundary", compact_metadata={"trigger": "manual", "pre_tokens": context, "duration_ms": 200})
             spend(5)
         out(type="assistant", message={"model": "<synthetic>", "content": [{"type": "text", "text": "done"}]})

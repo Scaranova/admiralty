@@ -692,6 +692,16 @@ def a_plan_waits_for_his_go(f):
     assert not cards(f)[-1]["must_answer"], cards(f)
     f.until(lambda: cards(f)[-1]["status"] == "decided")
     f.idle()
+    # Launched from it, also if she then carries the plan out alone.
+    f.order("/plan one more")
+    f.idle()
+    id = ask(f, question="Launch this one?", options=["Launch it", "Drop it"])
+    f.order(f"@Nagato Launch it [question {id}]")
+    f.idle()
+    ask(f, question="And the tests?")
+    assert not cards(f)[-1]["must_answer"], cards(f)
+    f.until(lambda: cards(f)[-1]["status"] == "decided")
+    f.idle()
     # Closed.
     f.order("/plan a third round")
     f.idle()
@@ -808,7 +818,8 @@ def only_her_own_question_is_closed(f):
 
 
 def a_reminder_never_cuts_a_wake_up_short(f):
-    f.order("@Nagato go", ["ask_admiral", CHOICE], ["sleep", 3])
+    # Longer than what a reminder keeps of an order (ORDER_CHARS in src/pause.rs).
+    f.order("@Nagato go", ["ask_admiral", {**CHOICE, "recommended": "Redo " + "all of it, " * 150}], ["sleep", 3])
     f.until(lambda: cards(f) and cards(f)[0]["status"] == "decided")
     # In the same batch as the wake-up: she is still at both when the pause begins.
     f.tell("Mutsu", "send_message", {"to": "Nagato", "text": "also\nDO: " + json.dumps([["sleep", 6]])}, idle=False)
@@ -824,6 +835,30 @@ def a_spent_budget_stops_the_countdown(f):
     f.until(lambda: cards(f)[0]["due"] == 0)
     time.sleep(1)
     assert cards(f)[0]["status"] == "open" and not woken(f), cards(f)
+
+
+def a_wake_up_that_cannot_start_her_waits_for_him(f):
+    id = ask(f)
+    f.stop()
+    f.start()  # no process of hers runs now
+    os.rename(f"{f.dir}/bin/claude", f"{f.dir}/bin/away")
+    f.until(lambda: f.sql("SELECT 1 FROM messages WHERE body LIKE '%could not be woken%'"))
+    card = cards(f)[0]
+    assert card["status"] == "open" and card["must_answer"] and not card["due"] and states(f, "Nagato") == ["waiting"], card
+    os.rename(f"{f.dir}/bin/away", f"{f.dir}/bin/claude")
+    # She is not left marked as at work: his answer reaches her.
+    f.order(f"@Nagato Redo [question {id}]")
+    f.until(lambda: any("Redo [question" in t for t in f.got("Nagato")))
+    assert not woken(f)
+
+
+def a_compaction_ahead_of_a_wake_up_does_not_count_as_read(f):
+    """The wake-up stands behind a /compact; what she writes before its end is no sign that she has read it."""
+    ask(f)
+    f.api(f"operations/{f.op}/compact", {})
+    f.until(lambda: len(woken(f)) == 2)  # her process died on reading it: it was still unread, so it is sent again
+    f.idle()
+    assert not f.sql("SELECT * FROM questions"), f.got("Nagato")
 
 
 def nobody_is_woken_where_nothing_goes_on(f):
@@ -846,6 +881,8 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (the_clock_stands_still_in_a_pause, {"ADMIRALTY_DECISION_S": "2"}), (nobody_is_woken_where_nothing_goes_on, {"ADMIRALTY_DECISION_S": "1.5"}),
          (a_wake_up_lost_in_a_restart_is_sent_again, {"ADMIRALTY_DECISION_S": "1"}), (a_reassigned_order_answers_nothing, {}),
          (a_wake_up_lost_with_her_process_is_sent_again, {"ADMIRALTY_DECISION_S": "1", "FAKE_DIE_ON": "No answer from the Admiral"}),
+         (a_wake_up_that_cannot_start_her_waits_for_him, {"ADMIRALTY_DECISION_S": "3"}),
+         (a_compaction_ahead_of_a_wake_up_does_not_count_as_read, {"ADMIRALTY_DECISION_S": "1.5", "FAKE_COMPACT_S": "3", "FAKE_DIE_ON": "No answer from the Admiral"}),
          (a_permission_is_work_also_with_a_question_open, {}), (only_her_own_question_is_closed, {}),
          (a_reminder_never_cuts_a_wake_up_short, {"ADMIRALTY_DECISION_S": "1"}), (a_spent_budget_stops_the_countdown, {"ADMIRALTY_DECISION_S": "1", "ADMIRALTY_OP_BUDGET_USD": "1"}),
          (a_run_elsewhere_is_told, {}), (cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE_5M": "1"}),
