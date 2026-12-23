@@ -44,9 +44,12 @@ pub struct Plan {
     /// The operations of the steps that reached done, blocked or left out and are not yet reported to him.
     #[serde(default)]
     pub owed: Vec<i64>,
-    /// The final report is in: the night watch is over.
+    /// The final report is in. The watch is over with it, unless a step is still blocked: then it holds until he writes.
     #[serde(default)]
     pub final_sent: bool,
+    /// The Admiral wrote when no step was left to work on, some blocked: the watch is over.
+    #[serde(default)]
+    pub back: bool,
 }
 
 fn read(db: &Db) -> anyhow::Result<Option<Plan>> {
@@ -67,7 +70,7 @@ pub async fn begin(app: &App, ship: i64, op: i64) -> anyhow::Result<()> {
     let db = app.db.lock().await;
     // Never the time of the last one, or a click meant for that one would dismiss this one.
     let at = crate::now().max(read(&db)?.map_or(0, |p| p.at + 1));
-    write(app, &db, Some(&Plan { ship, at, title: String::new(), steps: vec![], op, owed: vec![], final_sent: false }))
+    write(app, &db, Some(&Plan { ship, at, title: String::new(), steps: vec![], op, owed: vec![], final_sent: false, back: false }))
 }
 
 /// Only these states call the Admiral: a step that reaches one of them is owed his report.
@@ -87,21 +90,40 @@ fn names_admiral(body: &str) -> bool {
 }
 
 /// While a night watch holds, whether a message calls the Admiral. `None` when no watch holds: the usual rule applies.
-/// Only a flagship's text with @Admiral calls: the report of a step that reached done, blocked or left out (in its
-/// operation or in the watch's own), or else the final report once every step is finished. Decided once, when posted.
-pub fn judge(db: &Db, op: i64, from: Option<&Ship>, kind: &str, body: &str) -> anyhow::Result<Option<bool>> {
+/// Only a text with @Admiral from a ship in command calls (a flagship, the watch's ship, or the flagship of the operation
+/// it is posted in): the report of a step that reached done, blocked or left out (in its operation or in the watch's own),
+/// or else the final report, the watch's, once no step is left to work on. Decided once, when posted.
+pub fn judge(db: &Db, op: i64, author: &str, kind: &str, body: &str) -> anyhow::Result<Option<bool>> {
+    // The plan first: without a watch, a message costs this one query.
     let Some(mut plan) = read(db)? else { return Ok(None) };
-    let calls_him = kind == "text" && from.is_some_and(|s| s.role == "flagship") && names_admiral(body);
-    // Until the plan is written, the flagship's @Admiral calls him as usual; everything else stays silent.
+    // No step left to work on: each is done, left out or blocked. Finished: none of them blocked.
+    let settled = !plan.steps.is_empty() && plan.steps.iter().all(|s| calls_for(&s.state));
+    let finished = settled && plan.steps.iter().all(|s| s.state != "blocked");
+    if plan.back || finished && plan.final_sent { return Ok(None) }
+    if author == "admiral" {
+        // He is back: a blocked step must not keep the fleet quiet for ever.
+        if kind == "text" && settled && !finished {
+            plan.back = true;
+            db.set_night_watch_plan(Some(&serde_json::to_string(&plan)?))?;
+        }
+        return Ok(None);
+    }
+    let from = match author.parse::<i64>() {
+        Ok(id) if kind == "text" && names_admiral(body) => db.ship(id)?,
+        _ => None,
+    };
+    let calls_him = match &from {
+        Some(s) => s.role == "flagship" || s.id == plan.ship || db.operation(op)?.is_some_and(|o| o.kind == "op" && o.flagship == s.id),
+        None => false,
+    };
+    // Until the plan is written, such a text calls him as usual; everything else stays silent.
     if plan.steps.is_empty() { return Ok(Some(calls_him)) }
-    let finished = plan.steps.iter().all(|s| s.state == "done" || s.state == "left out");
-    if finished && plan.final_sent { return Ok(None) }
     let mut calls = false;
     if calls_him {
         if let Some(i) = plan.owed.iter().position(|o| *o == op || op == plan.op) {
             plan.owed.remove(i);
             calls = true;
-        } else if finished {
+        } else if settled && !plan.final_sent && (op == plan.op || from.is_some_and(|s| s.id == plan.ship)) {
             plan.final_sent = true;
             calls = true;
         }
@@ -174,6 +196,8 @@ pub async fn tool(app: &App, me: &Ship, op: i64, b: &Value) -> anyhow::Result<Va
         }
         _ => return refused("give steps (the whole plan), or step and state".into()),
     }
+    // There is work again: its end gets its own final report.
+    if plan.steps.iter().any(|s| !calls_for(&s.state)) { plan.final_sent = false; }
     write(app, &db, Some(&plan))?;
     Ok(json!({"ok": true, "done": format!("{} of {}", plan.steps.iter().filter(|s| s.state == "done").count(), plan.steps.len())}))
 }
@@ -296,6 +320,49 @@ mod tests {
         assert_eq!(said(&app, a, me.id, "@Admiral all is finished").await, Some(true), "the final report");
         assert_eq!(said(&app, a, me.id, "@Admiral after the end").await, None, "the watch is over");
         assert!(plan(&app).await.unwrap().final_sent);
+    }
+
+    async fn said(app: &App, op: i64, author: &str, text: &str) -> Option<bool> {
+        app.db.lock().await.add_message(op, author, "text", text, 0, 0).unwrap().calls
+    }
+
+    #[tokio::test]
+    async fn the_watch_ship_and_the_flagship_of_an_operation_call_him_too() {
+        let (app, _, other, _) = fleet().await;
+        assert_ne!(other.role, "flagship");
+        let (dm, c) = {
+            let db = app.db.lock().await;
+            (db.create_operation("d", "dm", other.id, "/x").unwrap(), db.create_operation("c", "op", 3, "/x").unwrap())
+        };
+        let ship = other.id.to_string();
+        begin(&app, other.id, dm).await.unwrap();
+        assert_eq!(said(&app, dm, &ship, "@Admiral no plan yet").await, Some(true));
+        tool(&app, &other, dm, &json!({"steps": [{"text": "one"}, {"text": "two", "operation": "c"}]})).await.unwrap();
+        assert_eq!(said(&app, c, "4", "@Admiral from a ship in command of nothing").await, Some(false));
+        tool(&app, &other, dm, &json!({"step": 1, "state": "done"})).await.unwrap();
+        assert_eq!(said(&app, dm, &ship, "@Admiral one is done").await, Some(true), "the watch's ship");
+        tool(&app, &other, dm, &json!({"step": 2, "state": "done"})).await.unwrap();
+        assert_eq!(said(&app, c, "3", "@Admiral two is done").await, Some(true), "that operation's flagship");
+        assert_eq!(said(&app, c, "3", "@Admiral something else").await, Some(false), "the final report is not hers");
+        assert_eq!(said(&app, dm, &ship, "@Admiral all is finished").await, Some(true));
+        assert_eq!(said(&app, dm, &ship, "@Admiral after the end").await, None);
+    }
+
+    #[tokio::test]
+    async fn a_blocked_step_lets_the_final_report_call_and_the_watch_ends_when_he_writes() {
+        let (app, me, _, a) = fleet().await;
+        let ship = me.id.to_string();
+        begin(&app, me.id, a).await.unwrap();
+        tool(&app, &me, a, &json!({"steps": [{"text": "one", "state": "done"}, {"text": "two"}]})).await.unwrap();
+        assert_eq!(said(&app, a, "admiral", "how goes it").await, None);
+        assert_eq!(said(&app, a, &ship, "@Admiral one is done").await, Some(true), "work is left: his message ends nothing");
+        assert_eq!(said(&app, a, &ship, "@Admiral too early").await, Some(false));
+        tool(&app, &me, a, &json!({"step": 2, "state": "blocked", "why": "no slot"})).await.unwrap();
+        assert_eq!(said(&app, a, &ship, "@Admiral two is blocked").await, Some(true));
+        assert_eq!(said(&app, a, &ship, "@Admiral the final report").await, Some(true));
+        assert_eq!(said(&app, a, &ship, "@Admiral more").await, Some(false), "still quiet while he is away");
+        said(&app, a, "admiral", "I am back").await;
+        assert_eq!(said(&app, a, &ship, "@Admiral a question").await, None, "the watch is over");
     }
 
     #[test]

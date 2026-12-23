@@ -319,11 +319,11 @@ function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)retur
 const FIN={waiting:['○','#93a0b8'],'in progress':['▶','#f0b232'],done:['✓','#2ecc71'],blocked:['■','#ff7b6b'],'left out':['–','#8a94a6']}
 const FINISHED=s=>s.state==='done'||s.state==='left out'
 function finPlan(){const p=S.fin;$('finplan').hidden=!p;if(!p)return
-  const v=p.steps,n=v.filter(s=>s.state==='done').length,all=v.length>0&&v.every(FINISHED)
+  const v=p.steps,n=v.filter(s=>s.state==='done').length,all=v.length>0&&v.every(FINISHED),out=v.filter(s=>s.state==='left out').length
   const now=v.find(s=>s.state==='blocked')||v.find(s=>s.state==='in progress')||v.find(s=>!FINISHED(s))
   $('fnum').textContent=v.length?`${n} of ${v.length}`:''
   $('fnow').innerHTML=(p.title?`<div class="ttl">${esc(p.title)}</div>`:'')+(v.length?`<div class="bar" role="progressbar" aria-label="Steps done" aria-valuemin="0" aria-valuemax="${v.length}" aria-valuenow="${n}"><b style="width:${100*n/v.length}%;background:#2ecc71"></b></div>`:'')
-    +(all?'<div class="cur end"><b>✓ All steps are done.</b></div>':!v.length?`<div class="cur end">${esc(ship(p.ship)?.name||'The flagship')} has not written the plan yet.</div>`
+    +(all?`<div class="cur end"><b>✓ All steps are ${out?`finished, ${out} left out`:'done'}.</b></div>`:!v.length?`<div class="cur end">${esc(ship(p.ship)?.name||'The flagship')} has not written the plan yet.</div>`
       :`<div class="cur">${esc(now.state)}: <b>${esc(now.text)}</b></div>`)
   draw($('fsteps'),v.map((s,i)=>{const[mark,c]=FIN[s.state]||FIN.waiting,o=S.ops.find(o=>o.id===s.op)
     const where=!o?`${esc(s.name)} (deleted)`:o.kind==='dm'?'direct line':ANCHOR+esc(o.name)
