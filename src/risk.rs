@@ -172,8 +172,10 @@ pub fn risk(cmd: &str, dirs: &[String], cwd: &str) -> Option<String> {
                 if p == "cargo" && builds_release(args) && ours() {
                     let base = folder.map_or(cwd.to_string(), |f| joined(cwd, f));
                     let set = || cmd.split("CARGO_TARGET_DIR=").skip(1).map(|v| v.split(|c: char| c.is_whitespace() || ";&|".contains(c)).next().unwrap_or("").trim_matches(['"', '\'']));
-                    let to: Vec<&str> = option(args, &["--target-dir"]).map_or_else(|| set().collect(), |t| vec![t]);
-                    let to = if to.is_empty() { vec![option(args, &["--manifest-path"]).unwrap_or(".")] } else { to };
+                    // Set for another command, or in a way not followed here, it does not say where this one writes.
+                    let here = words[..n].iter().any(|w| w.starts_with("CARGO_TARGET_DIR="));
+                    let usual = option(args, &["--manifest-path"]).unwrap_or(".");
+                    let to: Vec<&str> = option(args, &["--target-dir"]).map_or_else(|| set().chain((!here).then_some(usual)).collect(), |t| vec![t]);
                     if to.iter().map(|t| joined(&base, t)).any(|t| !in_a_worktree(&t) && !(t.starts_with("/tmp/") && !t.contains(".."))) {
                         return Some("replaces the program of the live Admiralty".into());
                     }
@@ -880,6 +882,9 @@ mod tests {
                   &format!("CARGO_TARGET_DIR={main}/target cargo build --release"), &format!("export CARGO_TARGET_DIR=\"{main}/target\"; cargo build --release"),
                   &format!("cd {main} && (cd ui && npm run build) && cargo build --release"), "cd ui && cd ../../../../../../../admiralty && cargo build --release"] {
             assert!(from(c, &tree).is_some(), "{c}");
+        }
+        for c in ["CARGO_TARGET_DIR=/tmp/t cargo test && cargo build --release", "(export CARGO_TARGET_DIR=/tmp/t); cargo build --release", "CARGO_TARGET_DIR=/tmp/t; cargo build --release"] {
+            assert!(from(c, main).is_some(), "{c}");
         }
         for c in ["cargo build", "cargo test --release", "cargo build --release --target-dir /tmp/t", &format!("cd {tree} && cargo build --release"), &format!("(cd {tree} && cargo build --release)"), "CARGO_TARGET_DIR=/tmp/t cargo build --release"] {
             assert_eq!(from(c, main), None, "{c}");

@@ -37,7 +37,7 @@ fn tools() -> Value {
     json!([
         {"name": "send_message", "description": "Send a message to another ship of the fleet (by name) in this operation; she joins it if needed and receives it as an order or report. Use for handoffs, questions, results. No small talk.",
          "inputSchema": s(json!({"to": {"type": "string"}, "text": {"type": "string"}, "effort": effort(), "think": think()}), &["to", "text"])},
-        {"name": "set_effort", "description": "Set how hard a ship thinks from her next turn on (low, medium, high, xhigh, max): yourself by default; another ship (name) if you are the flagship or a battleship. Lower it for routine work or when the Admiral's plan usage runs high (see fleet_status), raise it before subtle work. An order's think overrides it.",
+        {"name": "set_effort", "description": "Set how hard a ship thinks from her next turn on (low, medium, high, xhigh, max): yourself by default; another ship (name) if you are the flagship or a battleship. Lower it for routine work or when the Admiral's plan usage runs high (see fleet_status), raise it before subtle work. It goes before what her open orders asked for, until a new order asks for an effort.",
          "inputSchema": s(json!({"think": think(), "name": {"type": "string", "description": "another ship's name; omit for yourself"}}), &["think"])},
         {"name": "fleet_status", "description": "Ships in this operation, their state and working directory (worktree), and the whole fleet roster.",
          "inputSchema": s(json!({}), &[])},
