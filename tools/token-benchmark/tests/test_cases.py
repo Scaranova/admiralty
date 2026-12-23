@@ -100,6 +100,25 @@ The settings cannot be changed. STOCKROOM_ variables are ignored."""
             self.assertEqual(self.failed("1", changed), [name], new)
         self.assertEqual(self.failed("1", good.replace("at most 75.00 (`cancel_fee_max` = 7500 cents)", "at least 75.00")), ["at most 75.00"])
 
+    def test_the_question_takes_other_words(self):
+        good = fixture.solution_answers(CASES["1"])[0]
+        for old, new in (("24 hours", "a day"), ("24 hours", "one full day"), ("24 hours", "twenty-four hours"), ("24 hours", "the first day"),
+                         ("5 % of", "five percent of"), ("at most 75.00", "not more than 75.00"), ("at most 75.00", "topping out at seventy-five,"),
+                         ("lowers the `reserved` count", "lowers the reservation")):
+            self.assertIn(old, good)
+            self.assertEqual(self.failed("1", good.replace(old, new).replace("500 basis points", "5 %")), [], new)
+        for new in ("free after a day", "free for two days"):
+            self.assertIn("free up to 24 hours", good)
+            self.assertEqual(self.failed("1", good.replace("free up to 24 hours", new)), ["free for 24 hours"], new)
+
+    def test_a_review_takes_other_words(self):
+        for text, bug in (("Damaged items are made available again too.", "damaged goods go back to the shelf"),
+                          ("The window is counted from the order date instead of the shipping date: 30 days.", "the 30 days run from the creation, not the shipping"),
+                          ("The money back ignores the discount.", "the refund ignores the quantity discount"),
+                          ("A return writes no event.", "nothing is written to the event log"),
+                          ("The report books a refund in the order's month, it should use the month of the return.", "refunds are counted in the month of the order")):
+            self.assertIn(bug, self.score("- " + text), text)
+
     def score(self, answer):
         """The seeded bugs a review is credited with."""
         case = CASES["4"]
