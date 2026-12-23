@@ -651,9 +651,11 @@ async fn compact_idle(app: &Arc<App>, ship: &Ship, op: i64, began: Option<std::t
     if last != began || !crate::compaction::pays_at_expiry(now, &model_of(app, ship, op), life) || app.paused_at().is_some() { return; }
     if !app.procs.lock().await.get(&key).is_some_and(|tx| !tx.is_closed()) { return; }
     if !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.status != "done") { return; }
-    // Again: a message may have come while the database was asked.
-    if app.busy.lock().unwrap().contains(&key) { return; }
+    // Claimed, so that a message arriving while /compact is on its way does not begin a turn in front of it.
+    if !app.busy.lock().unwrap().insert(key) { return; }
     compact_now(app, ship, op, now.growth, "expiry").await;
+    // As at the end of a turn: what arrived meanwhile goes behind the /compact, and she is free, also if it failed.
+    flush(app.clone(), ship.clone(), op).await;
 }
 
 async fn compact_now(app: &Arc<App>, ship: &Ship, op: i64, grown: u64, why: &'static str) {
