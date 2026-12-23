@@ -23,7 +23,6 @@ h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2
 #upanel>div{overflow:hidden;min-height:0;visibility:hidden;transition:visibility .3s}#usage.open #upanel>div{visibility:visible}
 .plate{margin-top:6px;padding:8px 6px;border-radius:6px;border:1px solid #20262c;background:linear-gradient(160deg,#59636b,#3f484f 55%,#343c43);box-shadow:inset 0 1px 0 #ffffff26,inset 0 -2px 6px #0007}
 .plate svg{display:block;width:100%;height:auto}.duo{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
-.needle{transition:transform .9s cubic-bezier(.3,1.3,.5,1)}
 .log2{margin-top:8px;font-size:11px;line-height:1.5;color:var(--ink2)}.log2 b{color:var(--ink);font-weight:600}
 .log2 .row b,.log2 .row span:last-child{font-variant-numeric:tabular-nums}
 .log2 h3{font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin:8px 0 2px;color:var(--ink2);font-weight:600}
@@ -281,7 +280,7 @@ async function load(){const d=await api('/api/snapshot')
   S.service=d.service||{};S.thinks={};(d.thinks||[]).forEach(x=>S.thinks[`${x.ship}:${x.op}`]=x.think);S.models={};(d.models||[]).forEach(x=>S.models[`${x.ship}:${x.op}`]=x.model);S.briefs=d.briefs||{};d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
   if(!$('wd').value)$('wd').value=d.home;S.shells={};(d.shells||[]).forEach(x=>S.shells[`${x.ship}:${x.op}`]=x.shells)
   const k=d.tokens||{};S.tok=k.recent||[];S.total=k.totals||{};S.plan=k.plan||[]
-  paused(d.paused);usage(d.usage);gauges();side();stage()}
+  paused(d.paused);usage(d.usage);S.ready=true;gauges();side();stage()}
 function paused(at){$('paused').hidden=!at;if(at)$('paused').firstChild.textContent=`⏸ Fleet paused since ${new Date(at).toLocaleString([],{dateStyle:'short',timeStyle:'short'})}. Your messages wait until you resume.`}
 function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)return
   const left=t=>{const m=Math.max(0,Math.round((t*1000-Date.now())/60000));return m>=1440?`${Math.floor(m/1440)}d ${Math.floor(m%1440/60)}h`:`${Math.floor(m/60)}h${String(m%60).padStart(2,'0')}`}
@@ -290,12 +289,16 @@ function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)retur
   $('ubars').innerHTML=row('five_hour','5-hour window')+row('seven_day','Week')
   $('uat').textContent=new Date(u.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}
 // ---- Gauges: engine-room dials of the 1940s, brass on grey paint.
-const DIAL={}  // per dial: what its face was drawn for, so that only the needle moves
+// Each dial holds one moving value; needle and figure are both drawn from it, so that they always agree.
+// A travel lasts as long as the refresh interval, plus a hair so that a late timer leaves no pause.
+const REFRESH=2000,TRAVEL=REFRESH+50,DIAL={},STILL=matchMedia('(prefers-reduced-motion: reduce)')
+let frame=0
 const human=n=>n>=1e6?(n/1e6).toFixed(n>=1e7?0:1)+'M':n>=1e3?(n/1e3).toFixed(n>=1e4?0:1)+'k':String(Math.round(n))
-function dial(id,{max,value,label,unit,read,red,big}){
+function dial(id,{max,value,label,unit,fmt,red,big},mode){
   const svg=$(id),A=f=>-130+260*f,pt=(f,r)=>{const a=(A(f)-90)*Math.PI/180;return[100+r*Math.cos(a),100+r*Math.sin(a)].map(v=>v.toFixed(1))},
     arc=(a,b,r)=>`M${pt(a,r)} A${r} ${r} 0 ${(b-a)*260>180?1:0} 1 ${pt(b,r)}`,face=`${max}|${label}`
-  if(DIAL[id]!==face){DIAL[id]=face
+  let d=DIAL[id]
+  if(d?.face!==face){d=DIAL[id]={face,max,fmt,to:null}
     const major=big?5:2,ticks=[];for(let i=0;i<=major*5;i++){const f=i/(major*5),m=i%5===0;ticks.push(`<path d="M${pt(f,79)} L${pt(f,m?66:72)}" stroke="#efe6cf" stroke-width="${m?3:1.2}"/>`)
       if(m)ticks.push(`<text x="${pt(f,big?53:50)[0]}" y="${+pt(f,big?53:50)[1]+(big?5:7)}" font-size="${big?14:20}">${human(max*f).replace('.0','')}</text>`)}
     svg.setAttribute('viewBox',big?'0 0 200 200':'0 0 200 248');svg.setAttribute('role','img')
@@ -309,21 +312,40 @@ function dial(id,{max,value,label,unit,read,red,big}){
       ${big?'':`<rect x="38" y="204" width="124" height="40" rx="5" fill="#14110a" stroke="url(#${id}-b)" stroke-width="4"/>`}
       <text class="rd" x="100" y="${big?146:234}" font-size="${big?20:29}" fill="#ffd98a"></text><text x="100" y="${big?160:168}" font-size="${big?9:13}" letter-spacing="1" opacity=".8">${unit}</text></g>
       <g class="needle" style="transform-origin:100px 100px"><path d="M97.6 118 L99.2 30 L100.8 30 L102.4 118Z" fill="#f6efdc"/><circle cx="100" cy="120" r="5" fill="#f6efdc"/></g>
-      <circle cx="100" cy="100" r="8" fill="url(#${id}-b)" stroke="#2a1f0a"/><path d="M34 74 A72 72 0 0 1 128 32 A100 100 0 0 0 34 74Z" fill="#fff" opacity=".07"/>`}
-  const known=value!=null
-  svg.setAttribute('aria-label',`${label}: ${known?read:'unknown'}`)
-  svg.querySelector('.needle').style.transform=`rotate(${A(known?Math.min(1.02,Math.max(0,value/max)):0)}deg)`
-  svg.querySelector('.rd').textContent=known?read:'–'}
+      <circle cx="100" cy="100" r="8" fill="url(#${id}-b)" stroke="#2a1f0a"/><path d="M34 74 A72 72 0 0 1 128 32 A100 100 0 0 0 34 74Z" fill="#fff" opacity=".07"/>`
+    d.needle=svg.querySelector('.needle');d.rd=svg.querySelector('.rd')}
+  // A new target is taken at the regular refresh only: retargeting on every event would keep stretching the travel.
+  // A value not yet known, or a panel just shown, appears at once.
+  const known=value!=null,snap=mode==='snap'||!known||d.to==null
+  if(!snap&&mode!=='tick')return
+  const aria=`${label}: ${known?fmt(value):'unknown'}`
+  if(d.aria!==aria)svg.setAttribute('aria-label',d.aria=aria)
+  if(snap||STILL.matches){d.to=known?value:null;d.moving=false;return paint(d,d.to)}
+  if(value===d.to)return
+  d.from=d.v;d.to=value;d.t0=performance.now();d.moving=true
+  frame||=requestAnimationFrame(move)}
+function paint(d,v){d.v=v
+  const rot=`rotate(${(-130+260*(v==null?0:Math.min(1.02,Math.max(0,v/d.max)))).toFixed(2)}deg)`,txt=v==null?'–':d.fmt(v)
+  if(d.rot!==rot)d.needle.style.transform=d.rot=rot
+  if(d.txt!==txt)d.rd.textContent=d.txt=txt}
+function move(now){frame=0
+  for(const d of Object.values(DIAL))if(d.moving){const p=Math.min(1,Math.max(0,(now-d.t0)/TRAVEL))
+    paint(d,p<1?d.from+(d.to-d.from)*p:d.to);d.moving=p<1
+    if(d.moving)frame||=requestAnimationFrame(move)}}
+// Stops every travel where it is going.
+function settle(){cancelAnimationFrame(frame);frame=0
+  for(const d of Object.values(DIAL))if(d.moving){d.moving=false;paint(d,d.to)}}
+STILL.addEventListener('change',()=>{if(STILL.matches)settle()})
 const sum=n=>n[0]+n[1]+n[2]+n[3]
 // Fixed scales: the same angle always means the same speed. Beyond the end, the needle stays there and the figure goes on.
-function gauges(){
+function gauges(mode){
   if(!$('usage').classList.contains('open'))return
   const now=Date.now(),hour=S.tok=(S.tok||[]).filter(x=>x.at>now-36e5),last=hour.filter(x=>x.at>now-6e4),add=(l,f)=>l.reduce((a,x)=>a+f(x.n),0)
   const all=add(last,sum),out=add(last,n=>n[3])
-  dial('g-rate',{big:1,max:1e6,value:all,label:'TOKENS',unit:'PER MINUTE',read:human(all),red:[.8,1]})
-  dial('g-out',{max:2e4,value:out,label:'WRITTEN',unit:'PER MIN',read:human(out),red:[.8,1]})
+  dial('g-rate',{big:1,max:1e6,value:S.ready?all:null,label:'TOKENS',unit:'PER MINUTE',fmt:human,red:[.8,1]},mode)
+  dial('g-out',{max:2e4,value:S.ready?out:null,label:'WRITTEN',unit:'PER MIN',fmt:human,red:[.8,1]},mode)
   const w=S.usage?.info?.unifiedWindows?.five_hour,left=w?Math.max(0,w.resetsAt*1000<now?100:100-w.utilization*100):null
-  dial('g-fuel',{max:100,value:left,label:'FUEL',unit:'5 H WINDOW',read:left==null?'':Math.round(left)+'%',red:[0,.2]})
+  dial('g-fuel',{max:100,value:left,label:'FUEL',unit:'5 H WINDOW',fmt:v=>Math.round(v)+'%',red:[0,.2]},mode)
   // Pace: how fast the 5-hour window fills, over the last half hour at most.
   let pace='not enough readings yet'
   const pl=(S.plan||[]).filter(x=>x[0]>now-18e5&&w&&Math.abs(x[1]-w.resetsAt)<60)
@@ -336,7 +358,8 @@ function gauges(){
   $('ulog').innerHTML=`<div>Pace: ${pace}</div><h3>Last hour, by ship</h3>`
     +(rows.map(([id,n])=>{const s=ship(id);return row(`<b>${s?esc(s.name):'One-shot officers'}</b>`,human(n))+`<div class="bar"><b style="width:${Math.max(2,100*n/top)}%;background:${s?.color||'#9aa'}"></b></div>`}).join('')||'No tokens spent yet.')
     +`<h3>Since the start</h3>`+row('Total',`<b>${human(T)}</b>`)+row('Read again from cache',human(tot[2]))+row('New input',human(tot[0]+tot[1]))+row('Written',human(tot[3]))}
-setInterval(()=>{if(!document.hidden)gauges()},2000)
+setInterval(()=>{if(!document.hidden)gauges('tick')},REFRESH)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)settle();else gauges('snap')})
 function saveUnread(){badge();try{localStorage.setItem('admiralty-unread',JSON.stringify([...S.unread]));localStorage.setItem('admiralty-pings',JSON.stringify(S.pings))}catch(e){}}
 // Unread channels: a white dot, or a red badge with the number of messages that call the Admiral.
 const pill=(ids,css='')=>{ids=ids.filter(i=>S.unread.has(i));if(!ids.length)return ''
@@ -605,7 +628,7 @@ document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if
 async function open(id){S.cur=id;S.pins=[];S.pinned=new Set();pinUI();document.body.classList.remove('nav');if(S.board)board(true);S.pendingDm=null;S.unread.delete(id);delete S.pings[id];saveUnread();const o=op();$('title').innerHTML=o.kind==='dm'?'Direct line — '+esc(ship(o.flagship).name):ANCHOR+esc(o.name)
   S.msgs=await api(`/api/operations/${id}/messages`);relog();loadPins(true);refresh();$('log').scrollTop=1e9}
 $('uref').onclick=e=>{e.stopPropagation();$('uat').textContent='…';api('/api/usage/refresh',{})}
-function fold(open){$('usage').classList.toggle('open',open);$('utog').setAttribute('aria-expanded',open);try{localStorage.setItem('admiralty-gauges',open?1:'')}catch(e){};gauges()}
+function fold(open){$('usage').classList.toggle('open',open);$('utog').setAttribute('aria-expanded',open);try{localStorage.setItem('admiralty-gauges',open?1:'')}catch(e){};if(open)gauges('snap');else settle()}
 const toggle=()=>fold(!$('usage').classList.contains('open'))
 $('utog').onclick=$('ubars').onclick=toggle
 $('utog').onkeydown=e=>{if(e.target===$('utog')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggle()}}
