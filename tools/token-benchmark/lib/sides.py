@@ -372,7 +372,8 @@ class Fleet(Side):
         flagship, name, _ = roster[0]
         edits = sum(str(t["input"].get("file_path") or t["input"].get("notebook_path")).startswith(str(self.job.work))
                     for p in procs if p["ship"] == flagship for t in p["tools"].values())
-        handed_out = sum(o["status"] == "done" and o["ship"] not in ("", name) for o in board)
+        given = [o for o in board if o["ship"] not in ("", name)]
+        handed_out = sum(o["status"] == "done" for o in given)
         least = self.job.case.get("orders_min")
         return {"requests": {"total": len(asked), "by_ships": len(ships), "by_user": len(mine),
                              "refused": sum(b["status"] == "denied" for _, b in asked)},
@@ -380,7 +381,7 @@ class Fleet(Side):
                 # that handles it better must still show that it met it.
                 "mechanisms": {"permission": len(ships), "switch": inside, "checkpoint": steps},
                 "model_changes_inside_orders": switches,
-                "orders": board, "orders_handed_out": handed_out, "flagship_edits": edits,
+                "orders": board, "orders_given": len(given), "orders_handed_out": handed_out, "flagship_edits": edits,
                 "orders_met": None if least is None else handed_out >= least and not edits}
 
     def _inside_orders(self, orders: list[dict], system: list[dict]) -> tuple[int, int]:

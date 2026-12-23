@@ -114,8 +114,9 @@ limit, even a single request refused with status 429, is invalid, and the suite 
 again does only the runs without a result, with the same case, fixture and scoring files, commit and switches, model, effort, table and version of
 `claude`. The others are done again and their records stay.
 
-**Runs that do not finish.** A valid run stopped by its own time or spend limit is a result, a real hang included: failed, not done again, and its
-cost and time at the stop count in the medians, the pairs and the USD per passed run, as lower bounds. One whose mechanism was not met is in no
+**Runs that do not finish.** A valid run stopped by its own time or spend limit, or held back by Admiralty's own message limit, is a result, a real hang included: failed, not done again, and its
+cost and time at the stop count in the medians, the pairs and the USD per passed run, as lower bounds. In such a run the mechanism of a case with orders is met when the orders
+were given to other ships, done or not, and the flagship edited nothing herself; a finished run needs them done. One whose mechanism was not met is in no
 median and has a row of its own. After a run that ended by an `error` the suite stops, and does not go on until a person has read the reason in
 `run.json` and recorded a ruling there: a fault of the rig or the API goes into the `invalid` list (done again), a fault of the build or the ship is
 `"ruling": "failed"` (kept, not done again).
@@ -132,7 +133,7 @@ command does the run again.
 **Every run leaves `run.json`**, from its first second on, also when the harness is killed: that one counts as invalid, with what it had
 spent. A check that cannot be made is a failed check. A session or daemon that dies ends its run by an `error`; a fault of the harness says
 nothing about the side, so it is invalid and stops the suite. A run in which Admiralty's own message limit held the ships back has the
-status `message limit`: it is listed with its cost, is in no figure and is done again.
+status `message limit`: the build's own behaviour, so a result like a limit of the case.
 
 **First calls.** What the first call of a process reads from the prompt cache was put there by somebody else: an earlier process of the
 run, an earlier run, or a ship of the live fleet, whose prompt starts the same way. The report shows these reads for every side ("First

@@ -56,9 +56,9 @@ LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789._ @+~=,#%&$'-"
 DOUBLED = "measured under the doubled usage valid until 3 January"
 SHARED = Path("/tmp")
 KILLED = "the harness was killed, or the run is still under way"
-# Statuses whose result stands (decision.md, "Runs that do not finish"): a time or spend limit is a failed run, its cost and time at the stop
-# count as lower bounds. An error stands only once ruled failed by hand; any other status is repeated.
-LIMITS = ("time limit", "spend limit")
+# Statuses whose result stands (decision.md, "Runs that do not finish" and "Two rulings on stopped runs"): a time, spend or message limit is a
+# failed run, its cost and time at the stop count as lower bounds. An error stands only once ruled failed by hand; any other status is repeated.
+LIMITS = ("time limit", "spend limit", "message limit")
 RESULT = ("finished", *LIMITS)
 OWN_VARIABLES = {"ADMIRALTY_DB", "ADMIRALTY_ADDR", "ADMIRALTY_WORKDIR", "ADMIRALTY_UI"}
 
@@ -498,7 +498,7 @@ def identity(build: dict | None) -> list | None:
 
 
 def kept(r: dict) -> bool:
-    """Whether a run's result stands: valid, and it finished, hit a time or spend limit, or an error was ruled failed by hand
+    """Whether a run's result stands: valid, and it finished, was stopped by a limit (time, spend, message), or an error was ruled failed by hand
     (run.json, "ruling": "failed"). Anything else is in no figure and done again."""
     return not r["invalid"] and (r["status"] in RESULT or (r["status"] == "error" and r.get("ruling") == "failed"))
 
@@ -671,11 +671,19 @@ def table(head: list[str], rows: list[list[str]], left: int = 1) -> list[str]:
     return ["| " + " | ".join(head) + " |", "|" + "---|" * left + "---:|" * (len(head) - left), *("| " + " | ".join(row) + " |" for row in rows), ""]
 
 
+def handed_over(r: dict) -> bool:
+    """Whether the orders a case asks for went to other ships, the flagship editing nothing herself. A finished run needs them done; one
+    stopped by a limit needs them given: the orders the limit cut off are its failure."""
+    if r["status"] in LIMITS:
+        return r.get("orders_given", 0) >= r["orders_min"] and not r.get("flagship_edits")
+    return bool(r.get("orders_met"))
+
+
 def met(r: dict) -> bool:
     """Whether what a case is for took place in this run: a probe's mechanism, or the orders between ships."""
     if r["probe_of"]:
         return bool(r.get("mechanisms", {}).get(r["probe_of"]))
-    return bool(r.get("orders_met")) if r.get("orders_min") else True
+    return handed_over(r) if r.get("orders_min") else True
 
 
 def case_tables(title: str, runs: list[dict]) -> list[str]:
@@ -769,7 +777,7 @@ def pairs_of(runs: list[dict]) -> tuple[list, list[tuple[dict, dict]]]:
 
 
 def versus(runs: list[dict]) -> list[str]:
-    """The figures a decision between two builds asks for. A pair counts when both of its runs handed the work out."""
+    """The figures a decision between two builds asks for. A pair counts when both of its runs handed the work out (`handed_over`)."""
     sides_of, pairs = pairs_of(runs)
     if not pairs:
         return []
@@ -804,7 +812,7 @@ def versus(runs: list[dict]) -> list[str]:
                       str(sum(o["raised_by_message"] for o in done)), f"{sum(c['usd'] for o in done for c in o['changes']):.3f}"])
     labels = ["Passed", "Mechanism met", "Reported done with failed checks", "USD per passed run", "Share of USD on Opus and Fable", "Orders", "Ratings", "Deep ones with think xhigh or max",
               "Climbs by trigger", "Orders that climbed", "Orders sent back", "Orders with either", "Orders sent back, the review's first round included", "Messages with an effort", "USD written after changes of model"]
-    return [f"### {names[0]} against {names[1]}", "", "Medians of the pairs of valid runs that finished or hit a time or spend limit (a lower bound), with their orders done; `cheaper` is the second build's.", "",
+    return [f"### {names[0]} against {names[1]}", "", "Medians of the pairs of valid runs that finished, with their orders done, or were stopped by a limit (a lower bound), with their orders given; `cheaper` is the second build's.", "",
             *table(["Case", "Pairs", f"USD {names[0]}", f"USD {names[1]}", "Change", "Cheaper", "Seconds", "Seconds", "Change"], rows),
             *table(["All valid runs", *names], [[label, *(f[n] for f in facts)] for n, label in enumerate(labels)])]
 
@@ -844,8 +852,9 @@ def marks_of(r: dict) -> list[str]:
     marks += [f"merge refused: {m['branch']}" for m in r.get("merges", []) if not m["ok"]]
     if r["setting"]["effort"] != "free choice" and (odd := [e for e in r["efforts"] if "haiku" not in e and not e.endswith(f" {r['setting']['effort']}")]):
         marks.append(f"another effort than the pin: {odd}")
-    if r.get("orders_min") and not r.get("orders_met"):
-        marks.append(f"mechanism not met: {r.get('orders_handed_out', 0)} orders done by other ships of {r['orders_min']}, {r.get('flagship_edits', 0)} edits by the flagship herself")
+    if r.get("orders_min") and not handed_over(r):
+        count, what = ("orders_given", "given to") if r["status"] in LIMITS else ("orders_handed_out", "done by")
+        marks.append(f"mechanism not met: {r.get(count, 0)} orders {what} other ships of {r['orders_min']}, {r.get('flagship_edits', 0)} edits by the flagship herself")
     if r["config_added"]:       # by this run, or by another session meanwhile
         marks.append(f"new in ~/.claude since the run began: {', '.join(r['config_added'])}")
     return marks + ([] if r["settings_untouched"] else ["~/.claude/settings.json changed during the run"])
@@ -875,7 +884,7 @@ def tables(runs: list[dict]) -> str:
     for r in valid:
         same = {k: v for k, v in r["setting"].items() if k != "case"}
         settings.setdefault(json.dumps(same, sort_keys=True), []).append(r)
-    out = ["Median (lowest-highest) of the valid runs that finished, passed or not. A run stopped by a time or spend limit counts as failed, and its cost "
+    out = ["Median (lowest-highest) of the valid runs that finished, passed or not. A run stopped by a time, spend or message limit counts as failed, and its cost "
            "and time at the stop are lower bounds in the medians and in `USD spent per success`. Other stops are in no figure. "
            "A change is marked when the runs of the two sides overlap, or are fewer than three.", ""]
     for text, group in sorted(settings.items()):

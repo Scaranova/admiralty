@@ -194,6 +194,8 @@ def battleship(text):
     if "Order " in text and "Report:" not in text:
         order = State.order = int(text.rsplit("Order ", 1)[1].split()[0])
         say("On it.")
+        if PLAN["behaviour"] == "cut":      # her order is still open when the time runs out
+            time.sleep(600)
         if PLAN["behaviour"] == "wedge":
             time.sleep(3)       # the flagship is on her compaction by then
             hub("send_message", to="Nagato", text="Still on it.")

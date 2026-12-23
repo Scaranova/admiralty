@@ -82,7 +82,7 @@ PLANS = {
     "Bbranch": ("2", "before", "branch"), "Bstuck": ("2", "before", "stuck", "--minutes", "0.6"), "Bchatter": ("2", "before", "chatter"),
     "Alost": ("1", "plain", "lost"), "Blost": ("1", "before", "lost"), "Adie": ("1", "plain", "die"),
     "Aother": ("1", "plain", "othermodel"), "Bother": ("1", "before", "othermodel"), "Anoprice": ("1", "plain", "noprice"),
-    "Cwedge": ("2", "after", "wedge", "--minutes", "0.3"),
+    "Cwedge": ("2", "after", "wedge", "--minutes", "0.3"), "CcutF3": ("F3", "after", "cut", "--minutes", "0.3"),
 }
 
 
@@ -285,6 +285,11 @@ class Runs(unittest.TestCase):
         self.assertEqual((order["started_on"], list(order["models"])), ("claude-opus-5-6", ["claude-opus-5-6"]))
         self.assertGreater(order["total"]["calls"], 0)
         self.assertLess(order["total"]["usd"], record["total"]["usd"])
+
+    def test_a_run_cut_before_its_order_was_done_has_still_handed_it_out(self):
+        record, _ = self.run_of("CcutF3")
+        self.assertEqual((record["status"], record["invalid"]), ("time limit", []), record["reason"])
+        self.assertEqual((record.get("orders_given"), record["orders_handed_out"], record["orders_met"], tb.met(record)), (1, 0, False, True))
 
     def test_a_plain_session_gets_the_work_without_the_orders(self):
         record, folder = self.good("AF3")
@@ -499,7 +504,7 @@ class Tables(unittest.TestCase):
         order = {"id": 1, "ship": "Mutsu", "own": "sonnet", "author": "Nagato", "status": "done", "effort": "deep", "think": "high", "seconds": 50.0, "started_on": "", "total": tokens(usd),
                  "models": models, "efforts": ["claude-opus-5-6 high"], "changes": [] if side == "after" else [change], "escalations": 0, "raised_by_message": 0, "sent_back": 0,
                  "climbs": [] if side == "after" else [{"from": "sonnet", "to": "opus", "trigger": "escalate"}]}
-        return self.record(side, usd, id=f"{number}-{side}", case="F3-bug", series="flex", orders_min=1, orders_met=True, orders=[order], models=models, score=[8, 8],
+        return self.record(side, usd, id=f"{number}-{side}", case="F3-bug", series="flex", orders_min=1, orders_met=True, orders_given=1, flagship_edits=0, orders=[order], models=models, score=[8, 8],
                            fleet={"Nagato": "opus", "Mutsu": "sonnet"}, **more)
 
     def campaign(self):
@@ -525,19 +530,39 @@ class Tables(unittest.TestCase):
         text = tb.tables([*self.campaign(), self.ordered("after", 2.0, 4), stopped])
         self.assertIn("| sum of the medians | 4 |", text)
         self.assertIn("lower bound", text)
-        text = tb.tables([*self.campaign(), self.ordered("after", 2.0, 4), stopped | {"orders_met": False}])
+        text = tb.tables([*self.campaign(), self.ordered("after", 2.0, 4), stopped | {"orders_met": False, "orders_given": 0}])
         self.assertIn("| sum of the medians | 3 |", text)
         self.assertRegex(text, r"\(in no median\) \| [^\n]*1 \|")
 
     def test_a_run_without_a_result_is_listed_and_shifts_no_pair(self):
         # First of its side by name, so it would take the place of the first run in the pairs.
-        lost = [self.ordered("after", usd, number, status=status, passed=False, reason="why") for usd, number, status in ((9.0, 0, "message limit"), (8.0, 4, "error"))]
+        lost = [self.ordered("after", usd, number, status=status, passed=False, reason="why") for usd, number, status in ((9.0, 0, "error"), (8.0, 4, "error"))]
         text = tb.tables([*self.campaign(), *lost])
         self.assertIn("| sum of the medians | 3 | 2.100 | 1.200 | -42.9 % |", text)
         self.assertIn("| Passed | 3/3 | 3/3 |", text)
         self.assertIn("| USD per passed run | 2.100 | 1.500 |", text)
-        self.assertIn("`0-after` (9.000 USD): message limit: why", text)
+        self.assertIn("`0-after` (9.000 USD): error: why", text)
         self.assertIn("`4-after` (8.000 USD): error: why", text)
+
+    def test_a_run_stopped_by_the_message_limit_is_a_lower_bound_in_the_pairs(self):
+        held = self.ordered("poc", 5.0, 4) | {"status": "message limit", "passed": False, "reason": "held back"}
+        text = tb.tables([*self.campaign(), self.ordered("after", 2.0, 4), held])
+        self.assertIn("| sum of the medians | 4 |", text)
+        self.assertIn("| Passed | 4/4 | 3/4 |", text)
+        self.assertNotIn("Runs without a result", text)
+
+    def test_a_run_stopped_by_a_limit_counts_with_its_orders_given_done_or_not(self):
+        for status in ("time limit", "spend limit", "message limit"):
+            for more, pairs in (({}, 4), ({"orders_given": 0}, 3), ({"flagship_edits": 1}, 3)):
+                stopped = self.ordered("poc", 5.0, 4) | {"status": status, "passed": False, "reason": "why", "orders_met": False} | more
+                text = tb.tables([*self.campaign(), self.ordered("after", 2.0, 4), stopped])
+                self.assertIn(f"| sum of the medians | {pairs} |", text, (status, more))
+                self.assertIn("| Passed | 4/4 | 3/4 |", text)         # failed either way
+                self.assertEqual("(in no median)" in text, pairs == 3, (status, more))
+                self.assertEqual("mechanism not met" in text, pairs == 3, (status, more))
+        # A finished run keeps the rule of the orders done.
+        text = tb.tables([*self.campaign(), self.ordered("after", 2.0, 4), self.ordered("poc", 5.0, 4) | {"orders_met": False}])
+        self.assertIn("| sum of the medians | 3 |", text)
 
     def test_runs_of_ships_with_other_models_are_not_compared(self):
         self.assertNotIn("are not compared", tb.tables(self.campaign()))
@@ -927,10 +952,14 @@ class Results(unittest.TestCase):
         plan = [{"case": {"name": "1"}, "side": "plain", "setting": self.SETTING, "identity": None}]
         for run, left in ((self.made("time limit"), 0), (self.made("spend limit"), 0), (self.made("finished"), 0),
                           (self.made("rate limit", ["cut by a limit of the account: x"]), 1), (self.made("interrupted", ["stopped by hand"]), 1),
-                          (self.made("invalid", ["a model outside the plan: y"]), 1), (self.made("message limit"), 1),
+                          (self.made("invalid", ["a model outside the plan: y"]), 1),
                           (self.made("error"), 1), (self.made("error", ruling="failed"), 0),
                           (self.made("error", ["the harness failed: z"], ruling="failed"), 1)):
             self.assertEqual(len(tb.remaining(plan, [run])), left, run["status"])
+
+    def test_a_run_stopped_by_the_message_limit_stands(self):
+        plan = [{"case": {"name": "1"}, "side": "plain", "setting": self.SETTING, "identity": None}]
+        self.assertEqual(tb.remaining(plan, [self.made("message limit")]), [])
 
     def test_an_error_waits_for_a_ruling_and_the_suite_does_not_go_on(self):
         root = Path(tempfile.mkdtemp(prefix="tb-test-", dir="/var/tmp"))
