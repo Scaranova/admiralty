@@ -1,7 +1,7 @@
 """The daemon as a whole, against a stand-in for Claude Code (./claude): no model is called, no token spent.
 Each test has its own daemon, HOME, database, repository and free port; they run side by side.
 Usage: cargo build && python3 tools/fleet-test/run.py [test names]"""
-import concurrent.futures, http.client, json, os, shutil, socket, sqlite3, subprocess, sys, tempfile, time, traceback
+import concurrent.futures, http.client, json, os, shutil, socket, sqlite3, subprocess, sys, tempfile, threading, time, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.environ.get("ADMIRALTY_BIN") or os.path.join(HERE, "../../target/debug/admiralty")
@@ -21,7 +21,9 @@ class Fleet:
             s.bind(("127.0.0.1", 0))
             self.addr = "127.0.0.1:%d" % s.getsockname()[1]
         self.env = {"PATH": f"{self.dir}/bin:/usr/bin:/bin", "HOME": self.dir, "ADMIRALTY_ADDR": self.addr, "ADMIRALTY_DB": self.db,
-                    "ADMIRALTY_WORKDIR": self.repo, "FAKE_LOG": self.log, **env}
+                    "ADMIRALTY_WORKDIR": self.repo, "FAKE_LOG": self.log,
+                    # Not the desktop's: it would show every notification of every test.
+                    "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.dir}/bus", **env}
         self.start()
         self.id = {s["name"]: s["id"] for s in self.api("snapshot")["ships"]}
         self.op = self.api("operations", {"text": "hello", "workdir": self.repo})["id"]
@@ -290,6 +292,21 @@ RM = {"tool_name": "Bash", "input": {"command": "rm x"}}
 ON = {"ADMIRALTY_ONE_CALL_VERDICT": "1"}
 
 
+def a_message_at_the_end_of_a_turn_keeps_its_marks(f):
+    """The end of a flagship's turn notifies the desktop, here one that takes its time."""
+    desktop = socket.socket(socket.AF_UNIX)
+    desktop.bind(f"{f.dir}/bus")
+    desktop.listen(9)
+    threading.Thread(target=lambda: [(time.sleep(1), desktop.accept()[0].close()) for _ in range(9)], daemon=True).start()
+    n = len(f.got("Nagato"))
+    f.order("@Nagato go")
+    f.until(lambda: len(f.got("Nagato")) > n)
+    time.sleep(0.3)
+    f.order("@Mutsu go", ["approve", RM])
+    f.until(lambda: f.entries("Mutsu", "answer"))
+    assert f.entries("Mutsu", "answer")[-1]["allow"] is True and not [t for t in f.got("Nagato") if "Still waiting" in t], f.got("Nagato")
+
+
 def pending(f):
     """The number of the request that waits, once there is one."""
     f.until(lambda: f.api("snapshot"))
@@ -418,6 +435,7 @@ TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE
          (model_is_kept, ALL), (steps_are_reviewed_once, {**ALL, "FAKE_OFFICER_S": "2"}), (spending_is_recorded, ALL),
          (compaction_as_shipped, {}), (compaction_waits_for_the_end_of_an_order, {"ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
          (a_text_verdict_grants, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}),
+         (a_message_at_the_end_of_a_turn_keeps_its_marks, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}),
          (a_loose_verdict_does_not, {**ON, "FAKE_VERDICTS": '["I would GRANT {id}", "REFUSE {id}: no need"]'}),
          (a_reminder_after_a_compaction_repeats_the_request, {**ON, "FAKE_JUDGE_CONTEXT": "50000", "FAKE_VERDICTS": '["hm", "REFUSE {id}: no need"]'}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
@@ -442,7 +460,7 @@ def run(test, env):
 
 if __name__ == "__main__":
     chosen = [t for t in TESTS if not sys.argv[1:] or t[0].__name__ in sys.argv[1:]]
-    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max(4, (os.cpu_count() or 4) // 2)) as pool:
         results = list(pool.map(lambda t: run(*t), chosen))
     for name, why in results:
         print("ok  " if why is None else "FAIL", name, why or "")

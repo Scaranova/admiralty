@@ -127,8 +127,17 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
     let reply_to = reply_target(from, text);
     let (urgent, text) = match breaks_in(from, text) { Some(t) => (true, t), None => (false, text) };
     let line = format!("[{from}] {text}");
-    if !urgent && app.busy.lock().unwrap().contains(&(ship.id, op)) {
-        let n = { let mut i = app.inbox.lock().unwrap(); let v = i.entry((ship.id, op)).or_default(); v.push((reply_to.to_string(), line.clone())); v.len() };
+    let waiting = {
+        // Held while the message is put down: flush takes both together, so none is left behind.
+        let busy = app.busy.lock().unwrap();
+        (!urgent && busy.contains(&(ship.id, op))).then(|| {
+            let mut i = app.inbox.lock().unwrap();
+            let v = i.entry((ship.id, op)).or_default();
+            v.push((reply_to.to_string(), line.clone()));
+            v.len()
+        })
+    };
+    if let Some(n) = waiting {
         if from == "Admiral" && n == 1 {
             app.post_by(op, ship.id, &format!("📥 @{} is mid-task: she gets this when her turn ends (start with ! to break in).", ship.name)).await;
         }
@@ -184,10 +193,14 @@ then handle EVERY other one, in order, and say what you did for each:", mail.len
     format!("{head}\n\n{}", lines.collect::<Vec<_>>().join("\n\n"))
 }
 
-/// Her turn is over: what reached her meanwhile is handed over.
+/// Her turn is over, and all that its end brings is done: she is free, and what reached her meanwhile is handed over.
 fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
-        let mail = app.inbox.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
+        let mail = {
+            let mut busy = app.busy.lock().unwrap();
+            busy.remove(&(ship.id, op));
+            app.inbox.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default()
+        };
         if mail.is_empty() { return; }
         let mut to: Vec<String> = vec![];
         for (r, _) in &mail { if !r.is_empty() && !to.contains(r) { to.push(r.clone()); } }
@@ -428,11 +441,12 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
         let _ = child.wait().await;
         reader_app.procs.lock().await.remove(&(ship.id, op));
         reader_app.own_answers.lock().unwrap().remove(&(ship.id, op));
-        reader_app.busy.lock().unwrap().remove(&(ship.id, op));
         // Gone mid-turn: a pause repeats her orders when she wakes (the waiting ones are among them); otherwise
         // what waited is handed to a fresh process now.
-        if reader_app.paused_at().is_some() { reader_app.inbox.lock().unwrap().remove(&(ship.id, op)); }
-        else { flush(reader_app.clone(), ship.clone(), op).await; }
+        if reader_app.paused_at().is_some() {
+            reader_app.busy.lock().unwrap().remove(&(ship.id, op));
+            reader_app.inbox.lock().unwrap().remove(&(ship.id, op));
+        } else { flush(reader_app.clone(), ship.clone(), op).await; }
         reader_app.pids.lock().unwrap().remove(&(ship.id, op));
         reader_app.set_followed((ship.id, op), vec![]);
         reader_app.state(ship.id, op, "docked", "");
@@ -500,8 +514,13 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
         }
         Some("result") => {
+            // What belongs to this turn is taken before anything that takes time. She counts as busy until flush: a message
+            // that arrives meanwhile waits for it, instead of having its own marks used up here.
             app.orders.lock().unwrap().remove(&(ship.id, op));
-            app.busy.lock().unwrap().remove(&(ship.id, op));
+            let quiet = app.unreported.lock().unwrap().remove(&(ship.id, op));
+            let froms = if quiet { String::new() } else { app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default() };
+            let (text, sent) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
+            let judged = app.to_judge.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
             app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));
             // Her turn is over, but she still awaits an answer.
             if app.asked.lock().unwrap().contains(&(ship.id, op)) { app.state(ship.id, op, "waiting", "question to the Admiral"); }
@@ -510,9 +529,6 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
             // A ship ordered by another ship reports back on her own: her last words of the
             // turn go to whoever gave the order, unless she already wrote to her.
-            let quiet = app.unreported.lock().unwrap().remove(&(ship.id, op));
-            let froms = if quiet { String::new() } else { app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default() };
-            let (text, sent) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
             // Several senders when she answered a batch: each ship among them gets the report.
             for from in froms.split(',').filter(|f| !f.is_empty()) {
             if from != "Admiral" && !text.is_empty() && !sent.contains(from) {
@@ -531,7 +547,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 app.post(op, "system", "text", &format!("{} reports damage: {e}", ship.name)).await;
                 crate::notify(&format!("{} damaged", ship.name), e);
             }
-            if let Some(again) = crate::fleet::unanswered(app, ship, op).await {
+            if let Some(again) = crate::fleet::unanswered(app, ship, op, &judged).await {
                 // First in her mail; asked again once only.
                 app.inbox.lock().unwrap().entry((ship.id, op)).or_default().insert(0, (String::new(), again));
             }

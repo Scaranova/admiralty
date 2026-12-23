@@ -613,9 +613,8 @@ pub async fn text_verdicts(app: &App, me: &crate::db::Ship, op: i64, text: &str)
     }
 }
 
-/// Her turn is over: what she was asked and left unanswered is asked once more, in full if she was compacted since.
-pub async fn unanswered(app: &App, me: &crate::db::Ship, op: i64) -> Option<String> {
-    let asked = app.to_judge.lock().unwrap().remove(&(me.id, op))?;
+/// Her turn is over: what she was `asked` in it and left unanswered is asked once more, in full if she was compacted since.
+pub async fn unanswered(app: &App, me: &crate::db::Ship, op: i64, asked: &[crate::verdict::Asked]) -> Option<String> {
     let pending = app.pending.lock().await;
     let compacted = app.compacted.lock().unwrap().contains(&(me.id, op));
     let left: Vec<_> = asked.iter().filter(|a| !a.again).filter_map(|a| pending.get(&a.id).map(|p| (a.id, p)))
