@@ -342,6 +342,8 @@ const sum=n=>n[0]+n[1]+n[2]+n[3]
 // Fixed scales: the same angle always means the same speed. Beyond the end, the needle stays there and the figure goes on.
 function gauges(mode){
   if(!$('usage').classList.contains('open'))return
+  // On a phone the gauges sit in the drawer, off screen until it opens: nothing to move there; they are drawn when it opens.
+  if(matchMedia('(max-width:760px)').matches&&!document.body.classList.contains('nav')){settle();return}
   const now=Date.now(),hour=S.tok=(S.tok||[]).filter(x=>x.at>now-36e5),last=hour.filter(x=>x.at>now-6e4),add=(l,f)=>l.reduce((a,x)=>a+f(x.n),0)
   const all=add(last,sum),out=add(last,n=>n[3])
   dial('g-rate',{big:1,max:3e6,value:S.ready?all:null,label:'TOKENS',unit:'PER MINUTE',fmt:human,red:[.8,1]},mode)
@@ -455,7 +457,7 @@ async function board(fetchIt){if(!S.board||!S.cur)return;if(fetchIt)S.tasks=awai
   done.ondragover=e=>{e.preventDefault();done.classList.add('over')};done.ondragleave=()=>done.classList.remove('over')
   done.ondrop=e=>{e.preventDefault();done.classList.remove('over');const id=e.dataTransfer.getData('text/plain');if(id)api(`/api/operations/${S.cur}/tasks/${id}`,{done:true})}}
 $('boardbtn').onclick=()=>{S.board=!S.board;$('board').hidden=!S.board;$('boardbtn').classList.toggle('on',S.board);board(true)}
-$('menu').onclick=e=>{e.stopPropagation();document.body.classList.toggle('nav')}
+$('menu').onclick=e=>{e.stopPropagation();document.body.classList.toggle('nav');gauges('snap')}
 document.querySelector('main').addEventListener('click',()=>document.body.classList.remove('nav'))
 // Phone and background tab: the title counts what waits, and the Admiral is told when he is called.
 function badge(){const n=S.unread.size;document.title=n?`(${n}) Admiralty`:'Admiralty'}
