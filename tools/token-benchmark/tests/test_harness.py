@@ -544,6 +544,12 @@ class Tables(unittest.TestCase):
         self.assertIn("`0-after` (9.000 USD): error: why", text)
         self.assertIn("`4-after` (8.000 USD): error: why", text)
 
+    def test_the_pairs_themselves_hold_only_runs_with_a_result(self):
+        # tables() drops these before it pairs; blind() pairs every run it reads.
+        lost = self.ordered("after", 9.0, 0, status="error", passed=False, reason="why")
+        _, pairs = tb.pairs_of([lost, *self.campaign()])
+        self.assertEqual([(a["id"], b["id"]) for a, b in pairs], [(f"{n}-after", f"{n}-poc") for n in (1, 2, 3)])
+
     def test_a_run_stopped_by_the_message_limit_is_a_lower_bound_in_the_pairs(self):
         held = self.ordered("poc", 5.0, 4) | {"status": "message limit", "passed": False, "reason": "held back"}
         text = tb.tables([*self.campaign(), self.ordered("after", 2.0, 4), held])
