@@ -159,7 +159,7 @@ Standing orders are markdown files (`commands/`):
 | `/recon <question>` | a side question to a read-only Haiku process; nobody is interrupted |
 | `/council <question>` | two carriers answer separately, the flagship confronts them |
 | `/debrief` | done, decided, left open; stored as the operation's brief |
-| `/finish [what]` | the ships work on to the end without you: they decide themselves, wait out the usage limits, report once; the plan shows in the side panel. It grants nothing by itself: say so in the text if they may push, delete, restart or merge into main |
+| `/night-watch [what]` | the ships work on to the end without you: they decide themselves, wait out the usage limits, report once; the plan shows in the side panel |
 
 Add your own in `~/.config/admiralty/commands/<name>.md` (or `ADMIRALTY_COMMANDS`); the same name replaces a
 built-in one. Header fields: `description`, `usage` (starts with `<` when an argument is required), `to` (flagship, a

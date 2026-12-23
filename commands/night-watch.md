@@ -3,7 +3,7 @@ description: work on to the end without the Admiral: the ships decide themselves
 usage: [what must be finished, or limits of your own]
 to: flagship
 ---
-FINISH WITHOUT ME. $ARGUMENTS
+NIGHT WATCH: finish without me. $ARGUMENTS
 
 The Admiral is away. Carry the work to its end. It covers this operation; on a direct line, every open operation, unless he
 names some above. This order holds until all is finished or he says otherwise.
