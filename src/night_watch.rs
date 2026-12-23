@@ -87,10 +87,13 @@ fn names_admiral(body: &str) -> bool {
 /// operation or in the watch's own), or else the final report once every step is finished. Decided once, when posted.
 pub fn judge(db: &Db, op: i64, from: Option<&Ship>, kind: &str, body: &str) -> anyhow::Result<Option<bool>> {
     let Some(mut plan) = read(db)? else { return Ok(None) };
-    let finished = !plan.steps.is_empty() && plan.steps.iter().all(|s| s.state == "done" || s.state == "left out");
+    let calls_him = kind == "text" && from.is_some_and(|s| s.role == "flagship") && names_admiral(body);
+    // Until the plan is written, the flagship's @Admiral calls him as usual; everything else stays silent.
+    if plan.steps.is_empty() { return Ok(Some(calls_him)) }
+    let finished = plan.steps.iter().all(|s| s.state == "done" || s.state == "left out");
     if finished && plan.final_sent { return Ok(None) }
     let mut calls = false;
-    if kind == "text" && from.is_some_and(|s| s.role == "flagship") && names_admiral(body) {
+    if calls_him {
         if let Some(i) = plan.owed.iter().position(|o| *o == op || op == plan.op) {
             plan.owed.remove(i);
             calls = true;
@@ -270,7 +273,8 @@ mod tests {
         }
         assert_eq!(said(&app, a, me.id, "@Admiral before").await, None, "no night watch: as before");
         begin(&app, me.id, a).await.unwrap();
-        assert_eq!(said(&app, a, me.id, "@Admiral the plan is not written").await, Some(false));
+        assert_eq!(said(&app, a, me.id, "@Admiral the plan is not written").await, Some(true), "no plan yet: as before");
+        assert_eq!(said(&app, a, other.id, "@Admiral from a ship, no plan yet").await, Some(false), "only a flagship calls");
         tool(&app, &me, a, &json!({"steps": [{"text": "one", "operation": "b"}, {"text": "two"}]})).await.unwrap();
         assert_eq!(said(&app, a, other.id, "@Admiral from a ship").await, Some(false), "only a flagship calls");
         assert_eq!(said(&app, a, me.id, "@Admiralty is not him").await, Some(false));
