@@ -521,9 +521,9 @@ def a_run_elsewhere_is_told(f):
     assert r["run"] == 1 and "run 1 in this operation, @Nagato: round 3." in r["elsewhere"], r
     f.order("@Nagato go on")
     f.idle()
-    assert "ELSEWHERE" not in f.got("Nagato")[-1], "her own run was in the answer to declare_run"
+    assert "run 1 in this operation" in f.got("Nagato")[-1], "the answer to declare_run does not count as told"
     t = says("build it")
-    assert t.startswith("[Admiral] (For information, no order to you:") and t.endswith("build it") and "ELSEWHERE IN ADMIRALTY" in t, t
+    assert t.startswith("(For information, no order to you:\nELSEWHERE IN ADMIRALTY") and "\n[Admiral] " in t and t.endswith("build it"), t
     assert "run 1 in #" in t and "round 3. Since " in t and "Disturbed by: builds, tests" in t and "at work" not in t, t
     assert "ELSEWHERE" not in says("again")
     # Whoever joins is told, and all of them again after a compaction or a restart.
@@ -541,12 +541,21 @@ def a_run_elsewhere_is_told(f):
     t = say("go on")
     assert "Other operations at work:\n- #" in t and "(same directory as here): @Mutsu at work" in t and "run 1" not in t, t
     f.idle()
-    assert "Other operations at work: none any more." in says("go on")
+    assert "Other operations at work: none now." in says("go on")
     f.tell("Nagato", "declare_run", {**bench, "what": "round 4", "id": 1})
     assert "run 1 in #" in says("go on") and "round 4" in got("Nagato")[-1]
     assert "round 4" in f.tell("Nagato", "fleet_status", {})["declared_runs"][0]
+    # Told when she gets the message, not when it was written: she is at work, and the run changes meanwhile.
+    f.api(f"operations/{b}/messages", {"text": "@Nagato work\nDO: " + json.dumps([["sleep", 3]])})
+    n = f.until(lambda: any(s["state"] == "thinking" and s["op"] == b for s in f.api("snapshot")["states"]) and len(got("Nagato")))
+    f.api(f"operations/{b}/messages", {"text": "@Nagato next"})
+    f.tell("Nagato", "declare_run", {**bench, "what": "round 5", "id": 1}, idle=False)
+    assert len(got("Nagato")) == n
+    f.until(lambda: len(got("Nagato")) > n)
+    assert "round 5" in got("Nagato")[-1] and got("Nagato")[-1].endswith("next"), got("Nagato")[-1]
+    f.idle()
     f.tell("Nagato", "end_run", {})
-    assert "Declared runs, not to be disturbed: none any more." in says("go on")
+    assert "Declared runs, not to be disturbed: none now." in says("go on")
     assert not f.sql("SELECT * FROM runs")
     f.tell("Nagato", "declare_run", bench)
     assert [len(o.get("declared_runs", [])) for o in f.tell("Nagato", "list_operations", {})["operations"]] == [0, 1]

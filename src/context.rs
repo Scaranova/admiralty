@@ -97,14 +97,25 @@ fn missed<'a>(msgs: &'a [Message], me: i64, seen: i64, asides: &HashSet<i64>, au
         && (m.author != me.to_string() || asides.contains(&m.id))).collect()
 }
 
-/// The context that goes with a message to `to`: the whole situation when she joins, else what she missed; and what is new
-/// in the rest of Admiralty.
+const HEAD: &str = "(For information, no order to you:\n";
+
+/// Context in front of a message. Only its end has a ")" at the end of a line: `without_block` finds it there.
+pub fn block(t: &str) -> String { format!("{HEAD}{})\n", t.replace(")\n", ") \n")) }
+
+/// A message as it was handed over ("[Nagato] …"), without the context in front of it.
+pub fn without_block(line: &str) -> String {
+    match line.split_once(HEAD).filter(|(from, _)| from.is_empty() || from.starts_with('[') && from.ends_with("] ") && !from.contains('\n')) {
+        Some((from, rest)) => format!("{from}{}", rest.split_once(")\n").map_or(rest, |(_, message)| message)),
+        None => line.into(),
+    }
+}
+
+/// The context that goes with a message to `to`: the whole situation when she joins, else what she missed. What is new in the
+/// rest of Admiralty is added when it is handed over (elsewhere.rs).
 pub async fn for_delivery(app: &App, to: &Ship, o: &Operation, joined: bool, from: &str, text: &str) -> anyhow::Result<String> {
     // A report answers her own order and may come often: it stays bare.
     if joined && text.starts_with("Report:") { return Ok(String::new()); }
     let standing = if joined { String::new() } else { situation(app, Some(o)).await? };
-    if !joined { app.told.lock().unwrap().remove(&(to.id, o.id)); }
-    let elsewhere = crate::elsewhere::news(app, to, o, from == "Admiral" && crate::elsewhere::commands(to, o)).await?;
     let asides = app.asides.lock().unwrap().clone();
     let db = app.db.lock().await;
     let (ships, msgs) = (db.ships()?, db.messages(o.id)?);
@@ -119,9 +130,7 @@ pub async fn for_delivery(app: &App, to: &Ship, o: &Operation, joined: bool, fro
     if !tail.is_empty() {
         parts.push(format!("{}\n{}", if joined { "Said in this channel since your last message" } else { "Last messages of the channel" }, tail.join("\n")));
     }
-    // Last, next to the order it is to be compared with.
-    if !elsewhere.is_empty() { parts.push(elsewhere); }
-    Ok(if parts.is_empty() { String::new() } else { format!("(For information, no order to you:\n{})\n", parts.join("\n\n")) })
+    Ok(if parts.is_empty() { String::new() } else { block(&parts.join("\n\n")) })
 }
 
 #[cfg(test)]
@@ -149,6 +158,15 @@ mod tests {
         assert_eq!(ids(missed(&msgs, 2, 0, &HashSet::new(), "1", "do it")), [1]);
         // An order of the board is announced by the system: nothing of its author is hidden.
         assert_eq!(ids(missed(&msgs, 2, 0, &HashSet::new(), "1", "Order 4 for you: x")), [1, 2]);
+    }
+
+    #[test]
+    fn a_message_is_found_behind_its_context() {
+        let context = block("Said (twice)\n[Atago] (ok)\nmore");
+        assert!(context.contains("Said (twice) \n[Atago] (ok) \nmore)\n"));
+        assert_eq!(without_block(&format!("[Nagato] {context}build (all)\nit")), "[Nagato] build (all)\nit");
+        let plain = "[Nagato] tell her:\n(For information, no order to you:\nx)\ny";
+        assert_eq!(without_block(plain), plain);
     }
 
     #[test]

@@ -279,8 +279,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
             let t = crate::models::think_of(&json!({"think": s(&b, "think")})).ok_or_else(|| err("think: low, medium, high, xhigh or max"))?;
             // Another ship's effort is a command: the flagship's or a battleship's.
             let who = if s(&b, "name").is_empty() || s(&b, "name").eq_ignore_ascii_case(&me.name) { me.clone() } else {
-                if !matches!(me.role.as_str(), "flagship" | "battleship" | "escort-lead")
-                    && !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == me.id) {
+                if !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| crate::elsewhere::commands(&me, &o)) {
                     return Ok(Json(json!({"error": "only the flagship and the battleships set another ship's effort"})));
                 }
                 ship_by_name(&app, s(&b, "name")).await.ok_or_else(|| err("no such ship"))?

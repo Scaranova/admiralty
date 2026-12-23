@@ -54,11 +54,12 @@ a web UI, and an optional desktop window.
   that fits best.
 - **Messages during a turn**: what reaches a busy ship waits for the end of her turn, then comes as one message
   asking her to handle each in order (a 📥 line says so). Start an order with `!` to break into her turn instead.
-- **Aware of each other**: with your message, the ship you speak to is told what the other operations are at (ships at
-  work, shells left running), when that changed since she was last told, and she warns you before she starts something
-  that would disturb it. A ship protects a benchmark or another delicate run with `declare_run` (what it is, what
-  disturbs it, how long); every ship then knows, until `end_run` or the end of the operation, also across a restart.
-  `/status` lists the declared runs. It is a warning, not a lock.
+- **Aware of each other**: with your message, a ship who commands (a flagship, a battleship, the escort leader, the
+  ship of a direct line) is told what the other operations are at (ships at work, shells left running), when that
+  changed since she was last told, and she warns you before she starts something that would disturb it. A ship protects
+  a benchmark or another delicate run with `declare_run` (what it is, what disturbs it, how long); every ship then
+  knows, until `end_run` or the end of the operation, also across a restart. `/status` lists the declared runs. It is a
+  warning, not a lock.
 - **Questions that do not block**: a ship who needs a decision of yours says what she recommends and goes on with the
   rest. Without an answer in 15 to 30 minutes (the card shows the time) she decides it herself, by your earlier orders
   and what the operation is for, and reports what she did and how to undo it; a later answer overrides her. Dangerous
