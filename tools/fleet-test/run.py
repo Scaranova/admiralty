@@ -676,6 +676,10 @@ def a_plan_waits_for_his_go(f):
     f.tell("Nagato", "post_tasks", {"tasks": []})
     r = f.tell("Nagato", "ask_admiral", {"question": "Launch it?"}, idle=False)
     assert "counts as must_answer" not in r["note"] and cards(f)[-1]["must_answer"], (r, cards(f))
+    # Nor is a message: she may ask a scout while she revises the plan.
+    f.tell("Nagato", "send_message", {"to": "Atago", "text": "how many rounds were run?"})
+    ask(f, question="And now?")
+    assert cards(f)[-1]["must_answer"], cards(f)
     # Somebody engaged: the plan is under way.
     f.tell("Nagato", "post_task", {"title": "look", "assignee": "Atago"})
     ask(f, question="Which port?")
