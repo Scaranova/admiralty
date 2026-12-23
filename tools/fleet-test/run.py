@@ -116,6 +116,21 @@ def model_is_kept(f):
     assert models()[2:] == ["/model haiku"], models()
 
 
+def a_light_model_does_not_judge(f):
+    """An escort left on Haiku by a light errand reviews and gives verdicts on her own model."""
+    models = lambda s: [t for t in f.got(s) if t.startswith("/model")]
+    f.tell("Nagato", "send_message", {"to": "Atago", "text": "errand", "effort": "light"})
+    f.order("@Atago report")
+    f.idle()
+    assert models("Atago") == [] and f.entries("Atago", "args")[0][f.entries("Atago", "args")[0].index("--model") + 1] == "haiku"
+    f.tell("Nagato", "send_message", {"to": "Atago", "text": "STEP REVIEW of @Mutsu (a..b, in /x)"})
+    assert len(models("Atago")) == 1 and "haiku" not in models("Atago")[0], models("Atago")
+    f.tell("Atago", "send_message", {"to": "Nagato", "text": "errand", "effort": "light"})
+    assert models("Nagato")[-1] == "/model haiku", models("Nagato")
+    assert f.tell("Mutsu", "approve", RM)["allow"] is True
+    assert "haiku" not in models("Nagato")[-1], models("Nagato")
+
+
 def spending_is_recorded(f):
     f.api(f"operations/{f.op}/compact", {})
     f.idle()
@@ -310,7 +325,7 @@ TESTS = [(cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE
          (a_loose_verdict_does_not, {**ON, "FAKE_VERDICTS": '["I would GRANT {id}", "REFUSE {id}: no need"]'}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (model_is_kept, {}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_report_arrives_whole, {}), (model_is_kept, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 
 

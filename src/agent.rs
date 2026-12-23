@@ -194,6 +194,23 @@ fn next_model(asked: Option<String>, current: Option<String>, fresh: bool, own: 
     asked.or(current.filter(|_| !fresh)).unwrap_or_else(|| own.into())
 }
 
+/// A step review or a permission request, wherever it stands in the message: she judges another's work.
+fn judges(text: &str) -> bool {
+    let head = crate::fleet::PERMISSION_HEAD;
+    let opens = |l: &str, what: &str| l.starts_with(what) || l.starts_with('[') && l.split_once("] ").is_some_and(|(_, r)| r.starts_with(what))
+        || l.split_once(". [").and_then(|(_, r)| r.split_once("] ")).is_some_and(|(_, r)| r.starts_with(what));
+    text.lines().any(|l| opens(l, "STEP REVIEW of @") || opens(l, head) && text.contains(crate::fleet::PERMISSION_TAIL))
+}
+
+/// What a light order left her on must not judge: her own model, unless the one asked is at least as strong.
+fn at_least(target: String, own: &str) -> String {
+    let rank = |m: &str| ["haiku", "sonnet", "opus", "fable"].iter().position(|k| m.contains(k));
+    match (rank(&target), rank(own)) {
+        (Some(t), Some(o)) if t >= o => target,
+        _ => own.into(),
+    }
+}
+
 async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> anyhow::Result<()> {
     let key = (ship.id, op);
     app.busy.lock().unwrap().insert(key);
@@ -213,6 +230,7 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     // A first message still being answered has no session on record yet.
     let running = existing.as_ref().is_some_and(|tx| !tx.is_closed());
     let target = next_model(wanted, current.clone(), compacted || new_session && !running, &own);
+    let target = if judges(text) { at_least(target, &own) } else { target };
     let tx = match existing {
         Some(tx) if !tx.is_closed() => {
             // Claude Code answers /model and /effort with a turn of its own, which is not hers.
@@ -508,7 +526,7 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
 
 #[cfg(test)]
 mod tests {
-    use super::{next_model, reply_target};
+    use super::{at_least, judges, next_model, reply_target};
 
     #[test]
     fn a_model_is_kept_until_another_is_asked_or_the_context_is_small() {
@@ -518,6 +536,23 @@ mod tests {
         assert_eq!(next_model(None, s("haiku"), true, "opus"), "opus");
         assert_eq!(next_model(s("sonnet"), s("haiku"), true, "opus"), "sonnet");
         assert_eq!(next_model(None, None, false, "opus"), "opus");
+    }
+
+    #[test]
+    fn a_review_or_a_verdict_is_not_done_on_a_weaker_model() {
+        let (head, tail) = (crate::fleet::PERMISSION_HEAD, crate::fleet::PERMISSION_TAIL);
+        let request = format!("{head}7 from @Akagi: ▶ ls\n{tail}");
+        assert!(judges("[Musashi] STEP REVIEW of @Musashi (a..b, in /x)"));
+        assert!(judges(&format!("[Akagi] {request}")));
+        assert!(judges(&format!("(For information, no order to you:\n[Atago] ok)\n[Akagi] {request}")));
+        assert!(judges(&format!("2 messages reached you:\n\n1. [Nagato] Report: ok\n\n2. [Akagi] {request}")));
+        assert!(!judges("[Admiral] what did the STEP REVIEW of @Musashi say?"));
+        assert!(!judges("[Admiral] Was the Permission request granted?"));
+        assert_eq!(at_least("haiku".into(), "opus"), "opus");
+        assert_eq!(at_least("sonnet".into(), "opus"), "opus");
+        assert_eq!(at_least("opus".into(), "sonnet"), "opus");
+        assert_eq!(at_least("claude-haiku-5-5".into(), "claude-sonnet-5-6"), "claude-sonnet-5-6");
+        assert_eq!(at_least("something".into(), "opus"), "opus");
     }
 
     #[test]
