@@ -571,6 +571,12 @@ class Counting(unittest.TestCase):
         self.assertEqual(measure.reconcile(self.proc(), [at(5, 3, 5)]), ("differs", ["claude-opus-5-6 output: 3 received, 7 printed"]))
         self.assertEqual(state(self.proc(), [at(5, 7, 5)]), "matched")
         self.assertEqual(state(self.proc(), []), "differs")
+        # The test call to a model she is switched to is missing in the total: one for each /model, and nothing else may differ.
+        test, switched = at(5, 1, 35), self.proc(turns=[{"at": 4.0, "text": "/model claude-opus-5-6"}])
+        self.assertEqual(state(switched, [at(5, 7, 5), test]), "matched")
+        self.assertEqual(state(switched, [at(5, 7, 5), test, test]), "differs")
+        self.assertEqual(state(switched, [at(5, 6, 5), test]), "differs")
+        self.assertEqual(state(self.proc(), [at(5, 7, 5), test]), "differs")
         # Killed in the middle of a turn: the calls of that turn have no total; what came before must still agree.
         self.assertEqual(state(self.proc(), [at(5, 7, 5), at(12, 9)]), "cannot be checked")
         self.assertEqual(state(self.proc(), [at(5, 6, 5), at(12, 9)]), "differs")

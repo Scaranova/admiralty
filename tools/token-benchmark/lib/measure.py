@@ -331,6 +331,12 @@ def _ended(call: dict) -> float:
     return datetime.fromisoformat(call["at"].replace("Z", "+00:00")).timestamp() if call.get("at") else 0.0
 
 
+def is_model_test(call: dict) -> bool:
+    """The test call Claude Code may send to a model it is switched to by `/model`. It is billed, but claude leaves it out of
+    the total it prints. Seen with 2.1.357: always 35 tokens in, 1 out, no cache."""
+    return call["input"] == 35 and call["output"] == 1 and not any(call[k] for k in ("read", "write"))
+
+
 def reconcile(proc: dict, calls: list[dict], earlier: list[tuple[dict, list[dict]]] = ()) -> tuple[str, list[str]]:
     """The calls we received for a process against the total it printed itself: the state, and why it is not `matched`.
     `earlier`: the processes that had the same session before, with their calls. A resumed session goes on from their total."""
@@ -361,6 +367,11 @@ def reconcile(proc: dict, calls: list[dict], earlier: list[tuple[dict, list[dict
         return UNCHECKED, [f"{late} calls after the last total"]
     if any(p["end"] is None or not p["own"] or any(_ended(c) > p["own_at"] + 0.002 for c in some) for p, some in earlier):
         return UNCHECKED, ["goes on from a session that was cut", *found]
+    # No more of them than changes of model, and nothing else may differ.
+    rest = [c for c in calls if not is_model_test(c)]
+    switches = sum(t["text"].startswith("/model ") for t in proc.get("turns", []))
+    if 0 < len(calls) - len(rest) <= switches and (not against(carried + rest) or (carried and not against(rest))):
+        return MATCHED, []
     return DIFFERS, found
 
 
@@ -413,6 +424,7 @@ def summary(folder: Path, calls: list[dict], plan: dict) -> dict:
         "unsplit_calls": sum(bool(c.get("unsplit")) for c in task),
         "differences": {name: why for name, (state, why) in states.items() if state == DIFFERS},
         "unchecked": {name: [known[name]["kind"], *why] for name, (state, why) in states.items() if state == UNCHECKED},
+        "model_tests": sum(is_model_test(c) for c in task),
         "matched": sum(state == MATCHED for state, _ in states.values()),
         "first_calls": first_calls([p for p in procs if p["kind"] != "probe"], calls),
         "processes_without_calls": silent,
