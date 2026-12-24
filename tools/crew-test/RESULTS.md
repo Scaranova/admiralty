@@ -42,8 +42,9 @@ writing; a worktree is no reason to take another ship.
 - Sonnet (`standard`) for work whose result can be checked, also when it is large; Haiku (`light`) for small exact jobs.
 - A report that gives what was asked ends the job: no second pass over finished work.
 
-**Now**: the same, and the ship in command reads less. A job for one ship goes out at once; she looks first only when she may
-split it, and does not go through the files or the diff again when the report says its checks were made. Why: in the small
+**Now**: the same, and the ship in command reads less. A job for one ship goes out at once; she looks first only when the
+order names several things or a whole area, to see whether to split it. A report that gives its checks and their results is not
+gone through again. Why: in the small
 benchmark cases her own part was 39 % of the cost, much of it reading what the ship read as well.
 
 The table below measures the first version only.

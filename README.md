@@ -88,7 +88,8 @@ a web UI, and an optional desktop window.
   too, also after a compaction; your own messages, and orders without an effort, use her own. The card shows the model in use.
 - **As many ships as the job has separate parts**: the ship in command gives all of a job to one ship when its parts
   read the same files, however long it is, and to several at once when they read different ones. She looks at it first only
-  to decide on a split. A report that gives what you asked for, with its checks made, ends the job. What this rests on:
+  when it names several things or a whole area. A report that gives what you asked for, with its checks and their results,
+  ends the job. What this rests on:
   [the crew test](tools/crew-test/RESULTS.md).
 - **Shared knowledge** per repository: ships `recall` what the fleet already learned (where things are, how to build
   and test, traps) before exploring, and `remember` new facts with the files they rest on. A fact is shown as stale
