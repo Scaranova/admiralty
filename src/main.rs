@@ -297,8 +297,16 @@ pub fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str)
         if !joined {
             app.post(op, "system", "text", &format!("@{caller} calls in @{} ({}) as reinforcement.", to.name, to.class.to_lowercase())).await;
         }
+        let raw = text.clone();
         // A newcomer gets the situation instead of the whole history; the others, what was said since their last message.
         let mut text = agent::with_context(&context::for_delivery(&app, &to, &o, joined, &from, &text).await?, &from, &text);
+        if to.id == o.flagship && raw.starts_with("Report:") {
+            let sender = app.db.lock().await.ships()?.into_iter().find(|s| s.name == from);
+            if let Some(sender) = sender {
+                let tasks = agent::board_if_idle(&app, &sender, op).await;
+                text += &agent::close_hint(&*app.db.lock().await, &tasks, &o, &to, &from, &raw);
+            }
+        }
         if from != "Admiral" { text += &app.count_talk(op).await; }
         agent::send(app, to, op, &from, &text).await
     })
@@ -744,6 +752,7 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations/{id}/pins/{msg}", post(fleet::admiral_pin))
         .route("/api/operations/{id}/compact", post(compact))
         .route("/api/night-watch-plan/close", post(night_watch::close))
+        .route("/api/night-watch-plans", get(night_watch::list))
         .route("/api/files/{id}", get(files::download))
         .route("/api/hub/{tool}", post(fleet::hub))
         .route("/ws", get(ws))

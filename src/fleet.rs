@@ -42,13 +42,27 @@ async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> R
         if after.is_empty() { String::new() } else { format!(" (after {after})") })).await;
     if after.is_empty() {
         if let Some(to) = ship_by_name(app, assignee).await {
-            if to.id != me.id && app.allow_chatter(op).await {
+            // Her own order reaches her by no message: she has it in hand.
+            if to.id == me.id { started(app, op, &[id]).await; }
+            else if app.allow_chatter(op).await {
                 want(app, &to, op, &me.name, b, true);
                 crate::deliver(app.clone(), to, op, &me.name, &format!("Order {id} for you: {}", s(b, "title"))).await.map_err(err)?;
             }
         }
     }
     Ok(id)
+}
+
+/// These orders are under way from now on; the board follows.
+pub async fn started(app: &App, op: i64, ids: &[i64]) {
+    let new = { let db = app.db.lock().await; ids.iter().filter(|id| db.start_task(op, **id, crate::now()).unwrap_or(false)).count() };
+    if new > 0 { app.emit(json!({"kind": "tasks", "op": op})); }
+}
+
+/// Of her open orders, those this text hands to her: the three ways an order reaches a ship.
+pub fn handed_over(text: &str, open: &[i64]) -> Vec<i64> {
+    let named = |id: &i64| [" for you: ", " assigned to you (", " is now yours"].iter().any(|t| text.contains(&format!("Order {id}{t}")));
+    open.iter().copied().filter(named).collect()
 }
 
 /// A short headline for an order: the one its author gave, else its first sentence, clipped.
@@ -62,11 +76,13 @@ pub fn headline(summary: &str, title: &str) -> String {
     if base.chars().count() <= MAX { base } else { format!("{}…", base.chars().take(MAX - 1).collect::<String>().trim_end()) }
 }
 
+pub fn under_way(t: &Value) -> bool { t["status"] == "open" && t["started"].as_i64().unwrap_or(0) > 0 }
+
 /// An order as list_tasks shows it: its headline, and the whole text only to the ship who still has it to do.
 fn board_line(t: &Value, me: &str) -> Value {
     const NOTE: usize = 200;
     let done = t["status"] == "done";
-    let mut v = json!({"id": t["id"], "order": headline(s(t, "summary"), s(t, "title")), "status": t["status"], "assignee": t["assignee"]});
+    let mut v = json!({"id": t["id"], "order": headline(s(t, "summary"), s(t, "title")), "status": if under_way(t) { json!("under way") } else { t["status"].clone() }, "assignee": t["assignee"]});
     let note = s(t, "note");
     if !note.is_empty() { v["note"] = if note.chars().count() > NOTE { json!(note.chars().take(NOTE).collect::<String>() + "…") } else { json!(note) }; }
     if !done {
@@ -230,6 +246,13 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
         "complete_task" => {
             let n = app.db.lock().await.complete_task(op, i(&b, "id"), s(&b, "note")).map_err(err)?;
             if n > 0 {
+                {
+                    let db = app.db.lock().await;
+                    let id = i(&b, "id");
+                    let hers = db.tasks(op).unwrap_or_default().iter().any(|t| t["id"] == id && t["author"] != me.name.as_str()
+                        && crate::night_watch::is_named(s(t, "assignee"), &me.name));
+                    if hers { let _ = db.set_self_closed(op, id, true); }
+                }
                 app.progress(op);
                 order_ended(&app, op, i(&b, "id"), Some(me.id)).await;
                 app.post_by(op, me.id, &format!("✅ Order {} done by @{}. {}", i(&b, "id"), me.name, s(&b, "note"))).await;
@@ -963,6 +986,14 @@ mod tests {
         assert_eq!(super::headline("Fix login", "long text"), "Fix login");
         assert_eq!(super::headline("", "Read test.sh. Then report every line of it"), "Read test.sh");
         assert!(super::headline("", &"word ".repeat(50)).chars().count() <= 80);
+    }
+
+    #[test]
+    fn an_order_starts_with_the_message_that_hands_it_over() {
+        let hers = [4, 40, 7, 9];
+        let text = "(For information: → @Atago: Order 3 for you: x)\n[Nagato] Order 4 for you: build\n\n2. [Nagato] Order 7 is now yours (reassigned): y\n[Nagato] what about order 40?";
+        assert_eq!(super::handed_over(text, &hers), [4, 7]);
+        assert_eq!(super::handed_over("[Nagato] Order 9 assigned to you (its prerequisites are done): z", &hers), [9]);
     }
 
     #[test]

@@ -133,9 +133,11 @@ fn tools_for(flagship: bool, ladder: bool) -> Value {
          "inputSchema": s(json!({"tool_name": {"type": "string"}, "input": {"type": "object"}}), &["tool_name"])}
     ]);
     if let Some(v) = all.as_array_mut().filter(|_| flagship) {
-        v.push(json!({"name": "night_watch_plan", "description": "After /night-watch: write the Admiral's plan (a title and steps), or change one step (step, state). plan: its number, for an earlier one.",
+        v.push(json!({"name": "night_watch_plan", "description": "After /night-watch: write the Admiral's plan (a title and steps), or change one step (step, state). plan: its number, for an earlier one. Give each step its board orders: their ships are shown on it.",
             "inputSchema": s(json!({"title": {"type": "string"}, "steps": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "operation": {"type": "string"},
-                                        "state": {"type": "string"}, "why": {"type": "string"}}, "required": ["text"]}},
+                                        "state": {"type": "string"}, "why": {"type": "string"},
+                                        "orders": {"type": "array", "items": {"type": "integer"}}, "ships": {"type": "array", "items": {"type": "string"}, "description": "only for a step without orders"}}, "required": ["text"]}},
+                                    "orders": {"type": "array", "items": {"type": "integer"}}, "ships": {"type": "array", "items": {"type": "string"}},
                                     "plan": {"type": "integer"}, "step": {"type": "integer"}, "state": {"type": "string", "enum": crate::night_watch::STATES}, "why": {"type": "string"}}), &[])}));
     }
     if let Some(v) = all.as_array_mut().filter(|_| ladder) {

@@ -462,6 +462,8 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     }
     app.turn.lock().unwrap().insert((ship.id, op), Default::default());
     app.state(ship.id, op, "thinking", "");
+    // An order is under way from the turn that hands it to her until it is done, whatever she waits for in between.
+    crate::fleet::started(&app, op, &crate::fleet::handed_over(text, &open)).await;
     Ok(())
 }
 
@@ -698,7 +700,7 @@ fn behind_compactions(app: &App, key: (i64, i64), sent: bool) -> usize {
 }
 
 /// The orders of the operation when nothing of hers goes on and nothing is to wake her; empty otherwise.
-async fn board_if_idle(app: &App, ship: &Ship, op: i64) -> Vec<Value> {
+pub async fn board_if_idle(app: &App, ship: &Ship, op: i64) -> Vec<Value> {
     let key = (ship.id, op);
     if app.asked.lock().unwrap().contains(&key) || app.in_review.lock().unwrap().contains_key(&key) || app.inbox.lock().unwrap().contains_key(&key) || app.shells_line(ship.id, op).is_some() { return vec![]; }
     // Another ship answers her (a step review, a question).
@@ -722,6 +724,34 @@ fn still_open(tasks: &[Value], ship: &Ship, from: &str) -> Option<(String, bool)
     let waited = tasks.iter().any(|t| t["status"] == "waiting" && t["after"].as_str().unwrap_or("").split(',').any(|a| ids.iter().any(|i| i == a)));
     let wait = if waited { ", and others wait for it" } else { "" };
     Some((format!("(Order {} of @{} is still open on the board{wait}. If it is finished: complete_task with its id.)", ids.join(", "), ship.name), waited))
+}
+
+/// A ship's report to the flagship while that ship has an open order she gave: one line, so that board and plan are not left
+/// behind. Nothing for any other message, nor while her order goes on (a review, a run, an answer she waits for: `tasks`,
+/// from board_if_idle, is empty then); nothing is closed here.
+pub fn close_hint(db: &crate::db::Db, tasks: &[Value], o: &crate::db::Operation, to: &Ship, from: &str, text: &str) -> String {
+    if to.id != o.flagship || to.name == from || !text.starts_with("Report:") || text.starts_with("Report: with the grant") || text.starts_with("Report: full review of your branch") { return String::new(); }
+    let Some(sender) = db.ships().ok().and_then(|v| v.into_iter().find(|s| s.name == from)) else { return String::new() };
+    let ids: Vec<String> = open_orders(tasks, &sender).into_iter().filter(|t| t["author"] == to.name.as_str()).map(|t| t["id"].to_string()).collect();
+    // Orders she closed herself: the flagship is reminded of their plan step once.
+    let closed: Vec<i64> = db.tasks(o.id).unwrap_or_default().iter()
+        .filter(|t| t["selfdone"] == true && t["author"] == to.name.as_str() && t["assignee"].as_str().is_some_and(|a| crate::night_watch::is_named(a, from)))
+        .filter_map(|t| t["id"].as_i64()).collect();
+    for id in &closed { let _ = db.set_self_closed(o.id, *id, false); }
+    if ids.is_empty() && closed.is_empty() { return String::new(); }
+    let plan = crate::night_watch::running(db, to.id, o.id);
+    let shut = match plan {
+        Some(n) if !closed.is_empty() => format!("\n(Order {} of @{from} is closed: update its step in night watch plan {n}.)",
+            closed.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ")),
+        _ => String::new(),
+    };
+    if ids.is_empty() { return shut; }
+    // Her report already says the order is open (still_open): only the plan is left to say.
+    if text.contains("is still open on the board") {
+        return shut + &plan.map(|n| format!("\n(Once accepted, update its step in night watch plan {n} too.)")).unwrap_or_default();
+    }
+    let step = plan.map(|n| format!(" and update its step in night watch plan {n}")).unwrap_or_default();
+    shut + &format!("\n(Order {} of @{from} still open: if you accept this report, complete_task{step}.)", ids.join(", "))
 }
 
 /// Takes the oldest line still to be answered by Claude Code itself.
@@ -947,6 +977,41 @@ mod tests {
         tasks.push(task(5, "Atago", "waiting", "Nagato", "12"));
         assert!(super::still_open(&tasks, &ship, "Nagato").unwrap().1);
         assert!(super::still_open(&tasks, &ship, "Musashi").is_none());
+    }
+
+    #[test]
+    fn a_report_to_the_flagship_reminds_her_of_the_open_order() {
+        let db = crate::db::Db::open(":memory:").unwrap();
+        let ships = db.ships().unwrap();
+        let flag = ships.iter().find(|s| s.role == "flagship").unwrap();
+        let other = ships.iter().find(|s| s.role == "battleship").unwrap();
+        let op = db.create_operation("x", "op", flag.id, "/tmp").unwrap();
+        let o = db.operation(op).unwrap().unwrap();
+        let hint = |to, text: &str| super::close_hint(&db, &db.tasks(op).unwrap(), &o, to, &other.name, text);
+        assert_eq!(hint(flag, "Report: done"), "");
+        // An order another ship gave is not hers to close.
+        let third = db.add_task(op, "u", "", &other.name, "Atago", "", "", "").unwrap();
+        db.set_task_status(op, third, "open").unwrap();
+        assert_eq!(hint(flag, "Report: done"), "");
+        let id = db.add_task(op, "t", "", &other.name, &flag.name, "", "", "").unwrap();
+        db.set_task_status(op, id, "open").unwrap();
+        let line = hint(flag, "Report: done");
+        assert!(line.contains(&format!("Order {id} of @{}", other.name)) && line.contains("complete_task") && !line.contains("plan"), "{line}");
+        assert!(!line.contains(&format!("Order {third}")) && !line.contains(&format!(", {third}")), "{line}");
+        assert_eq!(hint(flag, "Report: full review of your branch.\nfine"), "");
+        assert_eq!(hint(flag, "Look at this"), "");
+        assert_eq!(hint(flag, "Report: with the grant of your permission request 7: yes"), "");
+        assert_eq!(hint(flag, "Report: done\n(Order 1 is still open on the board.)"), "");
+        assert_eq!(hint(other, "Report: done"), "");
+        db.complete_task(op, id, "ok").unwrap();
+        assert_eq!(hint(flag, "Report: done"), "");
+        // Closed by the ship herself, while a plan is active: its step is recalled, once.
+        let plan = serde_json::json!({"ship": flag.id, "at": 1, "op": op, "steps": [{"text": "s", "op": op, "name": "x", "state": "in progress", "why": ""}]});
+        let n = db.add_night_watch_plan(&plan.to_string()).unwrap();
+        db.set_self_closed(op, id, true).unwrap();
+        let line = hint(flag, "Report: done");
+        assert!(line.contains(&format!("Order {id} of @{} is closed", other.name)) && line.contains(&format!("plan {n}")), "{line}");
+        assert_eq!(hint(flag, "Report: done"), "");
     }
 
     #[test]
