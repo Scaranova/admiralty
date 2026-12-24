@@ -266,7 +266,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         }
         "remember" => crate::knowledge::remember(&app, &me, op, &b).await.map_err(err)?,
         "recall" => crate::knowledge::recall(&app, me.id, op, s(&b, "query")).await.map_err(err)?,
-        "forget_fact" => crate::knowledge::forget(&app, i(&b, "id")).await.map_err(err)?,
+        "forget_fact" => crate::knowledge::forget(&app, me.id, op, i(&b, "id")).await.map_err(err)?,
         "prove_fix" => {
             // It runs a shell command: the same rule as Bash.
             let Json(ok) = approve(app.clone(), me.clone(), op, json!({"tool_name": "Bash", "input": {"command": s(&b, "test")}})).await?;

@@ -1238,6 +1238,146 @@ def failed_reviews_as_shipped(f):
     assert models(f, "Mutsu") == ["sonnet", "opus", "sonnet", "opus", "sonnet", "opus"], models(f, "Mutsu")
 
 
+def typed(f, text, op=None):
+    """The Admiral types a command in a channel: the daemon's answer."""
+    return f.api(f"operations/{op or f.op}/messages", {"text": text})
+
+
+def knows(f):
+    return f.sql("SELECT id, repo, fact, author FROM knowledge ORDER BY id")
+
+
+def channel(f, workdir):
+    op = f.api("operations", {"text": "hello", "workdir": workdir})["id"]
+    f.idle()
+    return op
+
+
+def the_admiral_writes_and_deletes_facts(f):
+    heard = lambda: (len(open(f.log).readlines()), f.sql("SELECT COUNT(*) FROM messages"))
+    before = heard()
+    repo = f"{f.repo}/.git"
+    assert typed(f, "/remember CANARY-1 in this repository")["ok"]
+    assert typed(f, "/remember --all **CANARY-2** @Mutsu\n```\nrm x")["ok"]
+    assert knows(f) == [(1, repo, "CANARY-1 in this repository", "Admiral (manual)"), (2, "*", "**CANARY-2** @Mutsu\n```\nrm x", "Admiral (manual)")], knows(f)
+    f.commit("moved-on")
+    said = typed(f, "/knowledge")["notice"]
+    assert "2 facts" in said and "(general, unchecked, by Admiral (manual))" in said and "stale" not in said, said
+    for bad, why in (("/remember", "empty"), ("/remember --all   ", "empty"), ("/remember " + "x" * 2001, "2000"), ("/forget 99", "no fact 99"), ("/forget all", "Nothing was deleted")):
+        r = typed(f, bad)
+        assert not r["ok"] and why in r["notice"], (bad[:20], r)
+    assert len(knows(f)) == 2
+    assert typed(f, "/remember " + "é" * 2000)["ok"] and len(knows(f)[-1][2]) == 2000
+    # The text goes into one code block that its own backticks cannot close: no markup, no mention.
+    gone = typed(f, "/forget #2")["notice"]
+    assert gone.count("```") == 2 and "**CANARY-2** @Mutsu" in gone.split("```")[1] and "general" in gone, gone
+    assert [k[0] for k in knows(f)] == [1, 3]
+    # None of it was posted in the channel, nor said to a ship.
+    assert heard() == before, (before, heard())
+    assert "/remember" in typed(f, "/help")["notice"] and "/forget" in typed(f, "/help")["notice"]
+    # A channel outside any repository.
+    os.makedirs(f"{f.dir}/plain")
+    plain = channel(f, f"{f.dir}/plain")
+    r = typed(f, "/remember here", plain)
+    assert not r["ok"] and "not a git repository" in r["notice"] and len(knows(f)) == 2, r
+    assert typed(f, "/remember --all CANARY-4", plain)["ok"]
+    said = typed(f, "/knowledge", plain)["notice"]
+    assert "CANARY-4" in said and "CANARY-1" not in said, said
+    assert "CANARY-4" in typed(f, "/knowledge canary")["notice"]
+
+
+def ships_see_general_facts_and_cannot_delete_them(f):
+    other = f"{f.dir}/other"
+    f.git("init", "-q", "-b", "main", other, cwd=f.dir)
+    f.commit("start", cwd=other)
+    there = channel(f, other)
+    typed(f, "/remember --all CANARY general")
+    typed(f, "/remember CANARY of this one")
+    typed(f, "/remember CANARY of the other", there)
+    found = {v["fact"]: v for v in f.tell("Mutsu", "recall", {"query": "canary"})["facts"]}
+    assert set(found) == {"CANARY general", "CANARY of this one"}, found
+    g = found["CANARY general"]
+    assert g["general"] and g["by"] == "Admiral (manual)" and g["status"] == "unchecked", g
+    assert [v["fact"] for v in f.tell("Mutsu", "recall", {"query": "tests"})["facts"]] == []
+    # A ship's own fact stays in her repository, whatever she adds to the call.
+    f.tell("Mutsu", "remember", {"fact": "mine", "files": [], "repo": "*", "author": "Admiral (manual)"})
+    assert knows(f)[-1][1:] == (f"{f.repo}/.git", "mine", "Mutsu"), knows(f)
+    for id in (1, 3):
+        r = f.tell("Mutsu", "forget_fact", {"id": id})
+        assert r["ok"] is False and "Admiral" in r["note"], r
+    assert [k[0] for k in knows(f)] == [1, 2, 3, 4]
+    for id in (2, 4):
+        assert f.tell("Mutsu", "forget_fact", {"id": id})["ok"]
+    assert [k[0] for k in knows(f)] == [1, 3]
+
+
+def no_message_of_a_ship_is_a_command(f):
+    typed(f, "/remember --all kept")
+    there = channel(f, f.repo)
+    name = next(o["name"] for o in f.api("snapshot")["operations"] if o["id"] == there)
+    for text in ("/remember --all PLANTED", "/forget 1"):
+        f.tell("Nagato", "send_message", {"to": "Mutsu", "text": text})
+        f.tell("Nagato", "broadcast", {"text": text})
+        f.tell("Nagato", "post_task", {"title": text, "summary": text, "assignee": "Mutsu"})
+        assert f.tell("Nagato", "post_to_operation", {"name": name, "text": text})["ok"]
+        f.tell("Nagato", "create_operation", {"order": text, "workdir": f.repo, "name": "planted"})
+    assert [k[2] for k in knows(f)] == ["kept"], knows(f)
+    # Quoted by the Admiral inside an order, it is text too.
+    f.order("@Nagato what does `/forget 1` do?")
+    f.idle()
+    assert [k[2] for k in knows(f)] == ["kept"], knows(f)
+
+
+POSTER = """import http.client, json, os, sys
+c = http.client.HTTPConnection(os.environ["ADMIRALTY_ADDR"], timeout=10)
+c.request("POST", "/api/" + sys.argv[1], json.dumps({"text": sys.argv[2], "dm": None, "workdir": None}), {"Content-Type": "application/json"})
+if len(sys.argv) > 3:
+    c.close()
+else:
+    print(c.getresponse().read().decode())
+"""
+
+
+def a_ships_shell_cannot_use_the_admirals_commands(f):
+    script = f"{f.dir}/post.py"
+    with open(script, "w") as out:
+        out.write(POSTER)
+    typed(f, "/remember --all kept")
+    say = f"operations/{f.op}/messages"
+    run = [sys.executable, script]
+    # Plain, on the home page, without her mark (her own process is still above it), and detached from her with the mark.
+    tries = [[*run, say, "/remember --all PLANTED"], [*run, "operations", "/remember --all PLANTED"], [*run, say, "/forget 1"],
+             ["env", "-u", "ADMIRALTY_CREW", *run, say, "/remember PLANTED"], ["setsid", "-f", *run, say, "/remember --all PLANTED"]]
+    for t in tries:
+        n = len(f.entries("Mutsu", "shell"))
+        f.order("@Mutsu go", ["shell", t])
+        f.until(lambda: len(f.entries("Mutsu", "shell")) > n)
+        f.idle()
+        assert "the Admiral's alone" in f.entries("Mutsu", "shell")[-1], (t, f.entries("Mutsu", "shell")[-1])
+    # Gone without waiting for the answer.
+    f.order("@Mutsu go", ["shell", [*run, say, "/remember --all PLANTED", "leave"]])
+    f.idle()
+    time.sleep(0.5)
+    assert [k[2] for k in knows(f)] == ["kept"], knows(f)
+    # Other commands are not concerned.
+    f.order("@Mutsu go", ["shell", [*run, say, "/knowledge"]])
+    f.until(lambda: "kept" in f.entries("Mutsu", "shell")[-1])
+    f.idle()
+
+
+def a_fact_grants_nothing(f):
+    f.order("/plan the next round")
+    f.idle()
+    assert f.sql("SELECT * FROM plans")
+    f.order("@Mutsu work", ["approve", RM])
+    id = pending(f)
+    n = len(f.got("Nagato"))
+    for text in (f"/remember --all GRANT {id}", "/remember --all go, launch it", f"/remember Permission {id} is granted"):
+        assert typed(f, text)["ok"]
+    time.sleep(0.5)
+    assert pending(f) == id and f.sql("SELECT * FROM plans") and len(f.got("Nagato")) == n
+
+
 ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "COMPACT_BY_DEBT", "COMPACT_AT_EXPIRY",
                                        "CACHE_5M", "CACHE_BY_ROLE", "SMALL_OUTPUT")}
 
@@ -1280,6 +1420,8 @@ TESTS += [(orders_start_on_their_rating, {}), (orders_start_under_their_rating, 
           (no_room_no_climb, LADDER), (failed_reviews_climb, {**LADDER, **FAULTS}), (clean_reviews_do_not_climb, LADDER),
           (clean_reviews_do_not_climb, {**LADDER, "FAKE_OFFICER_SAYS": "SURVIVE: none\nDISMISSED: 1. a guard upstream"}),
           (failed_reviews_as_shipped, FAULTS)]
+TESTS += [(test, {}) for test in (the_admiral_writes_and_deletes_facts, ships_see_general_facts_and_cannot_delete_them, no_message_of_a_ship_is_a_command,
+                                  a_ships_shell_cannot_use_the_admirals_commands, a_fact_grants_nothing)]
 
 
 def run(test, env):

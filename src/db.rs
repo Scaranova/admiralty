@@ -470,14 +470,23 @@ impl Db {
         Ok(self.0.last_insert_rowid())
     }
 
-    /// (id, fact, files, commit, author) of a repository.
-    pub fn facts(&self, repo: &str) -> Result<Vec<(i64, String, String, String, String)>> {
-        let mut s = self.0.prepare("SELECT id,fact,files,sha,author FROM knowledge WHERE repo=? ORDER BY id")?;
-        let v = s.query_map([repo], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<rusqlite::Result<_>>()?;
+    /// (id, fact, files, commit, author, general) of a repository, with the general facts (repo '*').
+    pub fn facts(&self, repo: &str) -> Result<Vec<(i64, String, String, String, String, bool)>> {
+        let mut s = self.0.prepare("SELECT id,fact,files,sha,author,repo='*' FROM knowledge WHERE repo=? OR repo='*' ORDER BY id")?;
+        let v = s.query_map([repo], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
 
-    pub fn forget_fact(&self, id: i64) -> Result<usize> { Ok(self.0.execute("DELETE FROM knowledge WHERE id=?", [id])?) }
+    /// A ship's delete: a fact of her own repository, never a general one.
+    pub fn forget_fact(&self, id: i64, repo: &str) -> Result<usize> {
+        Ok(self.0.execute("DELETE FROM knowledge WHERE id=? AND repo=? AND repo<>'*'", params![id, repo])?)
+    }
+
+    /// The Admiral's delete, of any fact: (repo, fact, author) of what was deleted.
+    pub fn strike_fact(&self, id: i64) -> Result<Option<(String, String, String)>> {
+        Ok(self.0.query_row("DELETE FROM knowledge WHERE id=? RETURNING repo,fact,author", [id],
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?)
+    }
 
     /// The state of a paused fleet (see pause.rs); none when it is at work.
     pub fn pause(&self) -> Result<Option<String>> {

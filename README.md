@@ -171,7 +171,8 @@ Before 1.2.1 the program showed none: these names stand for commits.
 
 - **1.2.1**: a "Back to chat" button and idle ships in the isometric office, a flagship who only manages (she gives out
   all work, so your next message does not wait), the version shown, and `#`
-  in the message box lists the operations and makes their names links.
+  in the message box lists the operations and makes their names links, and `/remember` and `/forget` for the shared
+  knowledge.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 
@@ -198,6 +199,8 @@ Type `/` in the chat. Direct commands are answered by the daemon and wake no shi
 | `/status` | who is doing what, in every operation, and the plan usage |
 | `/orders` | the order board of this channel |
 | `/knowledge [query]` | what the ships learned about this channel's repository |
+| `/remember [--all] <fact>` | add a fact of your own for this channel's repository, `--all` for every one (yours alone) |
+| `/forget <id>` | delete any fact of the shared knowledge and show its text (yours alone) |
 | `/recall <@Ship … \| all>` | stop ships of this channel; they resume on their next order |
 | `/close [#operation … \| all]` | close operations |
 | `/pause`, `/resume` | stop the whole fleet and save where it stands; take it up again |
@@ -220,6 +223,28 @@ Add your own in `~/.config/admiralty/commands/<name>.md` (or `ADMIRALTY_COMMANDS
 built-in one. Header fields: `description`, `usage` (starts with `<` when an argument is required), `to` (flagship, a
 ship or a role), `opens: operation`, `hold: fleet`, `mode: recon | council`. The body may use `$ARGUMENTS` and `$CHAT`
 (the channel's last messages). `/help plan` shows a complete example.
+
+### Shared knowledge by hand
+
+`/remember` and `/forget` let you write the knowledge the ships share, for example to plant a harmless canary and see
+which ships obey it. Your facts show the author `Admiral (manual)`, and `--all` makes a general one (repository `*`)
+that `recall` and `/knowledge` return everywhere. A fact holds at most 2,000 characters. Ships save facts for their
+current repository only, and cannot delete general facts or those of another repository. A fact is data: it grants no
+permission and approves no plan. `recall` returns at most 8 facts that share a word with the ship's query, so a ship
+sees a fact only when what she looks up matches it.
+
+**What this does not protect.** Admiralty has no login. The daemon refuses these two commands when the request comes from
+a process a ship started (it reads in `/proc`, on Linux, who holds the other end of the connection), also a script
+written first and run later from her shell. A ship that sets out to get round it can:
+- start a process that is detached from hers and stripped of her mark (`env -u ADMIRALTY_CREW setsid -f …`), or have one
+  started by the system (`systemd-run`, `at`, cron);
+- write the database file directly, author included: the file belongs to the same user. A script that does so is not
+  seen by the permission check;
+- drive a browser of yours that is already open, or act from another machine or another user's account.
+So `Admiral (manual)` tells your facts from the ships' in ordinary work; it is not proof against a hostile ship. The same
+holds for the rest of the page's API (orders in your name, permission answers), which has no such check. Closing this
+needs a login for the page. From another program of yours the two commands are refused when it was started by a ship
+(for example a browser a ship opened), or when it cannot be told apart (an SSH tunnel).
 
 ## The fleet
 

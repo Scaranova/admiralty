@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -I
 """A stand-in for Claude Code: no model, no tokens. It logs what it receives (FAKE_LOG) and answers in stream-json.
 A message whose last line is `DO: [[what, value], ...]` is acted out: say, sleep, later (a shell that ends after so many
-seconds and starts a turn of its own), hub (a tool of the ships' hub)."""
-import http.client, json, os, re, sys, threading, time
+seconds and starts a turn of its own), shell (a command of hers, with her environment), hub (a tool of the ships' hub)."""
+import http.client, json, os, re, subprocess, sys, threading, time
 
 args = sys.argv[1:]
 opt = lambda k: args[args.index(k) + 1] if k in args else None
@@ -93,6 +93,9 @@ for line in sys.stdin:
             time.sleep(v)
         elif what == "later":
             threading.Timer(v, shell_ends).start()
+        elif what == "shell":
+            r = subprocess.run(v, capture_output=True, text=True, timeout=20)
+            log(shell=r.stdout + r.stderr)
         elif what == "context":
             context = v
             out(type="assistant", message={"model": "fake", "usage": {"input_tokens": v}, "content": []})

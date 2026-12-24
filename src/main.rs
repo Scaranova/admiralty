@@ -8,6 +8,7 @@
 
 mod agent;
 mod attention;
+mod caller;
 mod chatter;
 mod commands;
 mod compaction;
@@ -35,7 +36,7 @@ mod verdict;
 mod window;
 
 use axum::extract::ws::{Message as WsMsg, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -44,6 +45,7 @@ use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::atomic::AtomicI64;
 use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
@@ -374,8 +376,9 @@ async fn tasks(State(app): S, Path(op): Path<i64>) -> R {
 struct NewOp { text: String, workdir: Option<String>, dm: Option<i64> }
 
 /// A new operation from the Admiral's first order, or a private line to one ship.
-async fn new_operation(State(app): S, Json(b): Json<NewOp>) -> R {
+async fn new_operation(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, Json(b): Json<NewOp>) -> R {
     if let Some((name, args)) = commands::split(&b.text) {
+        if let Some(r) = commands::barred(&app, &name, peer).await { return Ok(Json(r)); }
         // A command typed on a direct line not opened yet: the line is opened, the command runs in it.
         let op = match b.dm { Some(_) => Some(channel_for(&app, b.workdir.clone(), b.dm).await.map_err(err)?), None => None };
         let mut r = commands::run(app, &name, &args, op, b.workdir).await.map_err(err)?;
@@ -440,8 +443,9 @@ pub async fn new_channel(app: &Arc<App>, workdir: Option<String>, dm: Option<i64
 #[derive(Deserialize)]
 struct Say { text: String }
 
-async fn say(State(app): S, Path(op): Path<i64>, Json(b): Json<Say>) -> R {
+async fn say(State(app): S, Path(op): Path<i64>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Json(b): Json<Say>) -> R {
     if let Some((name, args)) = commands::split(&b.text) {
+        if let Some(r) = commands::barred(&app, &name, peer).await { return Ok(Json(r)); }
         return Ok(Json(commands::run(app, &name, &args, Some(op), None).await.map_err(err)?));
     }
     order_from(app, op, b.text, "Admiral").await?;
@@ -750,7 +754,7 @@ async fn serve() -> anyhow::Result<()> {
         .layer(axum::middleware::from_fn_with_state(app.clone(), guard::guard));
     let router = no_framing(router).with_state(app);
     println!("Admiralty listening on {} (local: http://{})", addr(), local_addr());
-    axum::serve(listener, router).await?;
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
 }
 
