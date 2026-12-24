@@ -190,6 +190,7 @@ Before 1.2.1 the program showed none: these names stand for commits.
   - in the message box, `#` lists the operations and makes their names links, and each channel keeps its own draft, marked ✎ in the list;
   - an operations plan for each `/night-watch`, drawn as a train line under the orders, with the ships on each step in progress: a new call no longer replaces the one before;
   - the order board shows what is under way also between a ship's turns, and follows restarts and reconnections;
+  - full reviews in proportion: when the order asks, when the change is large or risky, or in doubt;
   - in the office, a "Back to chat" button, and every ship always in sight: idle ones stroll about;
   - a ship in command who only manages (she gives out all work, so your next message does not wait) and calls as many ships as
     the job has separate parts; an output folder for each operation; a report that says when its order is still open;
