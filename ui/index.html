@@ -775,7 +775,7 @@ function render(m){
   let body=`<div class="body md">${md(m.body)}</div>`
   if(m.kind==='permission'){const p=JSON.parse(m.body)
     body=`<div class="box"><div class="lbl">${ic('perm')}Permission request${p.to&&p.to!=='Admiral'?` to @${esc(p.to)}`:''}</div><b>${esc(p.summary)}</b>${p.status==='pending'
-      ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">Allow</button><button class="ghost" data-perm="${p.id}" data-allow="1" data-always="1" title="Allow ${esc(p.tool)} for this ship in this channel from now on">Always</button><button class="ghost" data-perm="${p.id}" data-allow="0">Deny</button></div>`
+      ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">Allow</button><button class="ghost" data-perm="${p.id}" data-allow="1" data-always="1" title="Allow ${esc(p.tool)} for this ship in this channel from now on. What is risky is still asked for each time">Always</button><button class="ghost" data-perm="${p.id}" data-allow="0">Deny</button></div>`
       :` — ${p.status==='allowed'?'allowed':p.status==='paused'?'stopped by the pause':p.status==='expired'?'expired: Admiralty was restarted':'denied'}${p.reason?` (${esc(p.reason)})`:''}`}</div>`}
   if(m.kind==='question'){const q=JSON.parse(m.body)
     body=`<div class="box"><div class="lbl">${ic('ask')}Question</div><div class="md">${md(q.question)}</div><div class="btns">${(Array.isArray(q.options)?q.options:[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)} [question ${m.id}]">${esc(o)}</button>`).join('')}</div>${asked(q)}</div>`}
