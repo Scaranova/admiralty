@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(said(&app, a, &ship, "@Admiral a question").await, Some(false), "the last watch still holds");
         assert_eq!(click(second, true).await.unwrap().0["ok"], true);
         assert_eq!(said(&app, a, &ship, "@Admiral a question").await, None, "as when it was dismissed; no earlier one takes over");
-        click(second, false).await.unwrap();
+        let _ = click(second, false).await.unwrap();
         assert_eq!(said(&app, a, &ship, "@Admiral a question").await, None, "opening it again does not silence him again");
         assert_eq!(plans(&app).await.iter().map(|p| (p.closed, p.ended)).collect::<Vec<_>>(), [(true, true), (false, true)]);
         assert_eq!(click(99, true).await.unwrap().0["ok"], false);
@@ -377,7 +377,7 @@ mod tests {
         let mut closed = vec![];
         for _ in 0..=LISTED {
             let n = begin(&app, me.id, a).await.unwrap();
-            close(State(app.clone()), Json(json!({"n": n, "closed": true}))).await.unwrap();
+            let _ = close(State(app.clone()), Json(json!({"n": n, "closed": true}))).await.unwrap();
             closed.push(n);
         }
         assert_eq!(plans(&app).await.len(), LISTED + 2);
