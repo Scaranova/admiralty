@@ -110,9 +110,12 @@ a web UI, and an optional desktop window.
   delivered, questions still waiting). Messages sent meanwhile wait for the resume.
 - Plan usage in the side panel (5-hour window and week). Click it for gauges: tokens per minute, tokens written,
   share of the 5-hour window left, and its pace ("holds until the reset" or "empty at 16:40").
-- Operations plan, beside the plan usage: it appears when you use `/night-watch`. The flagship writes the main steps and updates
-  them; each shows its operation (click to open it) and its state, with the progress of the whole. It stays until you
-  dismiss it, and the next `/night-watch` replaces it. While it holds, only a step's report or the final report calls him: the rest stays in its channel, without badge, sound or notification. A plan that ends with a blocked step stays quiet until you write.
+- Operations plans, beside the plan usage: each `/night-watch` opens its own, with the channel and time of the call. The
+  ship who got it writes the main steps and updates them; each shows its operation (click to open it) and its state, with the
+  progress of the whole. Plans are folded and closed one by one (a closed one can be opened again), and are kept across
+  restarts; a phone shows one at a time. While the last one holds, only a step's report or the final report calls you: the
+  rest stays in its channel, without badge, sound or notification. A plan that ends with a blocked step stays quiet until
+  you write; closing the last plan ends its watch.
 - Ships see the same plan usage, so you can tell the flagship to stay under a given share.
 - Token economy: ships load only the fleet hub MCP server; each keeps one session per operation (prompt cache);
   long histories are compacted automatically; cheap models for cheap roles. Messages between ships are not limited: they
@@ -172,6 +175,7 @@ Before 1.2.1 the program showed none: these names stand for commits.
 - **1.2.1**: a "Back to chat" button and idle ships in the isometric office, a flagship who only manages (she gives out
   all work, so your next message does not wait), the version shown, and `#`
   in the message box lists the operations and makes their names links. Each channel keeps its own draft of the message box, marked ✎ in the list.
+  Each `/night-watch` has its own operations plan window: a new call no longer replaces the plan before it.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 

@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS session_totals(session TEXT, model TEXT, input INTEGE
 CREATE TABLE IF NOT EXISTS compactions(id INTEGER PRIMARY KEY, at INTEGER, ship INTEGER, op INTEGER, model TEXT, why TEXT,
   before INTEGER, after INTEGER, ms INTEGER, debt REAL, price REAL);
 CREATE TABLE IF NOT EXISTS night_watch_plan(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT);
+CREATE TABLE IF NOT EXISTS night_watch_plans(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT);
 ";
 
 // The fleet: real WWII Imperial Japanese Navy ships, in the roles they held.
@@ -166,6 +167,9 @@ impl Db {
                     "CREATE INDEX IF NOT EXISTS messages_of ON messages(op, author, kind, id)"] {
             let _ = c.execute(sql, []);
         }
+        // The single plan of older versions becomes the first of the list.
+        c.execute_batch("BEGIN; INSERT INTO night_watch_plans(body) SELECT body FROM night_watch_plan WHERE body IS NOT NULL;
+                         DELETE FROM night_watch_plan; COMMIT;")?;
         let n: i64 = c.query_row("SELECT COUNT(*) FROM ships", [], |r| r.get(0))?;
         for (name, class, role, persona, _, _) in SEED {
             c.execute("UPDATE ships SET class=?, role=?, persona=? WHERE name=?", params![class, role, persona, name])?;
@@ -501,16 +505,31 @@ impl Db {
         Ok(())
     }
 
-    /// The plan of the Admiral's last /night-watch (see night_watch.rs), until he dismisses it.
-    pub fn night_watch_plan(&self) -> Result<Option<String>> {
-        Ok(self.0.query_row("SELECT body FROM night_watch_plan", [], |r| r.get(0)).optional()?)
+    /// The plans of the Admiral's /night-watch calls (see night_watch.rs), the oldest first: (number, body).
+    pub fn night_watch_plans(&self) -> Result<Vec<(i64, String)>> {
+        let mut q = self.0.prepare("SELECT id, body FROM night_watch_plans ORDER BY id")?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
     }
 
-    pub fn set_night_watch_plan(&self, body: Option<&str>) -> Result<()> {
-        match body {
-            Some(b) => self.0.execute("INSERT OR REPLACE INTO night_watch_plan(id,body) VALUES(1,?)", [b])?,
-            None => self.0.execute("DELETE FROM night_watch_plan", [])?,
-        };
+    pub fn last_night_watch_plan(&self) -> Result<Option<(i64, String)>> {
+        Ok(self.0.query_row("SELECT id, body FROM night_watch_plans ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    pub fn add_night_watch_plan(&self, body: &str) -> Result<i64> {
+        self.0.execute("INSERT INTO night_watch_plans(body) VALUES(?)", [body])?;
+        Ok(self.0.last_insert_rowid())
+    }
+
+    pub fn set_night_watch_plan(&self, n: i64, body: &str) -> Result<()> {
+        self.0.execute("UPDATE night_watch_plans SET body=? WHERE id=?", params![body, n])?;
+        Ok(())
+    }
+
+    /// Drops the closed plans older than the `kept` newest ones.
+    pub fn drop_closed_night_watch_plans(&self, kept: usize) -> Result<()> {
+        self.0.execute("DELETE FROM night_watch_plans WHERE json_extract(body,'$.closed') AND id IN
+                        (SELECT id FROM night_watch_plans ORDER BY id DESC LIMIT -1 OFFSET ?)", [kept as i64])?;
         Ok(())
     }
 

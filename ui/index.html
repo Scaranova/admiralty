@@ -20,12 +20,18 @@ h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2
 .box2 .row{display:flex;justify-content:space-between;color:var(--ink)}.box2 .row i{font-style:normal;color:var(--ink2)}
 .box2 .bar{height:5px;background:var(--line);border-radius:3px;margin:2px 0 6px;overflow:hidden}.box2 .bar b{display:block;height:100%;border-radius:3px}
 .box2 .uh{cursor:pointer;user-select:none}.box2 .uh .arr{float:none;display:inline-block;font-size:16px;line-height:11px;vertical-align:-1px;color:var(--gold);transition:transform .2s;margin-right:3px}.box2.open .uh .arr{transform:rotate(90deg)}
-#uref,#fx{background:none;border:0;color:var(--ink2);padding:0 0 0 5px;font-size:13px;line-height:1}#uref:hover,#fx:hover{color:var(--ink)}
+#uref{background:none;border:0;color:var(--ink2);padding:0 0 0 5px;font-size:13px;line-height:1}#uref:hover{color:var(--ink)}
 /* The panel unfolds and pushes the lists down. */
-#upanel,#fpanel{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}.box2.open #upanel,.box2.open #fpanel{grid-template-rows:1fr}
-#upanel>div,#fpanel>div{overflow:hidden;min-height:0;visibility:hidden;transition:visibility .3s}.box2.open #upanel>div,.box2.open #fpanel>div{visibility:visible}
+#upanel,.fpanel{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}.box2.open #upanel,.box2.open .fpanel{grid-template-rows:1fr}
+#upanel>div,.fpanel>div{overflow:hidden;min-height:0;visibility:hidden;transition:visibility .3s}.box2.open #upanel>div,.box2.open .fpanel>div{visibility:visible}
 /* The operations plan, after /night-watch. */
-#fnow .cur{color:var(--ink2);overflow-wrap:anywhere}#fnow .cur b{color:var(--ink);font-weight:400}#finplan.open #fnow .cur:not(.end){display:none}#fnow .ttl{color:var(--ink);font-weight:600;margin-bottom:4px;overflow-wrap:anywhere}#finplan .fs .tx{overflow-wrap:anywhere}
+.plan .cur{color:var(--ink2);overflow-wrap:anywhere}.plan .cur b{color:var(--ink);font-weight:400}.plan.open .cur:not(.end){display:none}.plan .ttl{color:var(--ink);font-weight:600;margin-bottom:4px;overflow-wrap:anywhere}.plan .fs .tx{overflow-wrap:anywhere}
+.plan .from{font-size:11px;color:var(--ink2);margin-bottom:4px;overflow-wrap:anywhere}
+/* Many plans scroll among themselves: the lists below stay in reach. */
+#pboxes{max-height:50vh;overflow-y:auto}#pboxes .box2{margin:0 0 8px}#plans{margin:8px 0}
+#ptabs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:11px;color:var(--ink2);margin-bottom:4px}#ptabs:empty{display:none}
+#ptabs button{padding:1px 8px;font-size:11px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;color:var(--ink)}#ptabs button.on{border-color:var(--gold);color:var(--gold)}#ptabs button.shut{border-style:dashed;color:var(--ink2)}
+.px{float:right;background:none;border:0;color:var(--ink2);padding:0 0 0 5px;font-size:13px;line-height:1}.px:hover{color:var(--ink)}
 .fs{display:grid;grid-template-columns:16px minmax(0,1fr);width:100%;margin:0;padding:5px 2px;background:none;border:0;border-top:1px solid var(--line);border-radius:0;color:var(--ink);font:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
 .fs:hover:enabled{background:var(--line)}.fs:disabled{cursor:default;opacity:1}
 .fs .mk{color:var(--c)}.fs .sub{display:block;font-size:11px;color:var(--ink2)}.fs .sub b{color:var(--c);font-weight:400}
@@ -216,8 +222,7 @@ body.embed #log::before{left:0}
       <div class="plate"><svg id="g-rate"></svg><div class="duo"><svg id="g-out"></svg><svg id="g-fuel"></svg></div></div>
       <div class="log2" id="ulog"></div>
     </div></div></div>
-  <div id="finplan" class="box2" hidden><div class="uh" id="ftog" title="Show or hide the steps" role="button" tabindex="0" aria-expanded="false" aria-controls="fpanel"><span class="arr">▸</span>Operations plan<button id="fx" title="Dismiss the plan" aria-label="Dismiss the plan" style="float:right">✕</button><span id="fnum"></span></div><div id="fnow"></div>
-    <div id="fpanel"><div id="fsteps"></div></div></div>
+  <div id="plans" hidden><div id="ptabs"></div><div id="pboxes"></div></div>
   <a class="item" href="office/">⚓ Isometric office</a>
   <div class="item" id="newop">＋ New operation</div>
   <h2>Operations</h2><div id="ops"></div>
@@ -316,7 +321,7 @@ async function load(){const d=await api('/api/snapshot'),before=S.ops
   S.service=d.service||{};S.thinks={};(d.thinks||[]).forEach(x=>S.thinks[`${x.ship}:${x.op}`]=x.think);S.models={};(d.models||[]).forEach(x=>S.models[`${x.ship}:${x.op}`]=x.model);S.briefs=d.briefs||{};d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
   if(!$('wd').value)$('wd').value=d.home;S.shells={};(d.shells||[]).forEach(x=>S.shells[`${x.ship}:${x.op}`]=x.shells)
   const k=d.tokens||{};S.tok=k.recent||[];S.total=k.totals||{};S.plan=k.plan||[]
-  paused(d.paused);usage(d.usage);$('ver').textContent=d.version||'';$('ver').hidden=!d.version;S.ready=true;S.fin=d.night_watch_plan;finPlan();gauges();side();stage()
+  paused(d.paused);usage(d.usage);$('ver').textContent=d.version||'';$('ver').hidden=!d.version;S.ready=true;S.plans=d.night_watch_plans;finPlan();gauges();side();stage()
   if(EMBED&&S.cur&&!op())gone()}  // deleted elsewhere: no composer whose sends would fail
 function paused(at){$('paused').hidden=!at;if(at)$('paused').firstChild.textContent=`⏸ Fleet paused since ${new Date(at).toLocaleString([],{dateStyle:'short',timeStyle:'short'})}. Your messages wait until you resume.`}
 function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)return
@@ -325,19 +330,32 @@ function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)retur
     return `<div class="row"><span>${l}</span><span>${p} % <i>· resets in ${left(x.resetsAt)}</i></span></div><div class="bar"><b style="width:${Math.min(100,p)}%;background:${c}"></b></div>`}
   $('ubars').innerHTML=row('five_hour','5-hour window')+row('seven_day','Week')
   $('uat').textContent=new Date(u.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}
-// ---- The operations plan: what the flagship set herself after /night-watch. All its text comes from ships.
+// ---- The operations plans, one for each /night-watch: what its ship set herself. All their text comes from ships.
 const FIN={waiting:['○','#93a0b8'],'in progress':['▶','#f0b232'],done:['✓','#2ecc71'],blocked:['■','#ff7b6b'],'left out':['–','#8a94a6']}
 const FINISHED=s=>s.state==='done'||s.state==='left out'
-function finPlan(){const p=S.fin;$('finplan').hidden=!p;if(!p)return
-  const v=p.steps,n=v.filter(s=>s.state==='done').length,all=v.length>0&&v.every(FINISHED),out=v.filter(s=>s.state==='left out').length
-  const now=v.find(s=>s.state==='blocked')||v.find(s=>s.state==='in progress')||v.find(s=>!FINISHED(s))
-  $('fnum').textContent=v.length?`${n} of ${v.length}`:''
-  $('fnow').innerHTML=(p.title?`<div class="ttl">${esc(p.title)}</div>`:'')+(v.length?`<div class="bar" role="progressbar" aria-label="Steps done" aria-valuemin="0" aria-valuemax="${v.length}" aria-valuenow="${n}"><b style="width:${100*n/v.length}%;background:#2ecc71"></b></div>`:'')
+const ALL_FINISHED=p=>p.steps.length>0&&p.steps.every(FINISHED)
+// Which are folded stays in this browser; a phone shows one at a time.
+const FOLDS=(()=>{try{return JSON.parse(localStorage.getItem('admiralty-plans')||'{}')}catch(e){return{}}})(),PHONE=matchMedia('(max-width:760px)')
+function planBox(p,newest){const v=p.steps,n=v.filter(s=>s.state==='done').length,all=ALL_FINISHED(p),out=v.filter(s=>s.state==='left out').length
+  const now=v.find(s=>s.state==='blocked')||v.find(s=>s.state==='in progress')||v.find(s=>!FINISHED(s)),open=!!(FOLDS[p.n]??(p.n===newest?1:0))
+  const from=S.ops.find(o=>o.id===p.op),where=from?.kind==='dm'?'direct line':from?ANCHOR+esc(from.name):p.name?esc(p.name)+' (deleted)':''
+  const when=new Date(p.at).toLocaleString([], {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
+  const steps=v.map((s,i)=>{const[mark,c]=FIN[s.state]||FIN.waiting,o=S.ops.find(o=>o.id===s.op)
+    const at=!o?`${esc(s.name)} (deleted)`:o.kind==='dm'?'direct line':ANCHOR+esc(o.name)
+    return `<button type="button" class="fs ${s.state==='done'?'done':''}" style="--c:${c}" ${o?`data-to="${o.id}" title="Open ${o.kind==='dm'?'the direct line':'#'+esc(o.name)}"`:'disabled'}><span class="mk" aria-hidden="true">${mark}</span><span><span class="tx">${i+1}. ${esc(s.text)}</span><span class="sub">${at} · <b>${esc(s.state)}${s.why?': '+esc(s.why):''}</b></span></span></button>`}).join('')
+  return `<div class="box2 plan ${open?'open':''}" data-key="${p.n}" data-n="${p.n}"><div class="uh" role="button" tabindex="0" aria-expanded="${open}" title="Show or hide the steps"><span class="arr">▸</span>Plan ${p.n}<button type="button" class="px" title="Close this plan" aria-label="Close plan ${p.n}">✕</button><span>${all?'✓ finished':v.length?`${n} of ${v.length}`:''}</span></div>`
+    +`<div class="from">${where}${where?' · ':''}${when}</div>`+(p.title?`<div class="ttl">${esc(p.title)}</div>`:'')
+    +(v.length?`<div class="bar" role="progressbar" aria-label="Steps done" aria-valuemin="0" aria-valuemax="${v.length}" aria-valuenow="${n}"><b style="width:${100*n/v.length}%;background:#2ecc71"></b></div>`:'')
     +(all?`<div class="cur end"><b>✓ All steps are ${out?`finished, ${out} left out`:'done'}.</b></div>`:!v.length?`<div class="cur end">${esc(ship(p.ship)?.name||'The flagship')} has not written the plan yet.</div>`
       :`<div class="cur">${esc(now.state)}: <b>${esc(now.text)}</b></div>`)
-  draw($('fsteps'),v.map((s,i)=>{const[mark,c]=FIN[s.state]||FIN.waiting,o=S.ops.find(o=>o.id===s.op)
-    const where=!o?`${esc(s.name)} (deleted)`:o.kind==='dm'?'direct line':ANCHOR+esc(o.name)
-    return `<button type="button" class="fs ${s.state==='done'?'done':''}" data-key="${i}" style="--c:${c}" ${o?`data-to="${o.id}" title="Open ${o.kind==='dm'?'the direct line':'#'+esc(o.name)}"`:'disabled'}><span class="mk" aria-hidden="true">${mark}</span><span><span class="tx">${i+1}. ${esc(s.text)}</span><span class="sub">${where} · <b>${esc(s.state)}${s.why?': '+esc(s.why):''}</b></span></span></button>`}).join(''))}
+    +`<div class="fpanel"><div>${steps}</div></div></div>`}
+function finPlan(){const list=[...S.plans||[]].reverse();$('plans').hidden=!list.length
+  const shown=list.filter(p=>!p.closed),newest=shown[0]?.n,sel=shown.find(p=>p.n===S.psel)?.n??newest
+  const chip=(p,cls)=>`<button type="button" class="${cls}" data-key="${p.n}" data-n="${p.n}" title="${esc(p.title||p.name||'')}">${p.closed?'↺ ':''}Plan ${p.n}</button>`
+  const tabs=PHONE.matches?(list.length>1||!shown.length?list.map(p=>chip(p,p.closed?'shut':p.n===sel?'on':'')):[]):list.filter(p=>p.closed).map(p=>chip(p,'shut'))
+  draw($('ptabs'),(tabs.length&&!PHONE.matches?'<span data-key="h">Closed:</span>':'')+tabs.join(''))
+  draw($('pboxes'),shown.filter(p=>!PHONE.matches||p.n===sel).map(p=>planBox(p,newest)).join(''))}
+PHONE.addEventListener('change',finPlan)
 // ---- Gauges: engine-room dials of the 1940s, brass on grey paint.
 // Each dial holds one moving value; needle and figure are both drawn from it, so that they always agree.
 // A travel lasts as long as the refresh interval, plus a hair so that a late timer leaves no pause.
@@ -739,15 +757,20 @@ $('uref').onclick=e=>{e.stopPropagation();$('uat').textContent='…';api('/api/u
 function fold(open){$('usage').classList.toggle('open',open);$('utog').setAttribute('aria-expanded',open);try{localStorage.setItem('admiralty-gauges',open?1:'')}catch(e){};if(open)gauges('snap');else settle()}
 const toggle=()=>fold(!$('usage').classList.contains('open'))
 $('utog').onclick=$('ubars').onclick=toggle
-// The plan opens unfolded: he asked for it. Folded, it shows the step under way.
-function foldPlan(open){$('finplan').classList.toggle('open',open);$('ftog').setAttribute('aria-expanded',open);try{localStorage.setItem('admiralty-plan',open?1:0)}catch(e){}}
-const togglePlan=()=>foldPlan(!$('finplan').classList.contains('open'))
-$('ftog').onclick=$('fnow').onclick=togglePlan
-$('ftog').onkeydown=e=>{if(e.target===$('ftog')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();togglePlan()}}
-$('fsteps').onclick=e=>{const b=e.target.closest('[data-to]');if(b&&S.ops.some(o=>o.id===+b.dataset.to))open(+b.dataset.to)}
-$('fx').onclick=e=>{e.stopPropagation();const p=S.fin;if(!p)return
-  if(!(p.steps.length&&p.steps.every(FINISHED))&&!confirm('The plan is not finished. Dismiss it? The ships go on; only the panel goes, until your next /night-watch.'))return
-  api('/api/night-watch-plan/dismiss',{at:p.at})}
+// The newest plan opens unfolded: he asked for it. Folded, a plan shows the step under way.
+const planOf=el=>S.plans.find(p=>p.n===+el.closest('[data-n]')?.dataset.n)
+function foldPlan(box){FOLDS[box.dataset.n]=box.classList.contains('open')?0:1;try{localStorage.setItem('admiralty-plans',JSON.stringify(FOLDS))}catch(e){};finPlan()}
+function closePlan(p,closed){api('/api/night-watch-plan/close',{n:p.n,closed})}
+$('pboxes').onclick=e=>{const box=e.target.closest('.plan'),to=e.target.closest('[data-to]'),p=box&&planOf(box);if(!p)return
+  if(to){if(S.ops.some(o=>o.id===+to.dataset.to))open(+to.dataset.to);return}
+  if(e.target.closest('.px')){
+    // Only the last one holds his notifications: closing it ends that, which he is told.
+    if(!ALL_FINISHED(p)&&!p.ended&&p.n===S.plans.at(-1).n&&!confirm('The plan is not finished. Close it? The ships go on and you can open it again, but its night watch no longer holds your notifications.'))return
+    return closePlan(p,true)}
+  if(e.target.closest('.uh,.cur,.ttl,.from'))foldPlan(box)}
+$('pboxes').onkeydown=e=>{if(e.target.classList.contains('uh')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();foldPlan(e.target.closest('.plan'))}}
+$('ptabs').onclick=e=>{const b=e.target.closest('button'),p=b&&planOf(b);if(!p)return
+  S.psel=p.n;if(p.closed)closePlan(p,false);else finPlan()}
 $('utog').onkeydown=e=>{if(e.target===$('utog')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggle()}}
 $('paused').querySelector('button').onclick=async e=>{const b=e.target;b.disabled=true
   try{const r=await api('/api/operations',{text:'/resume',workdir:$('wd').value,dm:null});if(r.notice)notice(r.notice,r.ok===false)}finally{b.disabled=false}}
@@ -853,7 +876,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
   ws.onmessage=e=>{const v=JSON.parse(e.data)
     if(v.kind==='operations')return load()
     if(v.kind==='paused')return paused(v.at)
-    if(v.kind==='night_watch_plan'){S.fin=v.plan;return finPlan()}
+    if(v.kind==='night_watch_plans'){S.plans=v.plans;return finPlan()}
     if(v.kind==='usage'){const w=v.usage.info?.unifiedWindows?.five_hour;if(w)(S.plan??=[]).push([v.usage.at,w.resetsAt,w.utilization]);usage(v.usage);return gauges()}
     if(v.kind==='tokens'){(S.tok??=[]).push(v);const t=(S.total??={})[v.ship]??=[0,0,0,0];v.n.forEach((x,i)=>t[i]+=x);return gauges()}
     if(v.kind==='shells'){(S.shells??={})[`${v.ship}:${v.op}`]=v.shells;if(v.op===S.cur)stage();return}

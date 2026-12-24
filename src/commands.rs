@@ -270,7 +270,10 @@ async fn order(app: Arc<App>, t: Template, args: &str, channel: Option<Operation
             }
         };
         // Before she can read the order, whose first act is to write the plan.
-        if t.name == "night-watch" { crate::night_watch::begin(&app, to.unwrap_or(o.flagship), id).await?; }
+        if t.name == "night-watch" {
+            let n = crate::night_watch::begin(&app, to.unwrap_or(o.flagship), id).await?;
+            sent.push_str(&format!("\n\nThis watch's plan is number {n} (`plan` of night_watch_plan)."));
+        }
         crate::give_order(app.clone(), id, &typed, &sent, "Admiral", to).await.map_err(|e| anyhow::anyhow!(e.1))?;
         if t.hold {
             app.held.lock().unwrap().insert(id);

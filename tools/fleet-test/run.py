@@ -408,7 +408,8 @@ def a_second_daemon_leaves_the_database_alone(f):
 
 
 def night_watch_has_a_plan(f):
-    plan = lambda: f.api("snapshot")["night_watch_plan"]
+    plans = lambda: f.api("snapshot")["night_watch_plans"]
+    plan = lambda: (plans() or [None])[-1]
     write = lambda by, **b: f.tell(by, "night_watch_plan", b)
     steps = [{"text": "Build <b>it</b>", "operation": "docs", "state": "in progress"}, {"text": "Merge it"}]
     f.tell("Nagato", "create_operation", {"order": "write the docs", "name": "docs"})
@@ -418,7 +419,7 @@ def night_watch_has_a_plan(f):
     assert plan()["ship"] == f.id["Nagato"] and plan()["steps"] == []
     assert "night_watch_plan" in f.got("Nagato")[-1] and "the docs" in f.got("Nagato")[-1], f.got("Nagato")[-1]
     assert "error" in write("Mutsu", steps=steps) and plan()["steps"] == []
-    assert write("Nagato", steps=steps) == {"ok": True, "done": "0 of 2"}
+    assert write("Nagato", steps=steps) == {"ok": True, "done": "0 of 2", "plan": 1}
     assert write("Nagato", step=1, state="done")["done"] == "1 of 2"
     write("Nagato", step=2, state="blocked", why="no slot")
     docs = next(o["id"] for o in f.api("snapshot")["operations"] if o["name"] == "docs")
@@ -431,12 +432,22 @@ def night_watch_has_a_plan(f):
     assert plan() == seen
     f.api(f"operations/{docs}/delete", {})
     assert write("Nagato", step=2, state="done")["done"] == "2 of 2" and plan()["steps"][0]["name"] == "docs"
+    # A second call in the same channel, and one in another: each has its own plan, and none is overwritten.
+    seen = plan()
     f.order("/night-watch again")
     f.idle()
-    assert plan()["steps"] == [] and plan()["at"] > seen["at"]
-    assert not f.api("night-watch-plan/dismiss", {"at": seen["at"]})["ok"] and plan()
-    assert f.api("night-watch-plan/dismiss", {"at": plan()["at"]})["ok"] and plan() is None
-    assert "error" in write("Nagato", steps=steps)
+    assert "plan is number 2" in f.got("Nagato")[-1], f.got("Nagato")[-1]
+    assert plans()[0] == seen and plan()["steps"] == [] and plan()["at"] > seen["at"]
+    other = f.api("operations", {"text": "/night-watch elsewhere", "workdir": f.repo, "dm": f.id["Nagato"]})
+    f.idle()
+    assert [p["n"] for p in plans()] == [1, 2, 3] and plan()["op"] == other["id"], plans()
+    assert write("Nagato", steps=[{"text": "Second"}])["plan"] == 2, "the latest of the channel she writes from"
+    assert write("Nagato", plan=1, step=2, state="in progress")["plan"] == 1
+    assert [p["steps"][0]["text"] for p in plans()[:2]] == ["Build <b>it</b>", "Second"]
+    # Closing keeps the plan; it can be opened again.
+    assert f.api("night-watch-plan/close", {"n": 1})["ok"] and plans()[0]["closed"]
+    assert f.api("night-watch-plan/close", {"n": 1, "closed": False})["ok"] and not plans()[0]["closed"]
+    assert not f.api("night-watch-plan/close", {"n": 9})["ok"]
     # Only a flagship is offered the tool.
     assert (f.entries("Nagato", "flagship")[0], f.entries("Mutsu", "flagship")[0]) == ("1", "0")
     for flag in ("1", "0"):
