@@ -6,7 +6,7 @@ from .models import CONFIRMED, WAITING, Order, quantities
 
 def waiting(store) -> list[Order]:
     """The first one confirmed comes first."""
-    return sorted((o for o in store.orders.values() if o.status == WAITING), key=lambda o: (o.confirmed, o.id))
+    return store.orders_in(WAITING)
 
 
 def in_line(store, wanted: dict[str, int]) -> bool:

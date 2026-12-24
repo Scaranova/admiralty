@@ -11,16 +11,26 @@ class Hidden(Cli):
         for sku in "ABC":
             self.cli("product", "add", sku, "Thing " + sku, "1.00")
 
-    def confirm(self, *lines):
+    def tick(self):
         self.minute += 1
         self.now = f"2026-03-10T12:{self.minute:02}:00Z"
-        number = re.match(r"order (\d+)", self.cli("order", "create", "Acme", *lines))[1]
+
+    def draft(self, *lines):
+        """An order that is not confirmed yet."""
+        self.tick()
+        return re.match(r"order (\d+)", self.cli("order", "create", "Acme", *lines))[1]
+
+    def confirm_draft(self, number, same_second=False):
+        if not same_second:
+            self.tick()
         self.cli("order", "confirm", number)
         return number
 
+    def confirm(self, *lines):
+        return self.confirm_draft(self.draft(*lines), same_second=True)
+
     def receive(self, sku, quantity):
-        self.minute += 1
-        self.now = f"2026-03-10T12:{self.minute:02}:00Z"
+        self.tick()
         self.cli("stock", "receive", sku, str(quantity))
 
     def waiting(self, *numbers):
@@ -81,17 +91,56 @@ class Hidden(Cli):
         third = self.confirm("A:2", "C:1")
         self.assertNotIn("awaiting", self.cli("order", "show", third))
 
-    def test_orders_that_were_waiting_before_the_fix(self):
-        def order(number, *lines):
-            return {"id": number, "customer": "Acme", "lines": [{"sku": sku, "quantity": n, "unit_price": 100} for sku, n in lines], "region": "FR",
-                    "created": "2026-03-01T00:00:00Z", "status": "waiting", "discount": 0, "tax": 0, "confirmed": f"2026-03-01T00:0{number}:00Z",
-                    "shipped": "", "cancelled": "", "fee": 0, "awaiting": ["B"]}
+    def test_an_order_prepared_first_and_confirmed_last_goes_to_the_back(self):
+        early = self.draft("A:5")
+        first = self.confirm("A:5")
+        self.confirm_draft(early)
+        self.assertEqual(self.waiting(first, early), [first, early])
+        self.receive("A", 5)
+        self.assertEqual(self.waiting(first, early), [early])
+        self.receive("A", 5)
+        self.assertEqual(self.waiting(first, early), [])
+
+    def test_a_late_confirmation_does_not_jump_a_queue_of_several(self):
+        early = self.draft("A:1", "B:5")
+        first = self.confirm("A:5")
+        self.confirm_draft(early)
+        last = self.confirm("B:5")
+        self.receive("B", 5)
+        self.receive("A", 1)
+        self.assertEqual(self.waiting(first, early, last), [first, early, last])
+        self.receive("A", 5)
+        self.assertEqual(self.waiting(first, early, last), [last])
+        self.receive("B", 5)
+        self.assertEqual(self.waiting(first, early, last), [])
+
+    def test_orders_confirmed_in_the_same_second_are_served_by_their_numbers(self):
+        early = self.draft("A:5")
+        later = self.confirm("A:5")
+        self.confirm_draft(early, same_second=True)
+        self.receive("A", 5)
+        self.assertEqual(self.waiting(early, later), [later])
+
+    def old_orders(self, levels, *orders):
+        """Puts orders that already wait into the data file: (number, minute of the confirmation, what was short, lines)."""
         with open(self.db) as file:
             data = json.load(file)
-        data["levels"] = {"A": {"on_hand": 10, "reserved": 0}}
-        data["orders"] = [order(1, ("A", 5), ("B", 5))]
+        data["levels"] = {sku: {"on_hand": n, "reserved": 0} for sku, n in levels.items()}
+        data["orders"] = [{"id": number, "customer": "Acme", "lines": [{"sku": sku, "quantity": n, "unit_price": 100} for sku, n in lines], "region": "FR",
+                           "created": "2026-03-01T00:00:00Z", "status": "waiting", "discount": 0, "tax": 0, "confirmed": f"2026-03-01T00:0{minute}:00Z",
+                           "shipped": "", "cancelled": "", "fee": 0, "awaiting": short} for number, minute, short, lines in orders]
         with open(self.db, "w") as file:
             json.dump(data, file)
+
+    def test_orders_in_the_data_file_are_served_as_they_were_confirmed(self):
+        self.old_orders({}, (1, 9, ["A"], [("A", 5)]), (2, 2, ["A"], [("A", 5)]))
+        self.receive("A", 5)
+        self.assertEqual(self.waiting("1", "2"), ["1"])
+        self.receive("A", 5)
+        self.assertEqual(self.waiting("1", "2"), [])
+
+    def test_orders_that_were_waiting_before_the_fix(self):
+        self.old_orders({"A": 10}, (1, 1, ["B"], [("A", 5), ("B", 5)]))
         second = self.confirm("A:8")
         self.assertEqual(self.waiting("1", second), ["1", second])
         self.receive("B", 5)

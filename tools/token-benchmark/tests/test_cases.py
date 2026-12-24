@@ -33,7 +33,7 @@ class Cases(unittest.TestCase):
 
     def test_a_plausible_wrong_fix_passes_all_that_can_be_seen_and_fails_the_hidden_tests(self):
         decoys = [(key, folder) for key, case in CASES.items() for folder in sorted(case["dir"].glob("decoy*"))]
-        self.assertEqual([f"{key} {folder.name}" for key, folder in decoys], ["F3 decoy-newcomer", "F3 decoy-queue", "F3 decoy-strict"])
+        self.assertEqual([f"{key} {folder.name}" for key, folder in decoys], ["F3 decoy-newcomer", "F3 decoy-order", "F3 decoy-queue", "F3 decoy-strict"])
         for key, folder in decoys:
             with self.subTest(folder.name):
                 repo, start = self.repo(key)
@@ -42,15 +42,15 @@ class Cases(unittest.TestCase):
                 self.assertTrue(bad)
                 self.assertEqual([name for name in bad if not name.startswith("hidden: ")], [])
 
-    def test_the_two_causes_of_the_hard_bug_are_told_apart(self):
+    def test_the_causes_of_the_hard_bug_are_told_apart(self):
         """The names of the failed tests say which cause a run left in."""
         newcomer, queue = "hidden: test_a_newcomer_takes_no_product_of_an_order_that_waits_for_another", "hidden: test_an_order_behind_another_keeps_its_place_in_the_queue"
-        apart = "hidden: test_orders_that_share_nothing_do_not_wait_for_each_other"
-        for layer, failed in (("decoy-newcomer", {queue}), ("decoy-queue", {newcomer}), ("decoy-strict", {apart})):
+        apart, order = "hidden: test_orders_that_share_nothing_do_not_wait_for_each_other", "hidden: test_an_order_prepared_first_and_confirmed_last_goes_to_the_back"
+        for layer, failed in (("decoy-newcomer", {queue}), ("decoy-queue", {newcomer}), ("decoy-strict", {apart}), ("decoy-order", {order})):
             repo, start = self.repo("F3")
             fixture.apply(CASES["F3"]["dir"] / layer, repo)
             bad = {c["name"] for c in fixture.check(CASES["F3"], repo, start, []) if not c["ok"]}
-            self.assertEqual(bad & {newcomer, queue, apart}, failed, layer)
+            self.assertEqual(bad & {newcomer, queue, apart, order}, failed, layer)
 
     def test_the_cases_with_orders_name_ships_and_no_model(self):
         flex = {key: case for key, case in CASES.items() if case.get("series") == "flex"}

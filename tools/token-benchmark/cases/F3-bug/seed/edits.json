@@ -88,5 +88,10 @@
   "file": "docs/architecture.md",
   "old": "| `orders.py` | Life of an order: draft, confirmed, shipped or cancelled |",
   "new": "| `orders.py` | Life of an order: draft, waiting, confirmed, shipped or cancelled |\n| `backorders.py` | Orders that wait for goods, see `backorders.md` |"
+ },
+ {
+  "file": "stockroom/store.py",
+  "old": "    def next_order_id(self) -> int:\n",
+  "new": "    def orders_in(self, status: str) -> list[Order]:\n        \"\"\"The orders in this state, as they are in the file.\"\"\"\n        return [o for o in self.orders.values() if o.status == status]\n\n    def next_order_id(self) -> int:\n"
  }
 ]
