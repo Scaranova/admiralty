@@ -198,7 +198,23 @@ pub fn risk(cmd: &str, dirs: &[String], cwd: &str) -> Option<String> {
 /// The secret this path names, if it does.
 pub fn secret(path: &str) -> Option<&'static str> {
     let low = path.to_lowercase();
-    SECRETS.iter().copied().find(|p| mentions(&low, p))
+    // A project may have an environ.py of its own.
+    SECRETS.iter().copied().find(|p| mentions(&low, p) && (*p != "/environ" || low.contains("/proc/")))
+}
+
+/// Why a search that picks its files by this glob needs an approval. It may hold several, apart by spaces or commas; !… leaves out.
+pub fn glob_risk(glob: &str) -> Option<String> {
+    let mut left = vec![glob.to_string()];
+    let mut seen = 0;
+    while let Some(g) = left.pop() {
+        seen += 1;
+        if seen > 1000 { return Some("a glob too large to look through".into()); }
+        // The innermost braces first: one glob for each of their parts.
+        let braces = g.rfind('{').and_then(|a| g[a..].find('}').map(|b| (a, a + b)));
+        if let Some((a, b)) = braces { left.extend(g[a + 1..b].split(',').map(|part| format!("{}{part}{}", &g[..a], &g[b + 1..]))); continue; }
+        if let Some(p) = g.split([' ', '\t', '\n', ',']).filter(|p| !p.starts_with('!')).find_map(secret) { return Some(format!("touches {p}")); }
+    }
+    None
 }
 
 /// Run or obeyed by git and Claude Code, wherever it stands.
@@ -220,7 +236,7 @@ pub fn file_risk(path: &str, edits: bool, dirs: &[String], cwd: &str) -> Option<
     let names: Vec<String> = [&path, &short].into_iter().chain(&reals).map(|p| p.to_string_lossy().into_owned()).collect();
     if let Some(p) = names.iter().find_map(|n| secret(n)) { return Some(format!("touches {p}")); }
     if !edits { return None; }
-    if let Some(p) = SETTINGS.iter().find(|p| names.iter().any(|n| mentions(&n.to_lowercase(), p))) { return Some(format!("may change {p}")); }
+    if let Some(p) = SETTINGS.iter().find(|p| names.iter().any(|n| if p.starts_with('/') { n.starts_with(*p) } else { mentions(&n.to_lowercase(), p) })) { return Some(format!("may change {p}")); }
     let inside = reals.iter().all(|real| dirs.iter().map(String::as_str).chain(["/tmp"]).filter_map(|d| std::path::Path::new(d).canonicalize().ok())
         .any(|d| real.strip_prefix(d).is_ok_and(|rest| !rest.components().any(|c| OBEYED.iter().any(|o| c.as_os_str().eq_ignore_ascii_case(o))))));
     (!inside).then(|| format!("writes to {}", path.display()))

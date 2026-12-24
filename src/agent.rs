@@ -991,10 +991,8 @@ mod tests {
         assert_eq!(hint(flag, "Report: done"), "");
         // An order another ship gave is not hers to close.
         let third = db.add_task(op, "u", "", &other.name, "Atago", "", "", "").unwrap();
-        db.set_task_status(op, third, "open").unwrap();
         assert_eq!(hint(flag, "Report: done"), "");
         let id = db.add_task(op, "t", "", &other.name, &flag.name, "", "", "").unwrap();
-        db.set_task_status(op, id, "open").unwrap();
         let line = hint(flag, "Report: done");
         assert!(line.contains(&format!("Order {id} of @{}", other.name)) && line.contains("complete_task") && !line.contains("plan"), "{line}");
         assert!(!line.contains(&format!("Order {third}")) && !line.contains(&format!(", {third}")), "{line}");

@@ -471,11 +471,6 @@ impl Db {
         Ok(self.0.execute("UPDATE tasks SET started=0, assignee=? WHERE id=? AND op=? AND status<>'done'", params![assignee, id, op])?)
     }
 
-    pub fn set_task_status(&self, op: i64, id: i64, status: &str) -> Result<()> {
-        self.0.execute("UPDATE tasks SET status=? WHERE id=? AND op=?", params![status, id, op])?;
-        Ok(())
-    }
-
     /// A waiting order becomes open; false when it was not waiting (any more).
     pub fn release_task(&self, op: i64, id: i64) -> Result<bool> {
         self.0.execute("UPDATE tasks SET status='open' WHERE id=? AND op=? AND status='waiting'", params![id, op]).map(|n| n > 0).map_err(Into::into)

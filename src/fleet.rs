@@ -643,9 +643,9 @@ async fn risk_of(app: &App, me: &crate::db::Ship, o: &crate::db::Operation, tool
     let Some(command) = input["command"].as_str() else {
         dirs.extend(out);
         let edits = !["Read", "Grep", "Glob"].contains(&tool);
-        // Which files a search opens may stand in its pattern instead; !… leaves them out.
-        let picks = input[if tool == "Glob" { "pattern" } else { "glob" }].as_str().filter(|p| !p.starts_with('!'));
-        if let Some(p) = picks.and_then(crate::risk::secret) { return Some(format!("touches {p}")); }
+        // Which files a search opens may stand in its pattern instead.
+        let picks = input[if tool == "Glob" { "pattern" } else { "glob" }].as_str();
+        if let Some(why) = picks.and_then(crate::risk::glob_risk) { return Some(why); }
         return ["file_path", "notebook_path", "path"].iter().filter_map(|k| input[*k].as_str()).find_map(|p| crate::risk::file_risk(p, edits, &dirs, &cwd));
     };
     let asks = crate::risk::risk(command, &dirs, &cwd);
