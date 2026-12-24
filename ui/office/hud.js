@@ -129,7 +129,7 @@ export function createHud({ store, scene, director, openShip, openOp, layout, ma
     if (!list.length) return [empty(lost ? 'Connection lost: what awaits you is unknown.' : 'Nothing awaits you.')];
     return [h('ul', {}, ...list.map(a => h('li', { class: 'attention' },
       h('button', { type: 'button', class: 'row', 'data-key': `alert${a.id}`, onclick: () => go(() => openShip(a.ship, a.op)) },
-        h('b', { text: `${a.kind === 'permission' ? '🔐' : '❓'} ${a.who}` }),
+        h('b', { text: a.who }),
         h('small', { text: `${a.kind === 'permission' ? 'permission' : 'question'} · ${a.where}` }),
         h('span', { class: 'quote', text: String(a.text || '').slice(0, 400) })))))];
   }

@@ -74,13 +74,13 @@ a web UI, and an optional desktop window.
   opens it full screen (Esc or a click beside it closes, ← → go through the channel's pictures, a click on a large
   one shows it at full size). The type is read from the file's bytes; SVG and anything else stay downloads. A ship can send up to 10
   files in one message (`paths`): pictures show as a gallery, the others as download boxes; all are copied or none.
-- **Pins**: 📌 Pins in the header opens the channel's pinned messages, newest first; a click jumps to the message (a
-  folded thread opens). Pin or unpin any message from its 📌 button. Ships pin with `pin_message` (or `send_file` with
+- **Pins**: Pins in the header opens the channel's pinned messages, newest first; a click jumps to the message (a
+  folded thread opens). Pin or unpin any message from its Pin button. Ships pin with `pin_message` (or `send_file` with
   `pin: true`) and read them back with `list_pins`, e.g. "at every big step, send a screenshot of the app and pin it".
 - **Threads** (🧵, compact mode): everything said for one of the Admiral's orders (the flagship's answer, her
   orders to other ships, their replies and reports) folds under the first answer. Folded, it shows the number of
   answers and who answered; a click unfolds it. Questions and permission requests stay in the main line.
-- **Order board** (📋 Orders): the operation's orders in Waiting / Open / Under way / Done columns, with their
+- **Order board** (Orders): the operation's orders in Waiting / Open / Under way / Done columns, with their
   assignee, effort and dependencies. Reassign an order from its card; drop it on Done to close it.
 - **A model per order, not per ship**: whoever posts an order gives an effort (`light` → Haiku, `standard` → Sonnet,
   `deep` → Opus, or the ship's own top model). The ship keeps her role and switches model for that order inside her
@@ -176,6 +176,7 @@ Before 1.2.1 the program showed none: these names stand for commits.
   all work, so your next message does not wait), the version shown, and `#`
   in the message box lists the operations and makes their names links. Each channel keeps its own draft of the message box, marked ✎ in the list.
   Each `/night-watch` has its own operations plan window: a new call no longer replaces the plan before it.
+  The chat and the office share a new look: night navy and brass, signal flags and line icons, colours and sizes in `ui/theme.css`.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 
