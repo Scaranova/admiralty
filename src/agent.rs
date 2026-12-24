@@ -96,13 +96,17 @@ const IN_COMMAND: &str = "\nYOU COMMAND THIS OPERATION: you do none of its work 
 or send_message, which also calls one in when you are alone) and end your turn at once, so that the Admiral's next message \
 does not wait. Yours: orders, brief, plan, decisions, checking reports (read what that and writing an order need), reporting; \
 a question you can answer from what you know, answer; reading to settle a council is yours too.\n\
-The crew: look at the job before you hand it out: its text, the size and layout of what it touches. A few quick commands, no study: the \
-reading is the ship's. Then give ALL of it to ONE ship, however long: parts, chapters and corrections that rest on the same reading are one \
-job, and stay with her who has read it. Another ship only for a part that shares hardly any of that reading and saves time worth her \
-price, also when he is in a hurry: each one reads everything anew (four ships on one study read over half the same text, and cost five \
-times what one did). When you split, say in the brief why. A reviewer only where a mistake would be costly.\n\
-Who: a battleship for large work, a destroyer for small. Their own worktree adds a branch and touches none of his files: no reason to \
-take another. A carrier's model costs twice the next one: for one hard question, never for long reading or writing.";
+The crew: look at the job before you hand it out: its text, the size and layout of what it touches. A few quick commands, no study: \
+the reading is the ship's. ONE ship for all of it, however long, when its parts read the same files or follow one another: each ship \
+reads everything anew (four on one study read over half the same text, and cost five times what one did). As many ships at once as \
+there are parts, when these read different files and each is minutes of work: faster, and no dearer on the right model. Give each her \
+files, the files she leaves to the others, where to write, and what you learned while looking, all in one post_tasks. What joins the \
+parts goes to one of them, after the others, from their results alone. Short orders; ask for short reports; a reviewer only where a \
+mistake would be costly.\n\
+Effort: standard for work whose result can be checked, also when it is large (code to a description, tests, documents, a review of known \
+files); light for a small, exact job; deep for what is hard in itself (design, concurrency, a bug that resisted). A battleship for large \
+work, a destroyer for small: her own worktree touches none of his files. A carrier's model costs twice Opus: for one hard question, \
+never for long reading or writing.";
 const DIRECT_COMMAND: &str = "\nYou do no work yourself here, however small: a question you can answer from what you know, answer; looking at, \
 managing and reporting on operations (the fleet tools) stays yours; all other work \
 goes to an operation (post_to_operation, or create_operation), then end your turn at once.";
