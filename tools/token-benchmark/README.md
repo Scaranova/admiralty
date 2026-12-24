@@ -47,7 +47,7 @@ do. Each run says whether its mechanism was met; a run where it was not is left 
 **Cases with orders** (`F2` to `F5`, series `flex`) compare two builds that choose the models themselves, to judge a change of that choice
 (`builds.json`: `poc` is `after` and one more switch). They are always run with the free choice on a build. The task goes to the flagship, who is told
 to hand it out as orders on the board to ships the text names; no text names a model or an effort. F2: case 3, built by Yukikaze and reviewed by
-Atago. F3: a new hard bug for Mutsu, given by its symptom, with two causes. F4: case 4 for Yahagi. F5: case 6 split among Yukikaze, Musashi and Yamato;
+Atago. F3: a new hard bug for Mutsu, given by its symptom, with three causes. F4: a harder review than case 4's (its `change/` and `check.py`; `proof/` shows each seeded bug by a test) for Yahagi. F5: case 6 split among Yukikaze, Musashi and Yamato;
 its seed lets a format register by its file alone, so that three branches do not collide on one line. F3 and F4 have the same task without the orders
 for `plain`, to calibrate them.
 
