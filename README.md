@@ -180,12 +180,15 @@ Before 1.2.1 the program showed none: these names stand for commits.
   below the one its effort allows, and climbs to it when the ship says she is stuck or a second full review still has findings.
   In its trial of 12 runs, the feature job was finished in 0 of 3 runs with it on, against 3 of 3 with it off.
 
-- **1.2.1**: a "Back to chat" button and idle ships in the isometric office, a flagship who only manages (she gives out
-  all work, so your next message does not wait), the version shown, and `#`
-  in the message box lists the operations and makes their names links. Each channel keeps its own draft of the message box, marked ✎ in the list.
-  `/remember` and `/forget` manage the shared knowledge by hand.
-  Each `/night-watch` has its own operations plan window: a new call no longer replaces the plan before it.
-  The chat and the office share a new look: night navy and brass, signal flags and line icons, colours and sizes in `ui/theme.css`.
+- **1.2.1**:
+  - a new look for the chat and the office: night navy and brass, signal flags, line icons (colours and sizes in `ui/theme.css`);
+  - in the message box, `#` lists the operations and makes their names links, and each channel keeps its own draft, marked ✎ in the list;
+  - an operations plan window for each `/night-watch`: a new call no longer replaces the plan before it;
+  - in the office, a "Back to chat" button, and every ship always in sight: idle ones stroll about;
+  - a ship in command who only manages (she gives out all work, so your next message does not wait) and calls as many ships as
+    the job has separate parts; an output folder for each operation; a report that says when its order is still open;
+  - `/remember` and `/forget` for the shared knowledge, and ships who can no longer delete another repository's facts;
+  - the version shown.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 
