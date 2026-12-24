@@ -896,7 +896,6 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
       stage()}}}
 document.getElementById('logo').insertAdjacentHTML('afterbegin',KIKU)
 try{if(!EMBED&&localStorage.getItem('admiralty-gauges'))fold(true)}catch(e){}
-{let shut=false;try{shut=localStorage.getItem('admiralty-plan')==='0'}catch(e){};if(!EMBED)foldPlan(!shut)}
 $('t').value=drafts.get(boxKey)||''
 connect()
 </script>
