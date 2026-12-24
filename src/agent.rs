@@ -116,9 +116,11 @@ never for long reading or writing.";
 const DIRECT_COMMAND: &str = "\nOnly a very small job (see below) is yours to do here: a question you can answer from what you know, answer; looking at, \
 managing and reporting on operations (the fleet tools) stays yours; all other work \
 goes to an operation (post_to_operation, or create_operation), then end your turn at once.";
-const SMALL_JOB: &str = "\nA very small job, which you may do yourself, meets ALL of this: its place is known or found at once; it touches at \
-most two files; it takes a few minutes; it carries no risk (no security, data, migration or design choice). Run the matching test \
-yourself, then report. Anything larger, or in doubt, goes to a ship. If the job grows past these limits, stop and hand it out, saying what you have already changed.";
+const SMALL_JOB: &str = "\nA very small job, which you may do yourself: the whole order, not a part of it, meets ALL of this: its place is known \
+or found at once; it touches at most two files; it takes a few minutes; it carries no risk (no security, permissions, data, migration, \
+concurrency, public-interface or design choice). Run the matching test yourself, then report. Anything larger, or in doubt, goes to a ship. \
+If you work in the Admiral's own folder, not in a worktree of your own: hand the job out when a file it needs has uncommitted changes, \
+and do not commit unless he asked. If the job grows past these limits, undo your own edits and hand it out.";
 
 pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
     let command = match op.kind.as_str() {
@@ -1028,7 +1030,8 @@ mod tests {
             let hers = told(s, op("op", s.id));
             assert!(hers.contains(super::IN_COMMAND) && hers.contains(super::SMALL_JOB) && !hers.contains("however small"));
         }
-        for limit in ["known or found at once", "at most two files", "a few minutes", "no security, data, migration or design choice", "matching test", "in doubt", "grows past"] {
+        for limit in ["the whole order", "known or found at once", "at most two files", "a few minutes", "no security, permissions, data, migration, concurrency, public-interface or design choice",
+                      "matching test", "in doubt", "uncommitted changes", "do not commit", "undo your own edits"] {
             assert!(super::SMALL_JOB.contains(limit), "{limit}");
         }
         let another = told(other, op("op", flag.id));
