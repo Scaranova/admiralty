@@ -461,7 +461,9 @@ function setDraft(k,v,store=true){const had=drafts.has(k);v?drafts.set(k,v):draf
   if(store)try{v?localStorage.setItem(DRAFT+k,v):localStorage.removeItem(DRAFT+k)}catch(e){}
   if(had!==!!v&&S.ready)side()}
 const keep=()=>setDraft(boxKey,typed())
-const fill=()=>{$('t').value=drafts.get(boxKey)||$('t').dataset.auto||''}
+// What the box shows: the draft, behind the panel's recipient unless it names a ship already.
+function fill(){const t=$('t'),a=t.dataset.auto||'',v=drafts.get(boxKey)||'',named=[...v.matchAll(/@(\w+)/g)].some(m=>S.ships?.some(s=>s.name.toLowerCase()===m[1].toLowerCase()))
+  t.value=!v?a:named?v:a+v}
 // The cursor to give back. Chrome loses the one of a box without focus once the click that led here is done, so it is set
 // when the box gets focus (a click in the box then places it where he clicks).
 let caret=null
@@ -819,9 +821,7 @@ function tell(){if(!EMBED)return;const away=S.cur&&S.cur!==EMBED.op&&!(EMBED.op=
   toOffice({type:'admiralty-panel-title',text:$('title').textContent,at:away?S.cur:null})}
 // Text typed after picking a ship must reach her: her name is filled in, and can be removed.
 function address(){if(!EMBED)return;const t=$('t'),s=EMBED.only&&ship(EMBED.ship),a=s&&op()?.flagship!==s.id?`@${s.name} `:''
-  if(t.value===t.dataset.auto)t.value=''
-  t.dataset.auto=a
-  if(!t.value)t.value=a}
+  t.dataset.auto=a;fill()}
 function onlyBar(){const bar=$('onlybar'),s=EMBED&&S.cur===EMBED.op&&op()?.kind==='op'&&ship(EMBED.ship);bar.hidden=!s;if(!s)return
   // The filter does not change who receives an order: say so, or one typed to her reaches the flagship unnoticed.
   const lead=ship(op().flagship)
