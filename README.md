@@ -161,7 +161,8 @@ The program itself shows no version number: these names stand for commits.
   three runs per case): equal quality, and the six cases cost $2.77 against $2.94 (sums of medians). The one clear gain is
   the long conversation, $0.891 against $1.073, and faster; the switches were chosen after seeing that case, so this is not
   independent proof. Slightly worse: the bug fix takes about 1 s longer, the permission probe costs $0.159 against $0.136.
-  These sums do not compare with those of 1.1.0 above, which come from other runs.
+  Against plain Claude Code ($4.04 above) that is about 31 % less. This comparison is indirect: the two were measured hours
+  apart on slightly different setups, on which 1.1.0 cost $2.97 and $2.94. About half of the saving is the cheaper cache.
 - **1.3.0** (included, not enabled: no benefit proven): 1.2.0 with flexible effort and models. An order of the board starts at most one model
   below the one its effort allows, and climbs to it when the ship says she is stuck or a second full review still has findings.
   In its trial of 12 runs, the feature job was finished in 0 of 3 runs with it on, against 3 of 3 with it off.
@@ -178,6 +179,7 @@ The five were measured together: no gain is proven for any single one. No run ha
 `ADMIRALTY_COMPACT_AT_EXPIRY` and the five-minute cache are untested there. If anything looks odd, turn off
 `ADMIRALTY_COMPACT_AT_EXPIRY` first.
 Every switch is described in [docs/efficiency-switches.md](docs/efficiency-switches.md).
+Cost and time per case, with the limits of the measurement: [the benchmark report](tools/token-benchmark/results/REPORT.md).
 
 ## Commands
 
