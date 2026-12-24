@@ -222,7 +222,7 @@ test('a pause sends everyone off duty, and shells keep a ship at her desk', asyn
 test('a lost daemon drops the old states, a reconnection reads them again', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const daemon = fakeDaemon({ states: [{ ship: 2, op: 1, state: 'working', detail: '' }] });
-  const { store, director } = await setup(daemon);
+  const { store, scene, director } = await setup(daemon);
   const sockets = daemon.sockets;
   sockets.at(-1).onclose();
   assert.equal(store.state.connected, false);
@@ -231,11 +231,31 @@ test('a lost daemon drops the old states, a reconnection reads them again', asyn
   const second = sockets.at(-1);
   second.onopen = null;
   second.onclose();
-  assert.equal(director.describe(2).activity, 'away');
+  assert.equal(director.describe(2).activity, 'unknown');
+  assert.equal(director.describe(3).activity, 'unknown');
+  assert.deepEqual(scene.moves(2).at(-1), { room: 'lounge' }, 'she leaves the desk, not the building');
+  assert.ok(scene.calls.every(c => c[0] !== 'setVisible' || c[2] === true), 'nobody vanishes');
+  assert.deepEqual(scene.calls.filter(c => c[0] === 'setActivity' && c[1] === 2).at(-1), ['setActivity', 2, 'off']);
+  const walks = scene.moves(3).length;
+  // Every retry hangs: the daemon stays out of reach while time passes.
+  const hang = () => { if (sockets.at(-1) !== second) sockets.at(-1).onopen = null; };
+  for (let n = 0; n < 60; n++) { t.mock.timers.tick(3000); hang(); await tick(); }
+  assert.equal(director.describe(3).activity, 'unknown');
+  assert.ok(scene.moves(3).length > walks, 'they still stroll');
   daemon.snapshot.states = [{ ship: 2, op: 1, state: 'thinking', detail: '' }];
+  if (sockets.at(-1) !== second) sockets.at(-1).onclose();
   t.mock.timers.tick(2000);
   await tick();
   assert.equal(director.describe(2).activity, 'think');
+  store.stop();
+});
+
+test('an error left in a closed operation does not hold her at the dock', async () => {
+  const daemon = fakeDaemon({ operations: [{ id: 1, kind: 'op', status: 'done' }, { id: 2, kind: 'op', status: 'active' }],
+                              states: [{ ship: 2, op: 1, state: 'error', detail: 'usage limit' }, { ship: 3, op: 2, state: 'error', detail: 'x' }] });
+  const { store, director } = await setup(daemon);
+  assert.equal(director.describe(2).activity, 'off');
+  assert.equal(director.describe(3).activity, 'damaged');
   store.stop();
 });
 

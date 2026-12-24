@@ -36,7 +36,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--sea);color:var(-
 #drawer ul{list-style:none;margin:0;padding:0}
 #drawer li{display:flex;gap:4px;margin-bottom:4px;border-left:4px solid var(--c,var(--line));border-radius:4px}
 #drawer li.attention{border-left-color:var(--alert);background:#fff1c4}
-#drawer li.away{opacity:.72}
+#drawer li.unknown{opacity:.72}
 #hud #drawer .row{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;text-align:left;white-space:normal;overflow-wrap:anywhere;background:transparent}
 #drawer li.task{flex-direction:column;gap:0;padding:4px 8px;background:#fff}
 #drawer li.done{opacity:.65}

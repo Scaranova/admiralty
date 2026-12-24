@@ -33,8 +33,8 @@ Pure core, tested with node: `decide(ship, states, attention, recent, ships) -> 
 
 | Real state | activity | place |
 |---|---|---|
-| unknown: the daemon is out of reach | `away` | absent |
-| no state, or `docked` | `off` | strolls |
+| unknown: the daemon is out of reach | `unknown` | strolls, off work |
+| no state, `docked`, or `error` in a closed operation | `off` | strolls |
 | `standby` | `idle` | `lounge`, then strolls |
 | `thinking` | `think` | own `desk` |
 | `working` | `work` | own `desk` |

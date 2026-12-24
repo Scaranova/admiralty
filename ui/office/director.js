@@ -11,7 +11,8 @@ const BUBBLE_CHARS = 120;
 const STROLL_MS = [1200, 3000];
 /** Where they stroll. Never the front rug, the dock or the review desk: being there means something. */
 const STROLL_ROOMS = ['lounge', 'lounge', 'corridor', 'corridor', 'command', 'archive'];
-const IDLE = new Set(['idle', 'off']);
+// `unknown`: the daemon is out of reach. She stays in sight, off work, and nothing is claimed about her.
+const IDLE = new Set(['idle', 'off', 'unknown']);
 
 const RANK = { error: 5, working: 4, thinking: 3, waiting: 2, standby: 1 };
 /** `→ @Name: text`, the line the daemon writes for a message between ships. */
@@ -161,13 +162,16 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
   }
 
   function refresh() {
-    const { ships, states, shells } = store.state;
-    const real = withShells(states, shells || new Map());
+    const { ships, operations, states, shells } = store.state;
+    // An error left in a closed operation is nobody's work any more: she would stand at the dock for good.
+    const closed = new Set((operations || []).filter(o => o.status === 'done').map(o => o.id));
+    const live = new Map([...states].filter(([k, v]) => !(v.state === 'error' && closed.has(Number(k.split(':')[1])))));
+    const real = withShells(live, shells || new Map());
     const attention = store.attention();
     decisions.clear();
     for (const s of ships) {
-      // The daemon is out of reach: where anyone is, is unknown.
-      const d = store.state.known ? decide(s, real, attention, recent, ships) : { activity: 'away', op: null, target: null, detail: '' };
+      const d = store.state.known ? decide(s, real, attention, recent, ships)
+        : { activity: 'unknown', op: null, target: { room: 'lounge' }, detail: '' };
       if (!IDLE.has(d.activity)) strolls.delete(s.id);
       else {
         // Found idle when the page opens: anywhere. After work: the lounge first.
@@ -181,14 +185,12 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
       const was = shown.get(id);
       const now = { activity: d.activity, where: was?.where, there: was?.there };
       shown.set(id, now);
-      const away = d.activity === 'away';
-      if (!was || (was.activity === 'away') !== away) scene.setVisible(id, !away);
+      if (!was) scene.setVisible(id, true);
       if (!was || was.activity !== d.activity) {
-        scene.setActivity(id, away ? 'idle' : d.activity);
+        scene.setActivity(id, d.activity === 'unknown' ? 'off' : d.activity);
         scene.setMarker(id, d.activity === 'attention' ? 'attention' : null);
       }
-      if (away) now.where = now.there = undefined;
-      else now.where = place(id, d, was);
+      now.where = place(id, d, was);
     }
   }
 
@@ -210,7 +212,7 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
     },
     describe(shipId) {
       const d = decisions.get(shipId);
-      return d ? { activity: d.activity, op: d.op, detail: d.detail } : { activity: 'away', op: null, detail: '' };
+      return d ? { activity: d.activity, op: d.op, detail: d.detail } : { activity: 'unknown', op: null, detail: '' };
     },
   };
 }
