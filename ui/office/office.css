@@ -3,7 +3,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--
 #scene{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #hud{position:fixed;inset:0;pointer-events:none;z-index:1}
 #topbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin:max(10px,env(safe-area-inset-top)) 10px 0;padding:6px 8px 6px 16px;width:max-content;max-width:calc(100% - var(--right,0px) - 20px);background:var(--deck);border:1px solid var(--line);border-radius:var(--r3);box-shadow:var(--shadow);pointer-events:auto}
-#topbar strong{display:flex;align-items:center;gap:8px;white-space:nowrap;font:600 var(--f4) var(--serif)}
+#topbar strong{display:flex;align-items:center;gap:8px;white-space:nowrap;font:700 var(--f4) var(--serif)}
 #topbar strong::before{content:"";width:18px;height:14px;border-radius:1px;background:var(--flag-z)}
 #topbar nav{display:flex;flex-wrap:wrap;gap:2px}
 #hud-usage{display:flex;align-items:center;gap:8px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -21,7 +21,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--
 .sr{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #drawer{position:absolute;left:10px;bottom:10px;top:var(--under,60px);width:min(340px,calc(100% - 20px));display:flex;flex-direction:column;background:var(--deck);border:1px solid var(--line);border-radius:var(--r3);box-shadow:var(--shadow);pointer-events:auto}
 #drawer .head{display:flex;align-items:center;gap:8px;padding:10px 8px 8px 16px}
-#drawer h2{flex:1;margin:0;font:600 var(--f4) var(--serif)}
+#drawer h2{flex:1;margin:0;font:700 var(--f4) var(--serif)}
 #search-row{padding:0 12px 8px}
 #search{width:100%;font:inherit;font-size:16px;padding:7px 10px;border:1px solid var(--line2);border-radius:var(--r2);background:var(--panel);color:var(--ink)}
 #drawer-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 12px 12px}
@@ -42,7 +42,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--
 /* The side panel: a frame on the chat (panel.js). */
 .chat-panel{position:fixed;top:0;right:0;bottom:0;z-index:50;width:min(560px,100vw);display:flex;flex-direction:column;background:var(--bg);border-left:1px solid var(--line2);box-shadow:var(--shadow)}
 .chat-panel-bar{display:flex;align-items:center;gap:8px;min-height:48px;padding:4px 8px 4px 16px;border-bottom:1px solid var(--line);background:var(--deck)}
-.chat-panel-bar h2{flex:1;min-width:0;margin:0;font:600 15px var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-panel-bar h2{flex:1;min-width:0;margin:0;font:700 15px var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chat-panel-bar button{background:none;border:0;border-radius:var(--r2);color:var(--ink);cursor:pointer;font:inherit;min-width:40px;min-height:36px}
 .chat-panel-bar button:hover{background:var(--panel2)}
 .chat-panel iframe{flex:1;width:100%;min-height:0;border:0;color-scheme:dark}
