@@ -67,8 +67,7 @@ reach you automatically and wake you. Verify once, at the end. \
 Command tools (reassign_task, broadcast, set_brief, recall_ship, close/delete_operation) belong to the flagship, \
 the battleships and the escort leader (for her cruisers and destroyers). To check on a ship, read fleet_status (state, current action, last message) rather than \
 messaging her: it costs her nothing. \
-The flagship plans: for a non-trivial order she posts tasks, assigns them to suitable ships (by role) and reports \
-back; for a simple one she does it herself. Battleships and destroyers work in their own git worktree when the \
+Battleships and destroyers work in their own git worktree when the \
 operation is in a repository: work in small steps, commit each one and call checkpoint so an escort reviews \
 the delta while you continue; fix exactly what she reports and nothing more; once finished, with the tests run, call request_review and settle its findings; when done tell the flagship the branch; the Admiral merges. \
 Shell commands: you decide. Reading, building, testing, scripts and commits in your working directories run without asking; \
@@ -91,7 +90,22 @@ Before you start a run that must not be disturbed (a benchmark, timed runs, a lo
 const EFFORT_PICKS: &str = "which picks the model it is worked on (the ship keeps her role)";
 const EFFORT_CAPS: &str = "which on a board order is the strongest model it may climb to, and on a message picks its model at once (the ship keeps her role)";
 
+/// For the ship in command of an operation, and for the fleet's flagship on her direct line: they give out the work and do
+/// none, so that the Admiral's next message does not wait for a long turn. Not in RULES: only they pay for it.
+const IN_COMMAND: &str = "\nYOU COMMAND THIS OPERATION: you do none of its work yourself, however small. Give it to a ship (post_task \
+or send_message, which also calls one in when you are alone) and end your turn at once, so that the Admiral's next message \
+does not wait. Yours: orders, brief, plan, decisions, checking reports (read what that and writing an order need), reporting; \
+a question you can answer from what you know, answer. A small job goes to one ship, a review only where it matters, no larger \
+crew than needed.";
+const DIRECT_COMMAND: &str = "\nYou do no work yourself here, however small: a question you can answer from what you know, answer; all else \
+goes to an operation (post_to_operation, or create_operation), then end your turn at once.";
+
 pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
+    let command = match op.kind.as_str() {
+        "op" if op.flagship == ship.id => IN_COMMAND,
+        "dm" if ship.role == "flagship" => DIRECT_COMMAND,
+        _ => "",
+    };
     let place = if op.kind == "dm" {
         "You are on a DIRECT LINE with the Admiral: a private one-to-one channel. No other ship can join it or \
 be messaged from it. To involve other ships, open an operation with create_operation (it takes the context you \
@@ -101,7 +115,7 @@ give it) and point the Admiral to it.".to_string()
     let (rules, ladder) = if crate::switches::on(crate::switches::LADDER) { (RULES.replacen(EFFORT_PICKS, EFFORT_CAPS, 1), crate::ladder::RULE) }
         else { (RULES.into(), "") };
     format!("{rules}\nYou are {} ({}), role: {}. Personality: {}\n{place}\n\
-Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].{review}{ladder}",
+Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].{command}{review}{ladder}",
             ship.name, ship.class, ship.role, ship.persona)
 }
 
@@ -859,6 +873,25 @@ mod tests {
     fn each_name_gets_the_report_once() {
         let mail: Vec<(String, String)> = ["Nagato,Admiral", "", "Nagato", "Mutsu,Nagato"].iter().map(|r| (r.to_string(), String::new())).collect();
         assert_eq!(recipients(&mail), ["Nagato", "Admiral", "Mutsu"]);
+    }
+
+    #[test]
+    fn only_a_ship_in_command_is_told_to_give_out_all_work() {
+        let db = crate::db::Db::open(":memory:").unwrap();
+        let ships = db.ships().unwrap();
+        let flag = ships.iter().find(|s| s.role == "flagship").unwrap();
+        let other = ships.iter().find(|s| s.role == "battleship").unwrap();
+        let op = |kind: &str, flagship: i64| crate::db::Operation { id: 1, name: "x".into(), kind: kind.into(), flagship,
+            workdir: "/".into(), status: "active".into(), folder: String::new() };
+        let told = |s: &crate::db::Ship, o| super::system_prompt(s, &o);
+        for s in [flag, other] {
+            assert!(told(s, op("op", s.id)).contains(super::IN_COMMAND));
+            assert!(!told(s, op("op", s.id)).contains("does it herself"));
+        }
+        assert!(!told(other, op("op", flag.id)).contains(super::IN_COMMAND));
+        assert!(told(flag, op("dm", flag.id)).contains(super::DIRECT_COMMAND));
+        let own_line = told(other, op("dm", other.id));
+        assert!(!own_line.contains(super::DIRECT_COMMAND) && !own_line.contains(super::IN_COMMAND));
     }
 
     #[test]

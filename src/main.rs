@@ -476,7 +476,7 @@ pub async fn give_order(app: Arc<App>, op: i64, shown: &str, sent: &str, from: &
             let got = list(targets.iter().map(|t| t.name.as_str()).collect());
             let rest = list(ships.iter().filter(|s| not_called.contains(&s.name.to_lowercase())).map(|s| s.name.as_str()).collect());
             let rest = if rest.is_empty() { rest } else { format!(" Named but not called: {rest}.") };
-            copy = Some((flag.id, format!("\n\n[Also sent to {got}.{rest} You have it as flagship: see to what nobody else has, repeat nothing of theirs.]")));
+            copy = Some((flag.id, format!("\n\n[Also sent to {got}.{rest} You have it as flagship: give what nobody else has to a ship, repeat nothing of theirs.]")));
             targets.push(flag.clone());
         }
         targets

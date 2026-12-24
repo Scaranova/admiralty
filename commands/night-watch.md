@@ -5,7 +5,7 @@ to: flagship
 ---
 NIGHT WATCH: finish without me. $ARGUMENTS
 
-The Admiral is away. Carry the work to its end. It covers this operation; on a direct line, every open operation, unless he
+The Admiral is away. Carry the work to its end; whoever commands gives it out and does none herself. It covers this operation; on a direct line, every open operation, unless he
 names some above. This order holds until all is finished or he says otherwise.
 
 It gives you time, not rights. Pushing, deleting, restarting and merging into main still need the Admiral's own words, here
