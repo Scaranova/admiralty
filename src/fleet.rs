@@ -246,6 +246,13 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
         "complete_task" => {
             let n = app.db.lock().await.complete_task(op, i(&b, "id"), s(&b, "note")).map_err(err)?;
             if n > 0 {
+                {
+                    let db = app.db.lock().await;
+                    let id = i(&b, "id");
+                    let hers = db.tasks(op).unwrap_or_default().iter().any(|t| t["id"] == id && t["author"] != me.name.as_str()
+                        && crate::night_watch::is_named(s(t, "assignee"), &me.name));
+                    if hers { let _ = db.set_self_closed(op, id, true); }
+                }
                 app.progress(op);
                 order_ended(&app, op, i(&b, "id"), Some(me.id)).await;
                 app.post_by(op, me.id, &format!("✅ Order {} done by @{}. {}", i(&b, "id"), me.name, s(&b, "note"))).await;

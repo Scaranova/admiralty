@@ -159,6 +159,7 @@ impl Db {
                     "ALTER TABLE messages ADD COLUMN calls INTEGER",
                     "ALTER TABLE operations ADD COLUMN folder TEXT DEFAULT ''",
                     "ALTER TABLE tasks ADD COLUMN think TEXT DEFAULT ''",
+                    "ALTER TABLE tasks ADD COLUMN selfdone INTEGER DEFAULT 0",
                     "CREATE TABLE IF NOT EXISTS knowledge(id INTEGER PRIMARY KEY, repo TEXT, fact TEXT, files TEXT, sha TEXT, author TEXT, at INTEGER)",
                     "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))",
                     "CREATE TABLE IF NOT EXISTS retired(id INTEGER PRIMARY KEY)",
@@ -434,16 +435,29 @@ impl Db {
     }
 
     pub fn tasks(&self, op: i64) -> Result<Vec<serde_json::Value>> {
-        let mut s = self.0.prepare("SELECT id,title,assignee,status,note,author,COALESCE(after,''),COALESCE(effort,''),COALESCE(summary,''),COALESCE(think,''),started FROM tasks WHERE op=? ORDER BY id")?;
+        let mut s = self.0.prepare("SELECT id,title,assignee,status,note,author,COALESCE(after,''),COALESCE(effort,''),COALESCE(summary,''),COALESCE(think,''),started,selfdone FROM tasks WHERE op=? ORDER BY id")?;
         let v = s.query_map([op], |r| Ok(serde_json::json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?,
             "assignee": r.get::<_, String>(2)?, "status": r.get::<_, String>(3)?, "note": r.get::<_, String>(4)?,
-            "author": r.get::<_, String>(5)?, "after": r.get::<_, String>(6)?, "effort": r.get::<_, String>(7)?, "summary": r.get::<_, String>(8)?, "think": r.get::<_, String>(9)?, "started": r.get::<_, i64>(10)?})))?.collect::<rusqlite::Result<_>>()?;
+            "author": r.get::<_, String>(5)?, "after": r.get::<_, String>(6)?, "effort": r.get::<_, String>(7)?, "summary": r.get::<_, String>(8)?, "think": r.get::<_, String>(9)?, "started": r.get::<_, i64>(10)?, "selfdone": r.get::<_, bool>(11)?})))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
 
     /// Its ship has taken the open order up, at `at`. False: she had already, or it is not open.
     pub fn start_task(&self, op: i64, id: i64, at: i64) -> Result<bool> {
         Ok(self.0.execute("UPDATE tasks SET started=? WHERE id=? AND op=? AND status='open' AND started=0", params![at, id, op])? > 0)
+    }
+
+    /// The assignee of an order, whatever its operation, and whether it is under way; None: there is no such order.
+    pub fn order(&self, id: i64) -> Result<Option<(String, bool)>> {
+        let mut s = self.0.prepare("SELECT COALESCE(assignee,''), status='open' AND started>0 FROM tasks WHERE id=?")?;
+        let found = s.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.next();
+        Ok(found.transpose()?)
+    }
+
+    /// Its ship closed an order another gave, who is not yet reminded of the plan step (`value` true), or has been.
+    pub fn set_self_closed(&self, op: i64, id: i64, value: bool) -> Result<()> {
+        self.0.execute("UPDATE tasks SET selfdone=? WHERE id=? AND op=?", params![value, id, op])?;
+        Ok(())
     }
 
     pub fn reassign_task(&self, op: i64, id: i64, assignee: &str) -> Result<usize> {

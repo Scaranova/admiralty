@@ -752,6 +752,7 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations/{id}/pins/{msg}", post(fleet::admiral_pin))
         .route("/api/operations/{id}/compact", post(compact))
         .route("/api/night-watch-plan/close", post(night_watch::close))
+        .route("/api/night-watch-plans", get(night_watch::list))
         .route("/api/files/{id}", get(files::download))
         .route("/api/hub/{tool}", post(fleet::hub))
         .route("/ws", get(ws))

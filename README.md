@@ -122,7 +122,7 @@ a web UI, and an optional desktop window.
   done, also while she waits for a run or a review) and done.
 - Operations plans, at the foot of the order board: each `/night-watch` opens its own, with the channel and time of the call.
   The ship who got it writes the main steps and updates them. A plan is drawn as a train line, one station a step: green up to
-  a step that is done, with a white check, yellow into one in progress; click a station to open its operation. The plans of
+  a step that is done, with a white check, yellow into one in progress, with the ships working on it (those of its board orders under way); click a station to open its operation. The plans of
   the open channel come first. Plans are folded and closed one by one (a closed one can be opened again), and are kept across
   restarts; a phone shows one at a time. While the last one holds, only a step's report or the final report calls you: the
   rest stays in its channel, without badge, sound or notification. A plan that ends with a blocked step stays quiet until
@@ -186,7 +186,7 @@ Before 1.2.1 the program showed none: these names stand for commits.
 - **1.2.1**:
   - a new look for the chat and the office: night navy and brass, signal flags, line icons (colours and sizes in `ui/theme.css`);
   - in the message box, `#` lists the operations and makes their names links, and each channel keeps its own draft, marked ✎ in the list;
-  - an operations plan for each `/night-watch`, drawn as a train line under the orders: a new call no longer replaces the one before;
+  - an operations plan for each `/night-watch`, drawn as a train line under the orders, with the ships on each step in progress: a new call no longer replaces the one before;
   - the order board shows what is under way also between a ship's turns, and follows restarts and reconnections;
   - in the office, a "Back to chat" button, and every ship always in sight: idle ones stroll about;
   - a ship in command who only manages (she gives out all work, so your next message does not wait) and calls as many ships as

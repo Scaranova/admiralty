@@ -71,6 +71,8 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .stn.blocked .dot{background:var(--panel);border-color:var(--red);color:var(--red)}.stn.out .dot{border-style:dashed}.stn.out .tx{color:var(--ink2)}
 @keyframes going{0%{box-shadow:0 0 0 0 #f0c63c88}70%,100%{box-shadow:0 0 0 9px #f0c63c00}}
 .stn .tx{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}.stn .sub{display:block;font-size:var(--f0);color:var(--ink2)}.stn .sub b{color:var(--c);font-weight:400}
+.stn .crew{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px;margin-top:3px;font-size:var(--f0)}.hand{display:inline-flex;align-items:center;gap:4px}.hand .av{width:20px;height:20px;border-radius:6px;font-size:11px}.vert .stn .crew{justify-content:flex-start}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .line.vert{grid-template-columns:minmax(0,1fr);padding:0 9px}.vert .stn button{display:grid;grid-template-columns:26px minmax(0,1fr);gap:0 10px;padding:0 0 14px;text-align:left}.vert .stn .tx{display:block}
 .vert .seg{left:11px;width:4px}.vert .seg.in{top:0;height:13px}.vert .seg.next{display:block;top:13px;height:auto;bottom:0}
 .vert .seg::after{transform:scale(1,0)}.vert .seg.done::after{transform:none}.vert .seg.next.done::after{transition-duration:.7s}.vert .seg.in.done::after{transition:transform .1s .7s}
@@ -378,11 +380,12 @@ function planBox(p,newest){const v=p.steps,n=v.filter(s=>s.state==='done').lengt
   const fin=s=>FIN[s.state]||FIN.waiting,vert=$('board').clientWidth-64<v.length*120
   const steps=v.map((s,i)=>{const[cls,mark,c]=fin(s),o=S.ops.find(o=>o.id===s.op),next=v[i+1]
     const at=!o?`${esc(s.name)} (deleted)`:o.kind==='dm'?'direct line':ANCHOR+esc(o.name)
-    return `<li class="stn ${cls}" style="--c:${c}"><i class="seg in ${cls}"></i>${next?`<i class="seg next ${fin(next)[0]}"></i>`:''}<button type="button" ${o?`data-to="${o.id}"`:'disabled'} title="${esc(s.text)}"><span class="dot" aria-hidden="true"><i class="mk">${mark==='✓'?'':mark}</i><i class="ck">✓</i></span><span><span class="tx">${i+1}. ${esc(s.text)}</span><span class="sub">${at} · <b>${esc(s.state)}${s.why?': '+esc(s.why):''}</b></span></span></button></li>`}).join('')
+    const crew=(s.on||[]).map(n=>{const x=S.ships.find(x=>x.name===n);return x?`<span class="hand">${pfp(x,'av')}${esc(n)}</span>`:''}).join('')
+    return `<li class="stn ${cls}" style="--c:${c}"><i class="seg in ${cls}"></i>${next?`<i class="seg next ${fin(next)[0]}"></i>`:''}<button type="button" ${o?`data-to="${o.id}"`:'disabled'} title="${esc(s.text)}"><span class="dot" aria-hidden="true"><i class="mk">${mark==='✓'?'':mark}</i><i class="ck">✓</i></span><span><span class="tx">${i+1}. ${esc(s.text)}</span><span class="sub">${at} · <b>${esc(s.state)}${s.why?': '+esc(s.why):''}</b></span>${crew?`<span class="crew"><span class="sr">Working on it: </span>${crew}</span>`:''}</span></button></li>`}).join('')
   return `<div class="box2 plan ${open?'open':''}" data-key="${p.n}" data-n="${p.n}"><div class="uh" role="button" tabindex="0" aria-expanded="${open}" title="Show or hide the steps"><span class="arr">▸</span>Plan ${p.n}<button type="button" class="px" title="Close this plan" aria-label="Close plan ${p.n}">✕</button><span>${all?'✓ finished':v.length?said:''}</span></div>`
     +`<div class="from">${where}${where?' · ':''}${when}</div>`+(p.title?`<div class="ttl">${esc(p.title)}</div>`:'')
     +(all?`<div class="cur end"><b>✓ All steps are ${out?`finished, ${out} left out`:'done'}.</b></div>`:!v.length?`<div class="cur end">${esc(ship(p.ship)?.name||'The flagship')} has not written the plan yet.</div>`
-      :`<div class="cur">${esc(now.state)}: <b>${esc(now.text)}</b></div>`)
+      :`<div class="cur">${esc(now.state)}: <b>${esc(now.text)}</b>${now.on?.length?` · ${esc(now.on.join(', '))}`:''}</div>`)
     +`<div class="fpanel"><div><ol class="line${vert?' vert':''}" style="--n:${v.length||1}" aria-label="${said}">${steps}</ol></div></div></div>`}
 // The plans of the open channel come first, then the others, the newest first.
 const HERE=p=>p.op===S.cur||p.steps.some(s=>s.op===S.cur)
@@ -392,6 +395,8 @@ function finPlan(){const all=[...S.plans||[]].reverse(),list=[...all.filter(HERE
   const tabs=PHONE.matches?(list.length>1||!shown.length?list.map(p=>chip(p,p.closed?'shut':p.n===sel?'on':'')):[]):list.filter(p=>p.closed).map(p=>chip(p,'shut'))
   draw($('ptabs'),(tabs.length&&!PHONE.matches?'<span data-key="h">Closed:</span>':'')+tabs.join(''))
   draw($('pboxes'),shown.filter(p=>!PHONE.matches||p.n===sel).map(p=>planBox(p,newest)).join(''))}
+let plansAsked=0
+async function plansNow(){const ask=++plansAsked,got=await api('/api/night-watch-plans');if(ask===plansAsked){S.plans=got;finPlan()}}
 PHONE.addEventListener('change',finPlan)
 new ResizeObserver(finPlan).observe($('board'))  // across or down, by the room there is
 // ---- Gauges: engine-room dials of the 1940s, brass on grey paint.
@@ -935,6 +940,8 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
     if(v.kind==='shells'){(S.shells??={})[`${v.ship}:${v.op}`]=v.shells;if(v.op===S.cur)stage();return}
     if(v.kind==='reload'&&v.op===S.cur)return open(S.cur)
     if(v.kind==='state'){S.states[`${v.ship}:${v.op}`]=v;if(v.op===S.cur){stage();board()}}
+    // Who works on a step follows its orders, of whatever channel.
+    if(v.kind==='tasks'&&S.plans?.some(p=>p.steps.some(s=>s.orders?.length)))plansNow()
     if(v.kind==='tasks'&&v.op===S.cur)return board(true)
     if(v.kind==='pins'){if(v.op===S.cur)loadPins(true);return}
     if(v.kind==='think'){(S.thinks??={})[`${v.ship}:${v.op}`]=v.think;if(v.op===S.cur)stage();return}

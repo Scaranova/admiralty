@@ -26,6 +26,12 @@ pub struct Step {
     pub state: String,
     /// Why it is blocked or left out; empty otherwise.
     pub why: String,
+    /// The board orders that make up the step: who works on it is read from them.
+    #[serde(default)]
+    pub orders: Vec<i64>,
+    /// Ships named on a step with no order.
+    #[serde(default)]
+    pub ships: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -97,7 +103,50 @@ pub fn snapshot(db: &Db) -> Value {
     let mut plans: Vec<_> = all(db).unwrap_or_default().into_iter().rev()
         .filter(|p| !p.closed || { closed += 1; closed <= LISTED }).collect();
     plans.reverse();
-    json!(plans)
+    let mut out = json!(plans);
+    let fleet = db.ships().unwrap_or_default();
+    for (p, plan) in plans.iter().enumerate() {
+        for (i, s) in plan.steps.iter().enumerate().filter(|(_, s)| s.state == "in progress") {
+            out[p]["steps"][i]["on"] = json!(working(db, &fleet, s));
+        }
+    }
+    out
+}
+
+/// Is `written` (an assignee, a name she gave) the ship of this name?
+pub fn is_named(written: &str, name: &str) -> bool { written.trim().trim_start_matches('@').eq_ignore_ascii_case(name) }
+
+/// The ships on a step: those whose linked order is under way; without any linked order, those named on it.
+fn working(db: &Db, fleet: &[Ship], s: &Step) -> Vec<String> {
+    let written: Vec<String> = if s.orders.is_empty() { s.ships.clone() } else {
+        s.orders.iter().filter_map(|id| db.order(*id).ok().flatten()).filter(|o| o.1).map(|o| o.0).collect()
+    };
+    let mut on: Vec<String> = vec![];
+    for w in written {
+        if let Some(ship) = fleet.iter().find(|x| is_named(&w, &x.name)) {
+            if !on.contains(&ship.name) { on.push(ship.name.clone()); }
+        }
+    }
+    on
+}
+
+/// For the page, when an order changes hands or state.
+pub async fn list(State(app): S) -> R {
+    Ok(Json(snapshot(&*app.db.lock().await)))
+}
+
+/// The `orders` and `ships` given for a step; None for the one not given.
+fn links(db: &Db, b: &Value) -> Result<(Option<Vec<i64>>, Option<Vec<String>>), String> {
+    let orders = b["orders"].as_array().map(|v| v.iter().map(|x| {
+        let id = x.as_i64().ok_or("orders: their numbers")?;
+        db.order(id).map_err(|e| e.to_string())?.map(|_| id).ok_or_else(|| format!("there is no order {id}"))
+    }).collect::<Result<Vec<_>, String>>()).transpose()?;
+    let fleet = db.ships().map_err(|e| e.to_string())?;
+    let ships = b["ships"].as_array().map(|v| v.iter().map(|x| {
+        let n = x.as_str().unwrap_or("");
+        fleet.iter().find(|s| is_named(n, &s.name)).map(|s| s.name.clone()).ok_or_else(|| format!("no ship is called {n}"))
+    }).collect::<Result<Vec<_>, String>>()).transpose()?;
+    Ok((orders, ships))
 }
 
 fn save(db: &Db, plan: &Plan) -> anyhow::Result<()> { Ok(db.set_night_watch_plan(plan.n, &serde_json::to_string(plan)?)?) }
@@ -232,7 +281,8 @@ pub async fn tool(app: &App, me: &Ship, op: i64, b: &Value) -> anyhow::Result<Va
                 if text.is_empty() { return Err("every step needs a text".into()); }
                 let (state, why) = state(s, Some("waiting"))?;
                 let (op, name) = operation(&db, me, op, s["operation"].as_str().unwrap_or(""))?;
-                Ok(Step { text, op, name, state, why })
+                let (orders, ships) = links(&db, s)?;
+                Ok(Step { text, op, name, state, why, orders: orders.unwrap_or_default(), ships: ships.unwrap_or_default() })
             };
             match steps.iter().map(one).collect::<Result<Vec<_>, String>>() {
                 Ok(v) => {
@@ -245,8 +295,13 @@ pub async fn tool(app: &App, me: &Ship, op: i64, b: &Value) -> anyhow::Result<Va
         }
         (None, Some(n)) => {
             let Some(s) = (n as usize).checked_sub(1).and_then(|i| plan.steps.get_mut(i)) else { return refused(format!("there is no step {n}")) };
-            match state(b, None) {
+            let (orders, ships) = match links(&db, b) { Ok(l) => l, Err(e) => return refused(e) };
+            // Only the links change: the state and its reason stay.
+            let kept = b["state"].is_null() && (orders.is_some() || ships.is_some());
+            match if kept { Ok((s.state.clone(), s.why.clone())) } else { state(b, None) } {
                 Ok((state, why)) => {
+                    if let Some(v) = orders { s.orders = v; }
+                    if let Some(v) = ships { s.ships = v; }
                     if calls_for(&state) && s.state != state { plan.owed.push(s.op); }
                     (s.state, s.why) = (state, why);
                 }
@@ -532,5 +587,37 @@ mod tests {
         assert_eq!(line(&json!("é".repeat(500))).chars().count(), MAX_CHARS);
         let two = format!("Benchmark the POC against 1.1.0. {}", "An unclear result counts as a no.".repeat(3));
         assert_eq!(line(&json!(two)), two, "a second sentence is wrapped, not cut");
+    }
+
+    #[tokio::test]
+    async fn a_step_shows_the_ships_of_its_orders_under_way() {
+        let (app, me, _, a) = fleet().await;
+        begin(&app, me.id, a).await.unwrap();
+        let (one, two, name) = {
+            let db = app.db.lock().await;
+            let name = db.ship(2).unwrap().unwrap().name;
+            let add = |who: &str| db.add_task(a, "t", "", who, &me.name, "", "", "").unwrap();
+            (add(&name), add("@Atago"), name)
+        };
+        let on = || async { snapshot(&*app.db.lock().await)[0]["steps"][0]["on"].clone() };
+        tool(&app, &me, a, &json!({"steps": [{"text": "x", "state": "in progress", "ships": ["yukikaze"]}]})).await.unwrap();
+        assert_eq!(on().await, json!(["Yukikaze"]), "no order: the named ships");
+        tool(&app, &me, a, &json!({"step": 1, "orders": [one, two]})).await.unwrap();
+        assert_eq!(on().await, json!([]), "nothing under way");
+        assert_eq!(plan(&app).await.unwrap().steps[0].state, "in progress");
+        { let db = app.db.lock().await; db.start_task(a, one, 1).unwrap(); db.start_task(a, two, 1).unwrap(); }
+        assert_eq!(on().await, json!([name, "Atago"]));
+        app.db.lock().await.reassign_task(a, one, "Mutsu").unwrap();
+        app.db.lock().await.start_task(a, one, 2).unwrap();
+        assert_eq!(on().await, json!(["Mutsu", "Atago"]));
+        for bad in [json!({"step": 1, "orders": [999]}), json!({"step": 1, "ships": ["nobody"]})] {
+            assert!(tool(&app, &me, a, &bad).await.unwrap()["error"].is_string(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_step_saved_without_links_still_loads() {
+        let s: Step = serde_json::from_str(r#"{"text":"t","op":1,"name":"x","state":"done","why":""}"#).unwrap();
+        assert!(s.orders.is_empty() && s.ships.is_empty());
     }
 }
