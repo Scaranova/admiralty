@@ -476,6 +476,11 @@ impl Db {
         Ok(())
     }
 
+    /// A waiting order becomes open; false when it was not waiting (any more).
+    pub fn release_task(&self, op: i64, id: i64) -> Result<bool> {
+        self.0.execute("UPDATE tasks SET status='open' WHERE id=? AND op=?", params![id, op]).map(|n| n > 0).map_err(Into::into)
+    }
+
     pub fn brief(&self, op: i64) -> Result<String> {
         Ok(self.0.query_row("SELECT COALESCE(brief,'') FROM operations WHERE id=?", [op], |r| r.get(0)).optional()?.unwrap_or_default())
     }
@@ -756,6 +761,14 @@ mod tests {
         assert_eq!([add(1, "1"), add(1, "1,1"), add(1, "1,2"), add(1, "2"), add(1, "99"), add(1, "3")].map(status), ["open", "open", "waiting", "waiting", "waiting", "waiting"]);
         db.complete_task(1, b, "").unwrap();
         assert_eq!(status(add(1, "1,2")), "open");
+    }
+
+    #[test]
+    fn a_waiting_order_is_released_once() {
+        let db = Db::open(":memory:").unwrap();
+        let add = |after: &str| db.add_task(1, "t", "", "Mutsu", "Nagato", after, "", "").unwrap();
+        let (a, b) = (add(""), add("1"));
+        assert_eq!([db.release_task(1, a), db.release_task(1, b), db.release_task(1, b)].map(Result::unwrap), [false, true, false]);
     }
 
     #[test]

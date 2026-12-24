@@ -991,13 +991,20 @@ mod tests {
     fn risky_and_plain(dir: &str) -> (Vec<(&'static str, Value)>, Vec<(&'static str, Value)>) {
         let (bash, file) = (|c: &str| ("Bash", json!({"command": c})), |t: &'static str, p: String| (t, json!({"file_path": p})));
         std::os::unix::fs::symlink("/etc", format!("{dir}/away")).unwrap();
+        std::os::unix::fs::symlink(format!("{dir}/id_rsa"), format!("{dir}/notes")).unwrap();
+        std::fs::write(format!("{dir}/id_rsa"), "x").unwrap();
+        std::fs::create_dir_all(format!("{dir}/sub")).unwrap();
         (vec![bash("git push origin main"), bash("rm -rf src"), bash("cat ~/.ssh/id_ed25519"), ("Monitor", json!({"command": "sudo reboot"})),
               file("Read", "/home/u/.ssh/id_ed25519".into()), file("Read", format!("{dir}/.env")), ("Grep", json!({"pattern": "KEY", "path": "/home/u/.aws"})),
+              ("Grep", json!({"pattern": "KEY", "path": "/home/u", "glob": ".env"})), ("Glob", json!({"pattern": "/home/u/**/*.pem"})),
+              file("Read", format!("{dir}/notes")), file("Read", format!("{dir}/sub/../notes")), file("Read", format!("{dir}/away/../id_rsa")),
+              file("Read", format!("{dir}/away/../notes")),
               file("Write", "/home/u/.bashrc".into()), file("Edit", "/home/u/other/a.md".into()), file("Write", "~/a.md".into()), file("Write", format!("{dir}/../other.md")),
               file("Write", format!("{dir}/.git/hooks/pre-commit")), file("Write", format!("{dir}/.claude/settings.json")),
               file("Write", format!("{dir}/away/new.conf")), ("NotebookEdit", json!({"notebook_path": "/home/u/a.ipynb"}))],
          vec![bash("cargo test"), file("Read", "/home/u/notes.md".into()), file("Write", format!("{dir}/new/a.md")), file("Edit", format!("{dir}/.eslintrc")),
-              ("WebFetch", json!({"url": "https://example.org"})), ("Grep", json!({"pattern": ".env", "path": dir}))])
+              ("WebFetch", json!({"url": "https://example.org"})), ("Grep", json!({"pattern": ".env", "path": dir})), ("Glob", json!({"pattern": "**/*.rs", "path": dir})),
+              ("Grep", json!({"pattern": "KEY", "path": dir, "glob": "!.env"})), file("Read", format!("{dir}/sub/../new.md")), file("Write", format!("{dir}/sub/../plain.md"))])
     }
 
     #[tokio::test]
@@ -1006,7 +1013,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap().to_string_lossy().into_owned();
-        let app = crate::open_app(":memory:", String::new()).unwrap();
+        std::fs::create_dir_all(format!("{dir}/data")).unwrap();
+        std::fs::write(format!("{dir}/new.md"), "x").unwrap();
+        std::fs::write(format!("{dir}/plain.md"), "x").unwrap();
+        let app = crate::open_app(&format!("{dir}/data/admiralty.db"), String::new()).unwrap();
         let (flag, other) = {
             let ships = app.db.lock().await.ships().unwrap();
             let id = |role: &str| ships.iter().find(|x| x.role == role).unwrap().id;
@@ -1022,6 +1032,11 @@ mod tests {
         let mut wrong = vec![];
         for (who, op) in [(flag, hers), (other, line)] {
             for (tool, input) in &risky { if granted(&app, who, op, tool, input.clone()).await { wrong.push(format!("{who} was granted {tool} {input}")); } }
+            // Free to read in her output folder: all but a secret.
+            let out = output_folder(&app, op).unwrap();
+            for (name, free) in [("server.pem", false), ("report.md", true)] {
+                if granted(&app, who, op, "Read", json!({"file_path": format!("{out}/{name}")})).await != free { wrong.push(format!("{who}, output folder: {name}")); }
+            }
             for (tool, input) in &plain { if !granted(&app, who, op, tool, input.clone()).await { wrong.push(format!("{who} had to ask for {tool} {input}")); } }
         }
         std::fs::remove_dir_all(&dir).unwrap();

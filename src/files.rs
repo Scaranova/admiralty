@@ -265,7 +265,15 @@ mod tests {
         let good = [put(tree.join("report.md"), "a report"), "report.md".into(), put(tree.join("target/app.zip"), "PK"), put(repo.join("shots/a.png"), "x"),
                     put(repo.join(".github/workflows/ci.yml"), "x"), put(out.join("audit.zip"), "PK"),
                     put(d.join("shot.png"), "x"), put(tree.join("permissions.ts"), "api/permissions, .env, id_rsa"),
+                    put(tree.join("cert.txt"), "\"-----BEGIN CERTIFICATE-----\""), put(tree.join("howto.md"), "Look for a line with BEGIN PRIVATE KEY in it"),
                     { symlink(repo.join("shots/a.png"), tree.join("latest.png")).unwrap(); "latest.png".into() }];
+        // Before the first file is sent, the store is not there yet.
+        let early = put(d.join("data/worktrees/repo/admiralty.db"), "x");
+        let first = crate::open_app(&early.replace("admiralty.db", "other.db"), String::new()).unwrap();
+        let early_op = first.db.lock().await.create_operation("a", "op", 1, repo.to_str().unwrap()).unwrap();
+        let r = super::send(&first, &me, early_op, &[early], "").await.unwrap();
+        let mut wrong = vec![];
+        if first.files.exists() || !r["error"].as_str().is_some_and(|e| e.contains("Admiralty itself")) { wrong.push(format!("before the first file: {r}")); }
         let link = |to: &str, name: &str| { symlink(to, tree.join(name)).unwrap(); name.to_string() };
         let secret = put(repo.join(".env"), "TOKEN=1");
         put(app.files.with_file_name("admiralty.db-wal"), "x");
@@ -274,8 +282,9 @@ mod tests {
         let bad = [secret.clone(), "/etc/passwd".into(), "/etc/hostname".into(), "../../../../../../../../etc/passwd".into(), link("/etc/passwd", "notes.txt"), link(&secret, "settings.txt"),
                    link("/etc", "docs") + "/passwd", put(tree.join("server.pem"), "x"), put(tree.join("id_rsa"), "x"), put(tree.join("Prod.ENV"), "x"), put(tree.join("store.p12"), "x"),
                    put(tree.join("key.txt"), "my key\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n"), put(repo.join(".private/a.md"), "x"),
+                   put(tree.join("project-1.json"), "{\n  \"type\": \"service_account\",\n  \"private_key\": \"-----BEGIN PRIVATE KEY-----\\nMIIE\\n\"\n}"),
+                   put(tree.join("small.json"), "{\"k\":\"-----BEGIN RSA PRIVATE KEY-----\\nMIIE\"}"), put(tree.join("secret.yaml"), "tls:\n  key: |\n    -----BEGIN EC PRIVATE KEY-----\n    MHc\n"),
                    d.join("data/admiralty.db").to_string_lossy().into_owned(), d.join("data/admiralty.db-wal").to_string_lossy().into_owned(), stored.clone(), link(&stored, "theirs.txt")];
-        let mut wrong = vec![];
         let sent = |v: &super::Value| v["ok"] == true;
         for p in &good { let r = super::send(&app, &me, op, &[p.clone()], "").await.unwrap(); if !sent(&r) { wrong.push(format!("refused {p}: {r}")); } }
         let kept = std::fs::read_dir(&app.files).unwrap().count();
