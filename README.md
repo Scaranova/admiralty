@@ -316,8 +316,11 @@ A desktop hotkey can open the window, e.g. on Hyprland: `bind = SUPER, A, exec, 
   a site you visit cannot drive the daemon or read its WebSocket.
 - **The fleet hub is keyed**: `/api/hub/*` requires a secret generated at each start and passed to the ships' hub
   processes through their environment.
-- **The flagship's permission requests are granted automatically.** Content she reads (a web page, a file) can steer
-  her like any agent. To approve her requests yourself, remove that rule at the top of `approve` in `src/fleet.rs`.
+- **The flagship asks like the others.** Content she reads (a web page, a file) can steer her like any agent. Her
+  ordinary requests are granted at once; what `src/risk.rs` objects to goes to you, never to another ship.
+- **"Always" is not a blank cheque**: it grants that tool for the rest of the operation, except what `src/risk.rs`
+  objects to, which is asked for each time. For `Bash` it therefore changes nothing: harmless commands are free anyway.
+  File tools are judged by the same rule as a shell command on the same file (secrets, settings, writing elsewhere).
 - `/pause` stops every process carrying the `ADMIRALTY_CREW` mark, that is everything a ship started, including a
   long-lived server or `tmux` she may have launched.
 - Sent files are copies kept beside the database until the operation is cleared or deleted.

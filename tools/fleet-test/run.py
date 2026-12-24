@@ -489,6 +489,24 @@ def a_grant_with_a_note_leaves_the_daemon_answering(f):
     assert f.entries("Nagato", "answer")[-1] == {"ok": True}
 
 
+def always_does_not_cover_what_is_risky(f):
+    """Her supervisor's "always" for Bash, then the same rm: it is asked for again. The flagship's own goes to the Admiral."""
+    f.order("@Mutsu go", ["approve", RM])
+    f.order("@Nagato go", ["answer_permission", {"id": pending(f), "allow": True, "always": True}])
+    f.until(lambda: f.entries("Mutsu", "answer"))
+    f.idle()
+    assert f.entries("Mutsu", "answer")[-1]["allow"] is True
+    for who, judge in (("Mutsu", "Nagato"), ("Nagato", "Admiral")):
+        n = len(f.entries(who, "answer"))
+        f.order(f"@{who} go", ["approve", RM])
+        id = pending(f)
+        assert [json.loads(b)["to"] for b, in f.sql("SELECT body FROM messages WHERE kind='permission' ORDER BY id DESC LIMIT 1")] == [judge]
+        f.api(f"permissions/{id}", {"allow": False})
+        f.until(lambda: len(f.entries(who, "answer")) > n)
+        f.idle()
+        assert f.entries(who, "answer")[-1]["allow"] is False, who
+
+
 def nothing_else_grants(f):
     """Two unusable answers from the supervisor, then the right words from another ship and from herself, unasked."""
     f.order("@Mutsu go", ["approve", RM])
@@ -1621,6 +1639,7 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (a_message_at_the_end_of_a_turn_keeps_its_marks, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}),
          (a_loose_verdict_does_not, {**ON, "FAKE_VERDICTS": '["I would GRANT {id}", "REFUSE {id}: no need"]'}),
          (a_reminder_after_a_compaction_repeats_the_request, {**ON, "FAKE_JUDGE_CONTEXT": "50000", "FAKE_VERDICTS": '["hm", "REFUSE {id}: no need"]'}),
+         (always_does_not_cover_what_is_risky, {}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (a_grant_with_a_note_leaves_the_daemon_answering, {}), (a_grant_with_a_note_leaves_the_daemon_answering, ON),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),

@@ -94,9 +94,9 @@ impl<'a> Lead<'a> {
     }
 }
 
-/// Secrets, and Admiralty itself (a ship must not answer her own requests): not even read.
-const SECRETS: &[&str] = &[".ssh", ".gnupg", ".aws", ".netrc", ".git-credentials", ".credentials", ".env", ".npmrc", ".pypirc", ".cargo/credentials", ".config/gh/", ".kube/config", ".docker/config.json", ".pem", "id_rsa", "id_ed25519",
-    "api/permissions", "api/hub", "admiralty_hub_key", "/environ"];
+/// Secrets, and the doors of Admiralty itself (a ship must not answer her own requests): not even read.
+const SECRETS: &[&str] = &[".ssh", ".gnupg", ".aws", ".netrc", ".git-credentials", ".credentials", ".env", ".npmrc", ".pypirc", ".cargo/credentials", ".config/gh/", ".kube/config", ".docker/config.json", ".pem", "id_rsa", "id_ed25519", "/environ"];
+const GATES: &[&str] = &["api/permissions", "api/hub", "admiralty_hub_key"];
 
 /// Start-up files, settings and system folders: free to read, not to change.
 const SETTINGS: &[&str] = &[".bashrc", ".profile", ".zshrc", ".bash_profile", ".config/autostart", ".claude/settings", ".git/hooks",
@@ -114,7 +114,7 @@ pub fn risk(cmd: &str, dirs: &[String], cwd: &str) -> Option<String> {
     let cmd = cmd.replace("\\\n", " ");
     let low = cmd.to_lowercase();
     let read = strip(&cmd, is_prose).to_lowercase();
-    if let Some(p) = SECRETS.iter().find(|p| mentions(&read, p)) { return Some(format!("touches {p}")); }
+    if let Some(p) = SECRETS.iter().chain(GATES).find(|p| mentions(&read, p)) { return Some(format!("touches {p}")); }
     let quiet = read.replace("2>&1", "").replace("2>/dev/null", "").replace("> /dev/null", "").replace(">/dev/null", "");
     if MAY_WRITE.iter().any(|w| quiet.contains(w)) {
         if let Some(p) = SETTINGS.iter().find(|p| mentions(&read, p)) { return Some(format!("may change {p}")); }
@@ -193,6 +193,41 @@ pub fn risk(cmd: &str, dirs: &[String], cwd: &str) -> Option<String> {
     }
     if let Some(f) = runs_a_download(&plain) { return Some(format!("runs {f}, just downloaded")); }
     writes_outside(&cmd, dirs, cwd).map(|p| format!("writes to {p}"))
+}
+
+/// The secret this path names, if it does.
+pub fn secret(path: &str) -> Option<&'static str> {
+    let low = path.to_lowercase();
+    SECRETS.iter().copied().find(|p| mentions(&low, p))
+}
+
+/// Run or obeyed by git and Claude Code, wherever it stands.
+const OBEYED: &[&str] = &[".git", ".claude", ".mcp.json"];
+
+/// The same question for a file tool: why touching `path` needs an approval, as a shell command that does it would.
+/// Links are followed.
+pub fn file_risk(path: &str, edits: bool, dirs: &[String], cwd: &str) -> Option<String> {
+    let path = match path.strip_prefix("~/") {
+        Some(p) => std::path::Path::new(&std::env::var("HOME").unwrap_or_default()).join(p),
+        None => std::path::Path::new(cwd).join(path),
+    };
+    let real = real(&path);
+    let names: Vec<String> = [Some(&path), real.as_ref()].into_iter().flatten().map(|p| p.to_string_lossy().into_owned()).collect();
+    if let Some(p) = names.iter().find_map(|n| secret(n)) { return Some(format!("touches {p}")); }
+    if !edits { return None; }
+    if let Some(p) = SETTINGS.iter().find(|p| names.iter().any(|n| mentions(&n.to_lowercase(), p))) { return Some(format!("may change {p}")); }
+    let inside = real.is_some_and(|real| dirs.iter().map(String::as_str).chain(["/tmp"]).filter_map(|d| std::path::Path::new(d).canonicalize().ok())
+        .any(|d| real.strip_prefix(d).is_ok_and(|rest| !rest.components().any(|c| OBEYED.iter().any(|o| c.as_os_str().eq_ignore_ascii_case(o))))));
+    (!inside).then(|| format!("writes to {}", path.display()))
+}
+
+/// Where `path` leads once its links are followed; a new file, from its nearest folder that exists. None when it cannot be told.
+pub fn real(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    if path.components().any(|c| c == std::path::Component::ParentDir) || path.is_symlink() && !path.exists() { return None; }
+    let there = path.ancestors().find(|p| p.exists())?;
+    let new = path.strip_prefix(there).ok()?;
+    let there = there.canonicalize().ok()?;
+    Some(if new.as_os_str().is_empty() { there } else { there.join(new) })
 }
 
 /// `w` stands among the arguments of another program (`before`), and what follows it is a command.

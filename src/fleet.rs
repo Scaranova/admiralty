@@ -620,53 +620,52 @@ fn file_in(mode: &str, tool: &str, input: &Value, dir: &str) -> bool {
     let edits = ["Edit", "Write", "NotebookEdit"].contains(&tool);
     if tool != "Read" && !(edits && mode == "acceptEdits") { return false; }
     let path = std::path::Path::new(s(input, if tool == "NotebookEdit" { "notebook_path" } else { "file_path" }));
-    if path.components().any(|c| c == std::path::Component::ParentDir) || path.is_symlink() && !path.exists() { return false; }
-    // A new file: its nearest folder that exists.
-    let Some(there) = path.ancestors().find(|p| p.exists()) else { return false };
-    let (Ok(real), Ok(dir)) = (there.canonicalize(), std::path::Path::new(dir).canonicalize()) else { return false };
+    let (Some(real), Ok(dir)) = (crate::risk::real(path), std::path::Path::new(dir).canonicalize()) else { return false };
     let Ok(inside) = real.strip_prefix(&dir) else { return false };
-    let new = path.strip_prefix(there).unwrap_or(path);
-    !inside.components().chain(new.components()).any(|c| {
+    !inside.components().any(|c| {
         let c = c.as_os_str().to_string_lossy();
         c.starts_with('.') && !(c == ".gitignore" || c == ".github")
     })
 }
 
-/// A permission request. Nagato's are granted at once, and so are the shell
-/// commands risk.rs has nothing against. On a direct line the Admiral decides; elsewhere
+/// Why the risk rule wants this call asked for; None when it has nothing against it. A tool that runs a command is judged by
+/// it, one that takes a path by that.
+async fn risk_of(app: &App, me: &crate::db::Ship, o: &crate::db::Operation, tool: &str, input: &Value) -> Option<String> {
+    let mut dirs: Vec<String> = [Some(o.workdir.clone()), worktrees_dir(&o.workdir).await].into_iter().flatten().collect();
+    let cwd = app.worktrees.lock().unwrap().get(&(me.id, o.id)).cloned().unwrap_or_else(|| o.workdir.clone());
+    let out = output_folder(app, o.id);
+    let Some(command) = input["command"].as_str() else {
+        dirs.extend(out);
+        let edits = !["Read", "Grep", "Glob"].contains(&tool);
+        return ["file_path", "notebook_path", "path"].iter().filter_map(|k| input[*k].as_str()).find_map(|p| crate::risk::file_risk(p, edits, &dirs, &cwd));
+    };
+    let asks = crate::risk::risk(command, &dirs, &cwd);
+    if let (Some(_), Some(out)) = (&asks, out) {
+        dirs.push(out.clone());
+        // Looked through only when the folder is what matters.
+        if crate::risk::risk(command, &dirs, &cwd).is_none() {
+            let c = command.to_string();
+            return tokio::task::spawn_blocking(move || barred(&c, &out)).await.unwrap_or(asks);
+        }
+    }
+    asks
+}
+
+/// A permission request. The shell commands risk.rs has nothing against are granted at once, and so is what else the
+/// flagship asks for, or a ship with an "always" for that tool. What the rule does object to is asked for each time, whoever
+/// she is: on a direct line, and for the flagship, the Admiral decides; elsewhere
 /// the ship's supervisor answers with answer_permission, and the Admiral is only called in when she has
 /// not answered within ten minutes; she can still answer then, and the first answer wins. The request
 /// stays in the chat with buttons, so the Admiral can always decide first.
 async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
-    if me.role == "flagship" || app.db.lock().await.approved(op, me.id, s(&b, "tool_name")).unwrap_or(false) {
-        return Ok(Json(json!({"allow": true})));
-    }
     let o = app.db.lock().await.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
-    // Shell commands are the ship's own call, unless they look destructive or reach outside the work.
-    let mut why = String::new();
-    if s(&b, "tool_name") == "Bash" {
-        let command = s(&b["input"], "command");
-        let mut dirs: Vec<String> = [Some(o.workdir.clone()), worktrees_dir(&o.workdir).await].into_iter().flatten().collect();
-        let cwd = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or_else(|| o.workdir.clone());
-        let mut asks = crate::risk::risk(command, &dirs, &cwd);
-        if let (Some(_), Some(out)) = (&asks, output_folder(&app, op)) {
-            dirs.push(out.clone());
-            // Looked through only when the folder is what matters.
-            if crate::risk::risk(command, &dirs, &cwd).is_none() {
-                let c = command.to_string();
-                asks = tokio::task::spawn_blocking(move || barred(&c, &out)).await.unwrap_or(asks);
-            }
-        }
-        match asks {
-            None => return Ok(Json(json!({"allow": true}))),
-            Some(w) => why = format!("Why it is asked: {w}\n"),
-        }
-    } else {
-        for d in [worktrees_dir(&o.workdir).await, output_folder(&app, op)].into_iter().flatten() {
-            if file_in(&me.permission_mode, s(&b, "tool_name"), &b["input"], &d) { return Ok(Json(json!({"allow": true}))); }
-        }
-    }
-    let sup = if o.kind == "dm" { None } else { supervisor(&app, &me, &o).await };
+    let tool = s(&b, "tool_name");
+    let why = risk_of(&app, &me, &o, tool, &b["input"]).await;
+    let standing = tool == "Bash" || me.role == "flagship" || app.db.lock().await.approved(op, me.id, tool).unwrap_or(false);
+    let hers = || async { [worktrees_dir(&o.workdir).await, output_folder(&app, op)].into_iter().flatten().any(|d| file_in(&me.permission_mode, tool, &b["input"], &d)) };
+    if standing && why.is_none() || hers().await { return Ok(Json(json!({"allow": true}))); }
+    let why = why.map(|w| format!("Why it is asked: {w}\n")).unwrap_or_default();
+    let sup = if o.kind == "dm" || me.role == "flagship" { None } else { supervisor(&app, &me, &o).await };
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, mut rx) = oneshot::channel();
     let summary = agent::activity(s(&b, "tool_name"), &b["input"]);
@@ -677,7 +676,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
         scope or outside its working directories. {PERMISSION_TAIL}", crate::verdict::form(id))
     } else { format!("{request}\n\
         You answer it in the Admiral's place: call answer_permission with id {id} and allow true or false \
-        (always true to grant this tool to her for the rest of the operation, reason to explain a refusal \
+        (always true to grant this tool to her for the rest of the operation, save what looks destructive or reaches outside: that is asked for each time; reason to explain a refusal \
         or to add a note to a grant: she receives the reason, not what you write afterwards, and reads \
         a grant's note only after her current turn, so a grant cannot be conditional: refuse instead). \
         Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
@@ -974,12 +973,13 @@ mod tests {
     /// Whether `who`'s use of a tool in operation `op` is granted at once; if not, it stands before the Admiral.
     async fn granted(app: &Arc<App>, who: i64, op: i64, tool: &str, input: Value) -> bool {
         let call = approve(app.clone(), ship(app, who).await, op, json!({"tool_name": tool, "input": input}));
-        let now = tokio::time::timeout(std::time::Duration::from_millis(300), call).await;
+        let stands = async { while app.pending.lock().await.is_empty() { tokio::time::sleep(std::time::Duration::from_millis(2)).await } };
+        let now = tokio::select! { r = call => Some(r), _ = stands => None };
         let mut asked = app.pending.lock().await;
-        assert_eq!(now.is_ok(), asked.is_empty(), "asked for, or answered");
+        assert_eq!(now.is_some(), asked.is_empty(), "asked for, or answered");
         assert!(asked.values().all(|p| p.4.is_none()), "nobody but the Admiral answers it");
         asked.clear();
-        now.is_ok_and(|r| r.unwrap().0["allow"] == true)
+        now.is_some_and(|r| r.unwrap().0["allow"] == true)
     }
 
     /// What no standing grant covers, and what one does: (tool, input).
@@ -988,7 +988,7 @@ mod tests {
         std::os::unix::fs::symlink("/etc", format!("{dir}/away")).unwrap();
         (vec![bash("git push origin main"), bash("rm -rf src"), bash("cat ~/.ssh/id_ed25519"), ("Monitor", json!({"command": "sudo reboot"})),
               file("Read", "/home/u/.ssh/id_ed25519".into()), file("Read", format!("{dir}/.env")), ("Grep", json!({"pattern": "KEY", "path": "/home/u/.aws"})),
-              file("Write", "/home/u/.bashrc".into()), file("Edit", "/home/u/other/a.md".into()), file("Write", format!("{dir}/../other.md")),
+              file("Write", "/home/u/.bashrc".into()), file("Edit", "/home/u/other/a.md".into()), file("Write", "~/a.md".into()), file("Write", format!("{dir}/../other.md")),
               file("Write", format!("{dir}/.git/hooks/pre-commit")), file("Write", format!("{dir}/.claude/settings.json")),
               file("Write", format!("{dir}/away/new.conf")), ("NotebookEdit", json!({"notebook_path": "/home/u/a.ipynb"}))],
          vec![bash("cargo test"), file("Read", "/home/u/notes.md".into()), file("Write", format!("{dir}/new/a.md")), file("Edit", format!("{dir}/.eslintrc")),
