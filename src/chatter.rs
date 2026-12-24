@@ -13,7 +13,7 @@ pub fn nudge(n: u32) -> Option<String> {
     let ask = if n / NUDGE_EVERY < 2 {
         "If this exchange still moves the work forward, carry on. If it is thanks, confirmations or repetition, do not answer: end your turn."
     } else {
-        "This looks like a loop. Do not answer unless it brings something new. Do the next concrete step yourself, mark finished \
+        "This looks like a loop. Do not answer unless it brings something new. Take the next concrete step, mark finished \
 orders done (complete_task), or, if you are stuck, say so once to the Admiral and end your turn."
     };
     Some(format!("\n\n[Fleet reminder, not from the sender: {n} messages between ships since the last finished order or committed step. {ask}]"))

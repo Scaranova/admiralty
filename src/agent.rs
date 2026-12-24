@@ -95,9 +95,10 @@ const EFFORT_CAPS: &str = "which on a board order is the strongest model it may 
 const IN_COMMAND: &str = "\nYOU COMMAND THIS OPERATION: you do none of its work yourself, however small. Give it to a ship (post_task \
 or send_message, which also calls one in when you are alone) and end your turn at once, so that the Admiral's next message \
 does not wait. Yours: orders, brief, plan, decisions, checking reports (read what that and writing an order need), reporting; \
-a question you can answer from what you know, answer. A small job goes to one ship, a review only where it matters, no larger \
+a question you can answer from what you know, answer; reading to settle a council is yours too. A small job goes to one ship, a review only where it matters, no larger \
 crew than needed.";
-const DIRECT_COMMAND: &str = "\nYou do no work yourself here, however small: a question you can answer from what you know, answer; all else \
+const DIRECT_COMMAND: &str = "\nYou do no work yourself here, however small: a question you can answer from what you know, answer; looking at, \
+managing and reporting on operations (the fleet tools) stays yours; all other work \
 goes to an operation (post_to_operation, or create_operation), then end your turn at once.";
 
 pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
