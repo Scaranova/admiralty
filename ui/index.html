@@ -598,8 +598,11 @@ function mention(n){if(n.toLowerCase()==='admiral')return `<span class="mention"
 // exist, the longest first; of two with one name, the open one, else the newest. Text here is already escaped.
 const opRank=()=>S.ops.filter(o=>o.kind==='op').sort((a,b)=>(a.status==='done')-(b.status==='done')||b.id-a.id)
 const opNamed=n=>opRank().find(o=>esc(o.name).toLowerCase()===n.toLowerCase())
-function opNames(){const all=S.ops.filter(o=>o.kind==='op').map(o=>esc(o.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).sort((a,b)=>b.length-a.length)
+function namesRe(){const all=S.ops.filter(o=>o.kind==='op').map(o=>esc(o.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).sort((a,b)=>b.length-a.length)
   return all.length?new RegExp(`(^|[\\s(>])#(${all.join('|')})(?![\\p{L}\\p{N}_-])`,'giu'):/(?!)/g}
+// Built once per list of operations: inline() runs for every line and cell of a channel.
+let names=[]
+function opNames(){if(names[0]!==S.ops||names[1]!==S.ops.length)names=[S.ops,S.ops.length,namesRe()];return names[2]}
 const TABLE_RULE=/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
 const cells=l=>l.trim().replace(/^\|/,'').replace(/(^|[^\\])\|$/,'$1').split(/(?<!\\)\|/).map(c=>c.trim().replace(/\\\|/g,'|'))
 function md(src){
@@ -736,8 +739,8 @@ function mentionAt(){const t=$('t'),m=t.value.slice(0,t.selectionStart).match(/@
 const plain=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
 function opMenu(){const t=$('t'),v=t.value.slice(0,t.selectionStart),m=v.match(/(?:^|[\s(])#([^#\s\n][^#\n]*|)$/)
   if(!m||/^\d+$/.test(m[1])||(v.split('`').length-1)%2)return[]
-  const q=plain(m[1]),all=opRank(),whole=all.some(o=>plain(o.name)===q.trimEnd()),found=all.filter(o=>plain(o.name).startsWith(q))
-  return whole&&(q!==q.trimEnd()||found.length<2)?[]:found.map(o=>({op:o,name:o.name,at:v.length-m[1].length-1}))}
+  const q=plain(m[1]),all=opRank(),whole=all.some(o=>o.name.toLowerCase()===m[1].trimEnd().toLowerCase())
+  return whole?[]:all.filter(o=>plain(o.name).startsWith(q)).map(o=>({op:o,name:o.name,at:v.length-m[1].length-1,end:v.length}))}
 function closeMenu(){menu=[];$('mention').style.display='none'}
 async function showMenu(){const t=$('t'),c=t.value.slice(0,t.selectionStart).match(/^\/([a-z0-9-]*)$/i)
   if(c){if(!c[1]||!cmds.length)await loadCommands()
@@ -747,7 +750,9 @@ async function showMenu(){const t=$('t'),c=t.value.slice(0,t.selectionStart).mat
   sel=0;$('mention').style.display=menu.length?'block':'none'
   $('mention').innerHTML=menu.map((s,i)=>`<div class="${i===sel?'on':''}" data-pick="${i}">${s.op?`⚓ ${esc(s.name)}${s.op.status==='done'?' <span class="u">closed</span>':''}`:s.id?`${pfp(s)}${esc(s.name)}${badges(s)}`
     :`<b>/${esc(s.name)}</b> <span class="u">${esc(s.usage)}</span> <span class="d">${esc(s.description)}</span>`}</div>`).join('')}
-function pick(i){const t=$('t'),pos=t.selectionStart,m=menu[i],before=m.op?t.value.slice(0,m.at)+'#'+m.name+' ':m.id?t.value.slice(0,pos).replace(/@\w*$/,'@'+m.name+' '):`/${m.name}${m.usage?' ':''}`
+const moved=m=>m?.op&&$('t').selectionStart!==m.end
+function pick(i){const t=$('t'),pos=t.selectionStart,m=menu[i];if(moved(m))return closeMenu()
+  const before=m.op?t.value.slice(0,m.at)+'#'+m.name+' ':m.id?t.value.slice(0,pos).replace(/@\w*$/,'@'+m.name+' '):`/${m.name}${m.usage?' ':''}`
   t.value=before+t.value.slice(pos);t.selectionStart=t.selectionEnd=before.length;closeMenu();t.focus()}
 $('mention').onmousedown=e=>{const d=e.target.closest('[data-pick]');if(d){e.preventDefault();pick(+d.dataset.pick)}}
 $('t').oninput=showMenu
@@ -758,7 +763,8 @@ $('del').onclick=async()=>{const o=op();if(!o||!confirm(`Delete ${o.kind==='dm'?
   $('newop').onclick()}
 $('compact').onclick=()=>S.cur&&api(`/api/operations/${S.cur}/compact`,{})
 $('clear').onclick=()=>{if(S.cur&&confirm('Clear this conversation? Messages, orders and the ships\' context are forgotten.'))api(`/api/operations/${S.cur}/clear`,{})}
-$('t').onkeydown=e=>{if(menu.length){if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();sel=(sel+(e.key==='ArrowDown'?1:menu.length-1))%menu.length
+$('t').onkeydown=e=>{if(moved(menu[0]))closeMenu()
+  if(menu.length){if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();sel=(sel+(e.key==='ArrowDown'?1:menu.length-1))%menu.length
     $('mention').querySelectorAll('div').forEach((d,i)=>{d.classList.toggle('on',i===sel);if(i===sel)d.scrollIntoView({block:'nearest'})});return}
   if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();return pick(sel)}if(e.key==='Escape')return closeMenu()}
   if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('f').requestSubmit()}}
