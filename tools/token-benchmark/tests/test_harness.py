@@ -434,6 +434,10 @@ class Suite(unittest.TestCase):
                        {"setting": setting | {"case": "other"}}, {"setting": {k: v for k, v in setting.items() if k != "tmp"}}, {"setting": {k: v for k, v in setting.items() if k != "output"}}, {"build": build | {"commit": "abd"}}, {"build": build | {"switches": {"ADMIRALTY_X": "1"}}},
                        {"side": "before"}, {"case": "2-bugfix"}, {"invalid": ["bad"]}, {"status": "error"}):
             self.assertEqual(len(tb.remaining([item], [run | change])), 1, change)
+        # The output folder is the ships': a plain run from before it was opened still stands.
+        closed = {k: v for k, v in setting.items() if k != "output"}
+        plain = {"side": "plain", "identity": None}
+        self.assertEqual(tb.remaining([item | plain], [run | {"side": "plain", "build": None, "setting": closed}]), [])
 
 
 class Tables(unittest.TestCase):
@@ -466,6 +470,20 @@ class Tables(unittest.TestCase):
             text = tb.tables([*runs, self.record("before", 99.0, **change)])
             self.assertIn("2.100 (2.000-2.200)", text, change)
             self.assertIn("99.000", text)
+
+    def test_a_plain_run_is_compared_whether_the_output_folder_was_open_or_not(self):
+        opened = lambda r: r | {"setting": r["setting"] | {"output": "open"}}
+        after, plain, before = self.three()[:3], self.three()[3:6], self.three()[6:]
+        text = tb.tables([*map(opened, after), *plain, *before])
+        shut, free = sorted(text.split("## claude")[1:], key=lambda part: "output folder closed" not in part.splitlines()[0])
+        self.assertIn("output folder closed", shut.splitlines()[0])
+        self.assertNotIn("output folder closed", free.splitlines()[0])
+        self.assertIn("|  | plain | before abc |", shut)
+        self.assertIn("|  | plain | after abc |", free)
+        alone = tb.tables([*map(opened, plain[:1]), *plain[1:]])
+        self.assertEqual(alone.count("## claude"), 1)
+        self.assertNotIn("output folder closed", alone)
+        self.assertIn("1.100 (1.000-1.200)", alone)
 
     def test_invalid_runs_and_probes_without_their_mechanism_stay_out(self):
         text = tb.tables([*self.three(), self.record("plain", 99.0, invalid=["bad"])])
