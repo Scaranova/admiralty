@@ -274,6 +274,26 @@ def a_report_with_the_order_still_open_says_so(f):
     assert "still open" not in f.got("Nagato")[-1], f.got("Nagato")[-1]
 
 
+def an_open_order_is_told_when_nothing_goes_on(f):
+    """@Mutsu waits for @Atago, whom she asked: her order goes on. Once she has the answer and does not close it, its author
+    hears that others wait for it, though that turn was not hers; and again when the Admiral spoke last."""
+    look = "look\nDO: " + json.dumps([["sleep", 3], ["say", "looked"]])
+    f.tell("Nagato", "post_task", {"title": "build it\nDO: " + json.dumps([["send_message", {"to": "Atago", "text": look}], ["say", "Asked her."]]), "assignee": "Mutsu"}, idle=False)
+    f.until(lambda: [t for t in f.got("Nagato") if "Asked her." in t])
+    assert "still open" not in f.got("Nagato")[-1], f.got("Nagato")[-1]
+    first = f.sql("SELECT max(id) FROM tasks")[0][0]
+    f.tell("Nagato", "post_task", {"title": "review it", "assignee": "Yahagi", "after": [first]}, idle=False)
+    f.until(lambda: [t for t in f.got("Mutsu") if "Report: looked" in t])
+    f.idle()
+    notes = lambda: [t for t in f.got("Nagato") if t.startswith(f"[Mutsu] Report: (Order {first} of @Mutsu is still open on the board, and others wait for it.")]
+    assert len(notes()) == 1, f.got("Nagato")
+    f.order("@Mutsu how far?")
+    f.idle()
+    assert len(notes()) == 2, f.got("Nagato")
+    f.tell("Mutsu", "complete_task", {"id": first})
+    assert "review it" in f.got("Yahagi")[-1] and len(notes()) == 2
+
+
 def nobody_is_told_to_close_an_order_in_review(f):
     """@Mutsu ends her turn while her full review runs: her order goes on, and the giver hears of it only afterwards."""
     f.order("@Mutsu join")
@@ -1325,7 +1345,7 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (a_grant_with_a_note_leaves_the_daemon_answering, {}), (a_grant_with_a_note_leaves_the_daemon_answering, ON),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_report_with_the_order_still_open_says_so, {}), (nobody_is_told_to_close_an_order_in_review, {"FAKE_OFFICER_S": "2"}), (the_output_folder_needs_no_permission, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_report_with_the_order_still_open_says_so, {}), (an_open_order_is_told_when_nothing_goes_on, {}), (nobody_is_told_to_close_an_order_in_review, {"FAKE_OFFICER_S": "2"}), (the_output_folder_needs_no_permission, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 LADDER = {"ADMIRALTY_LADDER": "1"}
 FAULTS = {"FAKE_OFFICER_SAYS": "1. high start:1 broken"}

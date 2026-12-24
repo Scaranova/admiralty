@@ -644,14 +644,18 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             // A ship ordered by another ship reports back on her own: her last words of the
             // turn go to whoever gave the order, unless she already wrote to her or the order goes on (ladder.rs).
             // Several senders when she answered a batch: each ship among them gets the report.
-            for from in froms.split(',').filter(|f| !f.is_empty() && !climbs.values().any(|a| a == f)) {
+            let idle = if v["is_error"] == true { vec![] } else { board_if_idle(app, ship, op).await };
+            // The authors of her orders hear that others wait for them also when this turn was not theirs.
+            let mut givers: Vec<&str> = froms.split(',').filter(|f| !f.is_empty()).collect();
+            for a in open_orders(&idle, ship).into_iter().filter_map(|t| t["author"].as_str()) { if !givers.contains(&a) { givers.push(a); } }
+            for from in givers.into_iter().filter(|f| *f != ship.name && !climbs.values().any(|a| a == f)) {
             if from == "Admiral" { continue; }
-            let open = if v["is_error"] == true { None } else { left_open(app, ship, op, from).await };
-            let report = match open {
-                // Her own message to the giver did not say so: worth a turn only when others wait for that order.
-                Some((note, waited)) if sent.contains(from) => if waited { note } else { String::new() },
+            let asked = froms.split(',').any(|f| f == from);
+            let report = match still_open(&idle, ship, from) {
+                // No report is due, or her own message to the giver did not say so: worth a turn only when others wait for it.
+                Some((note, waited)) if !asked || sent.contains(from) => if waited { note } else { String::new() },
                 Some((note, _)) if !text.is_empty() => format!("{text}\n{note}"),
-                _ => if sent.contains(from) { String::new() } else { text.clone() },
+                _ => if !asked || sent.contains(from) { String::new() } else { text.clone() },
             };
             if !report.is_empty() {
                 let to = app.db.lock().await.ships().ok().and_then(|v| v.into_iter().find(|x| x.name == from));
@@ -687,15 +691,23 @@ fn behind_compactions(app: &App, key: (i64, i64), sent: bool) -> usize {
     lines.len()
 }
 
-/// She reports to `from`, but an order of hers from there is still open and nothing of hers goes on: what to add to the
-/// report, and whether other orders wait for it. Small models forget complete_task, and those would wait for ever.
-async fn left_open(app: &App, ship: &Ship, op: i64, from: &str) -> Option<(String, bool)> {
+/// The orders of the operation when nothing of hers goes on and nothing is to wake her; empty otherwise.
+async fn board_if_idle(app: &App, ship: &Ship, op: i64) -> Vec<Value> {
     let key = (ship.id, op);
-    if app.asked.lock().unwrap().contains(&key) || app.in_review.lock().unwrap().contains(&key) || app.inbox.lock().unwrap().contains_key(&key) || app.shells_line(ship.id, op).is_some() { return None; }
-    let tasks = app.db.lock().await.tasks(op).ok()?;
-    still_open(&tasks, ship, from)
+    if app.asked.lock().unwrap().contains(&key) || app.in_review.lock().unwrap().contains_key(&key) || app.inbox.lock().unwrap().contains_key(&key) || app.shells_line(ship.id, op).is_some() { return vec![]; }
+    // Another ship answers her (a step review, a question).
+    let owes = |froms: &str| froms.split(',').any(|f| f == ship.name);
+    let busy: Vec<(i64, i64)> = app.busy.lock().unwrap().iter().filter(|k| k.1 == op && k.0 != ship.id).copied().collect();
+    if busy.iter().any(|k| app.reply_to.lock().unwrap().get(k).is_some_and(|f| owes(f))) { return vec![]; }
+    if app.inbox.lock().unwrap().iter().any(|(k, mail)| k.1 == op && mail.iter().any(|(f, _)| owes(f))) { return vec![]; }
+    let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
+    let hers = |a: &str| a.trim_start_matches('@').eq_ignore_ascii_case(&ship.name);
+    if tasks.iter().any(|t| t["status"] == "open" && t["author"] == ship.name.as_str() && t["assignee"].as_str().is_some_and(|a| !a.is_empty() && !hers(a))) { return vec![]; }
+    tasks
 }
 
+/// An order of hers from `from` is still open: what to tell its author, and whether other orders wait for it. Small models
+/// forget complete_task, and those would wait for ever.
 fn still_open(tasks: &[Value], ship: &Ship, from: &str) -> Option<(String, bool)> {
     let ids: Vec<String> = open_orders(tasks, ship).into_iter().filter(|t| t["author"] == from).map(|t| t["id"].to_string()).collect();
     if ids.is_empty() { return None; }

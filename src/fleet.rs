@@ -539,7 +539,7 @@ fn folder_of(root: &std::path::Path, op: i64) -> Option<String> {
 /// Why a shell command may not count `out` as the ship's own folder, though it writes nowhere else: the text of a command does
 /// not show where a link leads.
 fn barred(command: &str, out: &str) -> Option<String> {
-    if links(command) { return Some("it writes to the output folder and may put a link there in the same command: apart, each would run unasked".into()); }
+    if links(command) { return Some("it writes to the output folder and may put a link there. Making a link is always asked for; to copy or unpack, do it in a command of its own".into()); }
     leads_out(out).map(|w| format!("it writes to the output folder, and {w}; until that is gone, every shell write there is asked for"))
 }
 
@@ -556,7 +556,7 @@ fn links(command: &str) -> bool {
             Some(long) => ["l", "s", "a", "r", "no-d", "p"].iter().any(|x| long.starts_with(x)),
             None => w.starts_with('-') && w.contains(['s', 'l', 'a', 'd', 'P', 'R', 'r']),
         }));
-        let unpacks = words.iter().any(|w| ["tar", "bsdtar", "unzip", "7z", "cpio", "rsync", "clone"].contains(w) || ["extractall", "unpack_archive", "copytree"].iter().any(|x| w.ends_with(x)));
+        let unpacks = words.iter().any(|w| ["tar", "bsdtar", "tarfile", "unzip", "7z", "cpio", "rsync", "clone"].contains(w) || ["extractall", "unpack_archive", "copytree"].iter().any(|x| w.ends_with(x)));
         words.first() == Some(&"link") || (copies || unpacks) && parts[i + 1..].iter().any(|p| !p.trim().is_empty())
     })
 }
@@ -569,6 +569,8 @@ fn leads_out(dir: &str) -> Option<String> {
     let Ok(top) = std::path::Path::new(dir).canonicalize() else { return unread(std::path::Path::new(dir)) };
     let harmless = |p: &std::path::Path| p.starts_with(&top) || p.metadata().is_ok_and(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0);
     let (mut folders, mut seen) = (vec![top.clone()], 0);
+    // Files with several names, and the names found here: cargo links its own files to each other.
+    let mut names: std::collections::HashMap<(u64, u64), (u64, u64, std::path::PathBuf)> = Default::default();
     while let Some(f) = folders.pop() {
         let Ok(list) = std::fs::read_dir(&f) else { return unread(&f) };
         for e in list.flatten() {
@@ -577,10 +579,11 @@ fn leads_out(dir: &str) -> Option<String> {
             let Ok(m) = e.metadata() else { return unread(&e.path()) };
             if m.is_symlink() && !e.path().canonicalize().is_ok_and(|p| harmless(&p)) { return Some(format!("{} is a link that leads out of it", e.path().display())); }
             if m.is_dir() { folders.push(e.path()); }
-            else if m.nlink() > 1 { return Some(format!("{} is a hard link, the same file as one that may stand elsewhere (git clone --no-hardlinks makes none)", e.path().display())); }
+            else if m.nlink() > 1 { names.entry((m.dev(), m.ino())).or_insert((0, m.nlink(), e.path())).0 += 1; }
         }
     }
-    None
+    names.into_values().find(|(here, all, _)| here < all)
+        .map(|(_, _, p)| format!("{} is a hard link, the same file as one that stands elsewhere (git clone --no-hardlinks makes none)", p.display()))
 }
 
 /// A file tool at work in the fleet's worktrees or an operation's output folder (`dir`): reading, and editing for a ship who accepts edits. Links are
@@ -834,7 +837,7 @@ mod tests {
         // Links: made in the same command, there from before, and one that stays inside.
         for c in ["ln -s /home/u out/l; echo x > out/l/a", "python3 -c 'os.symlink(a, b)'", "node -e 'fs.linkSync(a, b)'", "python3 -c 'p.hardlink_to(q)'", "cd out; link /home/u/f f; echo x > f",
                   "cp -s /home/u/f out/l && echo x > out/l", "/bin/cp -rl a out/l; echo x > out/l", "cp a out/l --symbolic-link\necho x > out/l", "ls | xargs cp -s -t out; echo x > out/l",
-                  "cp -a a out && echo x > out/a/l", "tar xf a.tar -C out && echo x > out/l", "git clone a out/a; echo x > out/a/l", "python3 -c 'tarfile.open(a).extractall(b)'; echo x > out/l"] { assert!(links(c), "{c}"); }
+                  "cp -a a out && echo x > out/a/l", "tar xf a.tar -C out && echo x > out/l", "git clone a out/a; echo x > out/a/l", "python3 -c 'tarfile.open(a).extractall(b)'; echo x > out/l", "python3 -m tarfile -e a.tar out; echo x > out/l"] { assert!(links(c), "{c}"); }
         for c in ["echo 'a link to the vuln' > only.md; grep x_ln y", "cp a.md out/a-list.md && echo x > out/b", "cp -r a out/a", "tar xf a.tar -C out", "cp -f a out/a; echo x > out/b"] { assert!(!links(c), "{c}"); }
         std::os::unix::fs::symlink(format!("{out}/new"), format!("{out}/inside")).unwrap();
         assert!(leads_out(&out).is_some(), "it leads nowhere yet");
@@ -844,6 +847,12 @@ mod tests {
         std::fs::hard_link(base.join("theirs"), format!("{out}/new/theirs")).unwrap();
         assert!(leads_out(&out).is_some(), "a file that also stands elsewhere");
         std::fs::remove_file(format!("{out}/new/theirs")).unwrap();
+        std::fs::write(format!("{out}/built"), "").unwrap();
+        std::fs::hard_link(format!("{out}/built"), format!("{out}/new/built")).unwrap();
+        assert_eq!(leads_out(&out), None, "both its names stand here, as cargo makes them");
+        std::fs::hard_link(format!("{out}/built"), base.join("built")).unwrap();
+        assert!(leads_out(&out).unwrap().contains("hard link"), "and a third one elsewhere");
+        std::fs::remove_file(base.join("built")).unwrap();
         std::os::unix::fs::symlink("/bin/sh", format!("{out}/new/python")).unwrap();
         assert_eq!(leads_out(&out), None, "only root writes there");
         std::os::unix::fs::symlink("/", format!("{out}/new/root")).unwrap();

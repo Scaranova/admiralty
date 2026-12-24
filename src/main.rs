@@ -138,8 +138,8 @@ pub struct App {
     /// are done; and how many full reviews of each had findings.
     pub climbed: std::sync::Mutex<HashSet<(i64, i64)>>,
     pub review_fails: std::sync::Mutex<HashMap<(i64, i64), u32>>,
-    /// Ships whose full review is running: they have ended their turn, and their order goes on.
-    pub in_review: std::sync::Mutex<HashSet<Key>>,
+    /// How many full reviews of each ship are running: they have ended their turn, and their order goes on.
+    pub in_review: std::sync::Mutex<HashMap<Key, u32>>,
     /// Required on /api/hub: only the hub processes of this daemon's ships know it.
     pub hub_key: String,
     pub home: String,

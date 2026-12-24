@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Which crew the real flagship chooses for a large order: she runs on her real model, every other ship is a stand-in that
-takes her orders and does nothing, and the run ends once the crew is chosen. SPENDS TOKENS: about 0.3 USD per run.
+takes her orders and does nothing, and the run ends once the crew is chosen. SPENDS TOKENS: 0.1 to 0.3 USD per run, up to 2.5 when
+she does the work herself.
     run.py OUT NAME=BINARY[,NAME=BINARY] ORDERS RUNS [AT_ONCE]     e.g. run.py ~/crew before=/x/admiralty,after=/y/admiralty study,manual,two 3
 A side named NAME+note=BINARY gives her, as Claude Code's own memory of that folder, the note of note.md.
 Appends one line per run to OUT/runs.jsonl. Every daemon has its own port, database and home, and the kernel lets it and all
