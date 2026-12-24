@@ -86,6 +86,10 @@ a web UI, and an optional desktop window.
   `deep` → Opus, or the ship's own top model). The ship keeps her role and switches model for that order inside her
   session (`/model`), so her context stays. What other ships write to her while the order is open is worked on that model
   too, also after a compaction; your own messages, and orders without an effort, use her own. The card shows the model in use.
+- **As many ships as the job has separate parts**: the ship in command looks at a job, then gives all of it to one ship
+  when its parts read the same files, however long it is, and to several at once when they read different ones. A report
+  that gives what you asked for ends the job. What this rests on:
+  [the crew test](tools/crew-test/RESULTS.md).
 - **Shared knowledge** per repository: ships `recall` what the fleet already learned (where things are, how to build
   and test, traps) before exploring, and `remember` new facts with the files they rest on. A fact is shown as stale
   once one of those files changed. `/knowledge [query]` lists them.
@@ -95,6 +99,10 @@ a web UI, and an optional desktop window.
 
 **Permissions**
 - Ships edit files in the fleet's worktrees of the operation's repository without asking.
+- The same holds for the operation's output folder, `output/op<number>` next to the database: reports, scripts and
+  results that do not belong in the repository. Admiralty names it, a ship cannot choose another. Its shell writes are
+  asked for again while something in it leads out (a link, a hard link) or it holds more than 20,000 files; the request
+  says which. It is kept when the operation is deleted.
 - Shell commands are the ship's own decision, except those that look destructive or reach outside the work (deleting,
   killing, `git push` or history rewriting, system installs, secrets, other machines, writing elsewhere): these are
   asked for as below. `src/risk.rs` holds the lists. It reads the command's text, so it catches mistakes; it is not a

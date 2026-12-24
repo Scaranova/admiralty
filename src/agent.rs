@@ -67,8 +67,7 @@ reach you automatically and wake you. Verify once, at the end. \
 Command tools (reassign_task, broadcast, set_brief, recall_ship, close/delete_operation) belong to the flagship, \
 the battleships and the escort leader (for her cruisers and destroyers). To check on a ship, read fleet_status (state, current action, last message) rather than \
 messaging her: it costs her nothing. \
-The flagship plans: for a non-trivial order she posts tasks, assigns them to suitable ships (by role) and reports \
-back; for a simple one she does it herself. Battleships and destroyers work in their own git worktree when the \
+Battleships and destroyers work in their own git worktree when the \
 operation is in a repository: work in small steps, commit each one and call checkpoint so an escort reviews \
 the delta while you continue; fix exactly what she reports and nothing more; once finished, with the tests run, call request_review and settle its findings; when done tell the flagship the branch; the Admiral merges. \
 Shell commands: you decide. Reading, building, testing, scripts and commits in your working directories run without asking; \
@@ -91,7 +90,34 @@ Before you start a run that must not be disturbed (a benchmark, timed runs, a lo
 const EFFORT_PICKS: &str = "which picks the model it is worked on (the ship keeps her role)";
 const EFFORT_CAPS: &str = "which on a board order is the strongest model it may climb to, and on a message picks its model at once (the ship keeps her role)";
 
+/// For the ship in command of an operation, and for the fleet's flagship on her direct line: they give out the work and do
+/// none, so that the Admiral's next message does not wait for a long turn. Not in RULES: only they pay for it.
+const IN_COMMAND: &str = "\nYOU COMMAND THIS OPERATION: you do none of its work yourself, however small. Give it to a ship (post_task \
+or send_message, which also calls one in when you are alone) and end your turn at once, so that the Admiral's next message \
+does not wait. Yours: orders, brief, plan, decisions, checking reports (read what that and writing an order need), reporting; \
+a question you can answer from what you know, answer; reading to settle a council is yours too.\n\
+The crew: look at the job before you hand it out: its text, the size and layout of what it touches. A few quick commands, no study: \
+the reading is the ship's. ONE ship for all of it, however long, when its parts read the same files or follow one another: each ship \
+reads everything anew (four on one study read over half the same text, and cost five times what one did). As many ships at once as \
+there are parts, when these read different files and each is minutes of work: faster, and no dearer on the right model. Give each her \
+files, the files she leaves to the others, where to write, and what you learned while looking, all in one post_tasks. What joins the \
+parts goes to one of them, after the others, from their results alone. Short orders; ask for short reports; a reviewer only where a \
+mistake would be costly. A report that gives what the Admiral asked for, with its checks made, ends the job once any review it needs is settled: \
+send back only what is wrong, missing or unchecked; no other pass over finished work and no extras; what could not be checked, tell him.\n\
+Effort: standard for work whose result can be checked, also when it is large (code to a description, tests, documents, a review of known \
+files); light for a small, exact job; deep for what is hard in itself (design, concurrency, a bug that resisted). A battleship for large \
+work, a destroyer for small: her own worktree touches none of his files. A carrier's model costs twice Opus: for one hard question, \
+never for long reading or writing.";
+const DIRECT_COMMAND: &str = "\nYou do no work yourself here, however small: a question you can answer from what you know, answer; looking at, \
+managing and reporting on operations (the fleet tools) stays yours; all other work \
+goes to an operation (post_to_operation, or create_operation), then end your turn at once.";
+
 pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
+    let command = match op.kind.as_str() {
+        "op" if op.flagship == ship.id => IN_COMMAND,
+        "dm" if ship.role == "flagship" => DIRECT_COMMAND,
+        _ => "",
+    };
     let place = if op.kind == "dm" {
         "You are on a DIRECT LINE with the Admiral: a private one-to-one channel. No other ship can join it or \
 be messaged from it. To involve other ships, open an operation with create_operation (it takes the context you \
@@ -101,7 +127,7 @@ give it) and point the Admiral to it.".to_string()
     let (rules, ladder) = if crate::switches::on(crate::switches::LADDER) { (RULES.replacen(EFFORT_PICKS, EFFORT_CAPS, 1), crate::ladder::RULE) }
         else { (RULES.into(), "") };
     format!("{rules}\nYou are {} ({}), role: {}. Personality: {}\n{place}\n\
-Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].{review}{ladder}",
+Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].{command}{review}{ladder}",
             ship.name, ship.class, ship.role, ship.persona)
 }
 
@@ -444,7 +470,10 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     let exe = std::env::current_exe()?.to_string_lossy().trim_end_matches(" (deleted)").to_string();
     let mcp = serde_json::json!({"mcpServers": {"admiralty": {"command": exe,
         "args": ["mcp", ship.id.to_string(), op.to_string()]}}}).to_string();
-    let prompt = format!("{}\nYour working directory: {dir}", system_prompt(&ship, &operation));
+    let mut prompt = format!("{}\nYour working directory: {dir}", system_prompt(&ship, &operation));
+    if let Some(out) = crate::fleet::output_folder(&app, op) {
+        prompt += &format!("\nThis operation's output folder, for files that do not belong in the repository (reports, scripts, results): {out}. You write there without asking; use no other.");
+    }
     cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
               // Each message then ends with its true token count: the gauges follow a long turn live.
               "--include-partial-messages",
@@ -616,12 +645,24 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             // A ship ordered by another ship reports back on her own: her last words of the
             // turn go to whoever gave the order, unless she already wrote to her or the order goes on (ladder.rs).
             // Several senders when she answered a batch: each ship among them gets the report.
-            for from in froms.split(',').filter(|f| !f.is_empty() && !climbs.values().any(|a| a == f)) {
-            if from != "Admiral" && !text.is_empty() && !sent.contains(from) {
+            let idle = if v["is_error"] == true { vec![] } else { board_if_idle(app, ship, op).await };
+            // The authors of her orders hear that others wait for them also when this turn was not theirs.
+            let mut givers: Vec<&str> = froms.split(',').filter(|f| !f.is_empty()).collect();
+            for a in open_orders(&idle, ship).into_iter().filter_map(|t| t["author"].as_str()) { if !givers.contains(&a) { givers.push(a); } }
+            for from in givers.into_iter().filter(|f| *f != ship.name && !climbs.values().any(|a| a == f)) {
+            if from == "Admiral" { continue; }
+            let asked = froms.split(',').any(|f| f == from);
+            let report = match still_open(&idle, ship, from) {
+                // No report is due, or her own message to the giver did not say so: worth a turn only when others wait for it.
+                Some((note, waited)) if !asked || sent.contains(from) => if waited { note } else { String::new() },
+                Some((note, _)) if !text.is_empty() => format!("{text}\n{note}"),
+                _ => if !asked || sent.contains(from) { String::new() } else { text.clone() },
+            };
+            if !report.is_empty() {
                 let to = app.db.lock().await.ships().ok().and_then(|v| v.into_iter().find(|x| x.name == from));
                 if let Some(to) = to {
                     if app.allow_chatter(op).await {
-                        let _ = crate::deliver(app.clone(), to, op, &ship.name, &format!("Report: {text}")).await;
+                        let _ = crate::deliver(app.clone(), to, op, &ship.name, &format!("Report: {report}")).await;
                     }
                 }
             }
@@ -649,6 +690,33 @@ fn behind_compactions(app: &App, key: (i64, i64), sent: bool) -> usize {
     let Some(lines) = own.get_mut(&key) else { return 0 };
     for l in lines.iter_mut() { if let Own::Compaction { behind } = l { *behind = sent; } }
     lines.len()
+}
+
+/// The orders of the operation when nothing of hers goes on and nothing is to wake her; empty otherwise.
+async fn board_if_idle(app: &App, ship: &Ship, op: i64) -> Vec<Value> {
+    let key = (ship.id, op);
+    if app.asked.lock().unwrap().contains(&key) || app.in_review.lock().unwrap().contains_key(&key) || app.inbox.lock().unwrap().contains_key(&key) || app.shells_line(ship.id, op).is_some() { return vec![]; }
+    // Another ship answers her (a step review, a question).
+    let owes = |froms: &str| froms.split(',').any(|f| f == ship.name);
+    let busy: Vec<(i64, i64)> = app.busy.lock().unwrap().iter().filter(|k| k.1 == op && k.0 != ship.id).copied().collect();
+    // In a turn that owes no report, `reply_to` still names whom she answered before.
+    let reports = |k: &(i64, i64)| !app.unreported.lock().unwrap().contains(k) && app.reply_to.lock().unwrap().get(k).is_some_and(|f| owes(f));
+    if busy.iter().any(reports) { return vec![]; }
+    if app.inbox.lock().unwrap().iter().any(|(k, mail)| k.1 == op && mail.iter().any(|(f, _)| owes(f))) { return vec![]; }
+    let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
+    let hers = |a: &str| a.trim_start_matches('@').eq_ignore_ascii_case(&ship.name);
+    if tasks.iter().any(|t| t["status"] == "open" && t["author"] == ship.name.as_str() && t["assignee"].as_str().is_some_and(|a| !a.is_empty() && !hers(a))) { return vec![]; }
+    tasks
+}
+
+/// An order of hers from `from` is still open: what to tell its author, and whether other orders wait for it. Small models
+/// forget complete_task, and those would wait for ever.
+fn still_open(tasks: &[Value], ship: &Ship, from: &str) -> Option<(String, bool)> {
+    let ids: Vec<String> = open_orders(tasks, ship).into_iter().filter(|t| t["author"] == from).map(|t| t["id"].to_string()).collect();
+    if ids.is_empty() { return None; }
+    let waited = tasks.iter().any(|t| t["status"] == "waiting" && t["after"].as_str().unwrap_or("").split(',').any(|a| ids.iter().any(|i| i == a)));
+    let wait = if waited { ", and others wait for it" } else { "" };
+    Some((format!("(Order {} of @{} is still open on the board{wait}. If it is finished: complete_task with its id.)", ids.join(", "), ship.name), waited))
 }
 
 /// Takes the oldest line still to be answered by Claude Code itself.
@@ -859,6 +927,38 @@ mod tests {
     fn each_name_gets_the_report_once() {
         let mail: Vec<(String, String)> = ["Nagato,Admiral", "", "Nagato", "Mutsu,Nagato"].iter().map(|r| (r.to_string(), String::new())).collect();
         assert_eq!(recipients(&mail), ["Nagato", "Admiral", "Mutsu"]);
+    }
+
+    #[test]
+    fn a_report_says_when_her_order_is_still_open() {
+        let ship = crate::db::Ship { id: 3, name: "Mutsu".into(), class: String::new(), role: "battleship".into(), persona: String::new(),
+            color: String::new(), model: "sonnet".into(), permission_mode: String::new() };
+        let task = |id: i64, who: &str, status: &str, author: &str, after: &str| serde_json::json!({"id": id, "assignee": who, "status": status, "author": author, "after": after});
+        let mut tasks = vec![task(1, "Mutsu", "done", "Nagato", ""), task(12, "Mutsu", "open", "Nagato", ""), task(3, "Mutsu", "open", "Yahagi", ""), task(4, "Atago", "waiting", "Nagato", "1,2")];
+        let (note, waited) = super::still_open(&tasks, &ship, "Nagato").unwrap();
+        assert!(note.contains("Order 12 ") && !waited, "{note}");
+        tasks.push(task(5, "Atago", "waiting", "Nagato", "12"));
+        assert!(super::still_open(&tasks, &ship, "Nagato").unwrap().1);
+        assert!(super::still_open(&tasks, &ship, "Musashi").is_none());
+    }
+
+    #[test]
+    fn only_a_ship_in_command_is_told_to_give_out_all_work() {
+        let db = crate::db::Db::open(":memory:").unwrap();
+        let ships = db.ships().unwrap();
+        let flag = ships.iter().find(|s| s.role == "flagship").unwrap();
+        let other = ships.iter().find(|s| s.role == "battleship").unwrap();
+        let op = |kind: &str, flagship: i64| crate::db::Operation { id: 1, name: "x".into(), kind: kind.into(), flagship,
+            workdir: "/".into(), status: "active".into(), folder: String::new() };
+        let told = |s: &crate::db::Ship, o| super::system_prompt(s, &o);
+        for s in [flag, other] {
+            assert!(told(s, op("op", s.id)).contains(super::IN_COMMAND));
+            assert!(!told(s, op("op", s.id)).contains("does it herself"));
+        }
+        assert!(!told(other, op("op", flag.id)).contains(super::IN_COMMAND));
+        assert!(told(flag, op("dm", flag.id)).contains(super::DIRECT_COMMAND));
+        let own_line = told(other, op("dm", other.id));
+        assert!(!own_line.contains(super::DIRECT_COMMAND) && !own_line.contains(super::IN_COMMAND));
     }
 
     #[test]

@@ -424,14 +424,14 @@ class Suite(unittest.TestCase):
             self.assertIn("the harness failed", self.records()[-1]["invalid"][0])
 
     def test_only_a_run_of_the_same_kind_is_skipped(self):
-        case, setting = fixture.cases()["1"], {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest", "tmp": "open"}
+        case, setting = fixture.cases()["1"], {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest", "tmp": "open", "output": "open"}
         build = {"commit": "abc", "sha256": "x", "switches": {}}
         item = {"case": case, "side": "after", "setting": setting, "identity": tb.identity(build)}
         run = {"case": case["name"], "side": "after", "setting": setting, "build": build, "status": "finished", "invalid": [], "passed": False}
         self.assertEqual(tb.remaining([item], [run]), [])
         self.assertEqual(len(tb.remaining([item] * 3, [run])), 2)
         for change in ({"setting": setting | {"model": "n"}}, {"setting": setting | {"effort": "f"}}, {"setting": setting | {"claude": "2.2"}},
-                       {"setting": setting | {"case": "other"}}, {"setting": {k: v for k, v in setting.items() if k != "tmp"}}, {"build": build | {"commit": "abd"}}, {"build": build | {"switches": {"ADMIRALTY_X": "1"}}},
+                       {"setting": setting | {"case": "other"}}, {"setting": {k: v for k, v in setting.items() if k != "tmp"}}, {"setting": {k: v for k, v in setting.items() if k != "output"}}, {"build": build | {"commit": "abd"}}, {"build": build | {"switches": {"ADMIRALTY_X": "1"}}},
                        {"side": "before"}, {"case": "2-bugfix"}, {"invalid": ["bad"]}, {"status": "error"}):
             self.assertEqual(len(tb.remaining([item], [run | change])), 1, change)
 
@@ -994,7 +994,7 @@ class Builds(unittest.TestCase):
 
 class Results(unittest.TestCase):
     """What stands as a result and what is done again (decision.md, "Runs that do not finish")."""
-    SETTING = {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest", "tmp": "open"}
+    SETTING = {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest", "tmp": "open", "output": "open"}
 
     def made(self, status, invalid=(), **more):     # not "run": that is TestCase's own, which runs the tests
         return {"id": status, "case": "1", "side": "plain", "build": None, "setting": self.SETTING, "status": status, "reason": "",

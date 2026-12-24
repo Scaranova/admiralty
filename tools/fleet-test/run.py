@@ -257,6 +257,97 @@ def a_report_arrives_whole(f):
     assert any(t.startswith("[Mutsu] Report: é") and t.endswith("the end") for t in f.got("Nagato"))
 
 
+def a_report_with_the_order_still_open_says_so(f):
+    f.tell("Nagato", "post_tasks", {"tasks": [{"title": "build it\nDO: " + json.dumps([["say", "Built."]]), "assignee": "Mutsu"}]})
+    first = f.sql("SELECT max(id) FROM tasks")[0][0]
+    report = f.got("Nagato")[-1]
+    assert report.startswith("[Mutsu] Report: Built.") and f"Order {first} of @Mutsu is still open on the board. " in report, report
+    # The giver closes it, and what waited for it starts.
+    f.tell("Nagato", "post_task", {"title": "review it", "assignee": "Atago", "after": [first]})
+    assert not f.got("Atago")
+    f.tell("Nagato", "complete_task", {"id": first})
+    assert "review it" in f.got("Atago")[-1]
+    # Done as it should be: nothing is added.
+    n = f.sql("SELECT max(id) FROM tasks")[0][0] + 1
+    f.tell("Nagato", "post_task", {"title": "again\nDO: " + json.dumps([["complete_task", {"id": n}], ["say", "All done."]]), "assignee": "Mutsu"})
+    f.until(lambda: "All done." in f.got("Nagato")[-1])
+    assert "still open" not in f.got("Nagato")[-1], f.got("Nagato")[-1]
+
+
+def an_open_order_is_told_when_nothing_goes_on(f):
+    """@Mutsu waits for @Atago, whom she asked: her order goes on. Once she has the answer and does not close it, its author
+    hears that others wait for it, though that turn was not hers; and again when the Admiral spoke last."""
+    look = "look\nDO: " + json.dumps([["sleep", 3], ["say", "looked"]])
+    f.tell("Nagato", "post_task", {"title": "build it\nDO: " + json.dumps([["send_message", {"to": "Atago", "text": look}], ["say", "Asked her."]]), "assignee": "Mutsu"}, idle=False)
+    f.until(lambda: [t for t in f.got("Nagato") if "Asked her." in t])
+    assert "still open" not in f.got("Nagato")[-1], f.got("Nagato")[-1]
+    first = f.sql("SELECT max(id) FROM tasks")[0][0]
+    f.tell("Nagato", "post_task", {"title": "review it", "assignee": "Yahagi", "after": [first]}, idle=False)
+    f.until(lambda: [t for t in f.got("Mutsu") if "Report: looked" in t])
+    f.idle()
+    notes = lambda: [t for t in f.got("Nagato") if t.startswith(f"[Mutsu] Report: (Order {first} of @Mutsu is still open on the board, and others wait for it.")]
+    assert len(notes()) == 1, f.got("Nagato")
+    f.order("@Mutsu how far?")
+    f.idle()
+    assert len(notes()) == 2, f.got("Nagato")
+    f.tell("Mutsu", "complete_task", {"id": first})
+    assert "review it" in f.got("Yahagi")[-1] and len(notes()) == 2
+
+
+def an_old_question_does_not_hide_an_open_order(f):
+    """@Nagato answered @Mutsu once, and is now busy with another ship's report: nothing of @Mutsu's goes on there."""
+    first = (f.sql("SELECT max(id) FROM tasks")[0][0] or 0) + 1
+    build = {"title": "build it\nDO: " + json.dumps([["sleep", 4], ["say", "Built."]]), "assignee": "Mutsu"}
+    look = [["post_task", build], ["post_task", {"title": "review it", "assignee": "Yahagi", "after": [first]}], ["say", "looked"]]
+    f.tell("Mutsu", "send_message", {"to": "Nagato", "text": "look\nDO: " + json.dumps(look)}, idle=False)
+    f.until(lambda: [t for t in f.got("Mutsu") if "build it" in t])
+    f.tell("Atago", "send_message", {"to": "Nagato", "text": "Report: a note\nDO: " + json.dumps([["sleep", 7]])}, idle=False)
+    f.until(lambda: [t for t in f.got("Nagato") if "a note" in t])
+    f.until(lambda: [t for t in f.got("Nagato") if "Report: Built." in t])
+    f.idle()
+    assert any(f"(Order {first} of @Mutsu is still open on the board, and others wait for it." in t for t in f.got("Nagato")), f.got("Nagato")
+
+
+def nobody_is_told_to_close_an_order_in_review(f):
+    """@Mutsu ends her turn while her full review runs: her order goes on, and the giver hears of it only afterwards."""
+    f.order("@Mutsu join")
+    f.idle()
+    f.commit("a", f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu")
+    review = [["request_review", {"summary": "all", "tests": "none"}], ["say", "In review."]]
+    f.tell("Nagato", "post_task", {"title": "build it\nDO: " + json.dumps(review), "assignee": "Mutsu"}, idle=False)
+    f.until(lambda: [t for t in f.got("Nagato") if "In review." in t])
+    assert not [t for t in f.got("Mutsu") if "full review of your branch" in t], "the review ended too early for this test"
+    assert "still open" not in f.got("Nagato")[-1], f.got("Nagato")[-1]
+    f.until(lambda: [t for t in f.got("Mutsu") if "full review of your branch" in t])
+    f.idle()
+    assert "is still open on the board" in f.got("Nagato")[-1], f.got("Nagato")[-1]
+
+
+def the_output_folder_needs_no_permission(f):
+    out = f"{f.dir}/output/op{f.op}"
+    f.order("@Atago hello")
+    f.idle()
+    assert os.path.isdir(out) and any(out in a for args in f.entries("Atago", "args") for a in args), "she is told of it"
+    write = lambda p: {"tool_name": "Write", "input": {"file_path": p}}
+    shell = lambda c: {"tool_name": "Bash", "input": {"command": c}}
+    for a in [write(f"{out}/scripts/new/a.py"), shell(f"mkdir -p {out}/dossier && cat > {out}/dossier/a.md <<'E'\nx\nE"), shell(f"cd {out} && echo x > a")]:
+        assert f.tell("Atago", "approve", a) == {"allow": True}, a
+    os.makedirs(f"{f.dir}/private")
+
+    def refused(a):
+        n = len(f.entries("Atago", "answer"))
+        f.order("@Atago go", ["approve", a])
+        f.api(f"permissions/{pending(f)}", {"allow": False})
+        f.until(lambda: len(f.entries("Atago", "answer")) > n)
+        f.idle()
+        assert f.entries("Atago", "answer")[-1]["allow"] is False, a
+    # The daemon's folder here is under /tmp, where a shell may write anyway: the ways out by shell are in the unit test.
+    for a in [write(f"{out}/../x"), write(f"{f.dir}/output/op{f.op + 1}/x"), write(f"{f.dir}/audit/x"), write(f"{out}/.claude/settings.json")]:
+        refused(a)
+    os.symlink(f"{f.dir}/private", f"{out}/way")
+    refused(write(f"{out}/way/x"))
+
+
 def a_request_does_not_lose_the_report(f):
     """@Atago ends her turn on @Nagato's order with a shell running, is told something that wants no report, then finishes."""
     reports = lambda: [t for t in f.got("Nagato") if t.startswith("[Atago] Report:")]
@@ -1148,7 +1239,8 @@ def the_admiral_breaks_into_a_climb(f):
 
 def an_early_report_is_kept_from_the_author_only(f):
     join(f, "Mutsu", "Yahagi")
-    reports = lambda s: [t.split("Report: ", 1)[1] for t in f.got(s) if t.startswith("[Mutsu] Report:")]
+    # Without the note that her order is still open.
+    reports = lambda s: [t.split("Report: ", 1)[1].split("\n(Order ")[0] for t in f.got(s) if t.startswith("[Mutsu] Report:")]
     def stuck(author, words):
         """`author` writes to @Mutsu, who escalates in that turn. Returns the reports the author got of it."""
         n = len(reports(author))
@@ -1480,7 +1572,7 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (a_grant_with_a_note_leaves_the_daemon_answering, {}), (a_grant_with_a_note_leaves_the_daemon_answering, ON),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_report_with_the_order_still_open_says_so, {}), (an_open_order_is_told_when_nothing_goes_on, {}), (an_old_question_does_not_hide_an_open_order, {}), (nobody_is_told_to_close_an_order_in_review, {"FAKE_OFFICER_S": "2"}), (the_output_folder_needs_no_permission, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 LADDER = {"ADMIRALTY_LADDER": "1"}
 FAULTS = {"FAKE_OFFICER_SAYS": "1. high start:1 broken"}

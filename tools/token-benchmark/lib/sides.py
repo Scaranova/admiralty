@@ -161,7 +161,7 @@ class Fleet(Side):
     def start(self) -> None:
         job = self.job
         self.database = database = job.work / "data" / "bench.db"
-        database.parent.mkdir()
+        database.parent.mkdir(exist_ok=True)
         self.operation, self.stalled = None, 0
         self.answered: set = set()
         self.decided: set = set()       # the permissions the harness granted or refused itself

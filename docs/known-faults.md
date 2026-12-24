@@ -15,12 +15,6 @@ For whoever works on Admiralty next. Remove an entry in the commit that fixes it
   what to do when she commits directly on that branch. Add a test in `tools/fleet-test/`.
 - **Status:** postponed by the Admiral on 24 December 2026. Expect more reviews, so more cost, once it works.
 
-### An order reported but not marked as done blocks the next ones
-
-- **Seen:** a ship reports without calling `complete_task`; the orders posted with `after` hers wait for ever. Seen in the
-  ladder's trial runs, with the ladder on.
-- **To fix:** when a ship reports while her order is still open, say so to the one who gave it.
-
 ### Merge does not see a branch named in an order
 
 - **Seen:** work committed on a branch the flagship named herself is not found by the Merge button.
@@ -34,3 +28,6 @@ Dropped by the Admiral on 24 December 2026. In 18 runs (three tasks, with and wi
 make the flagship split work, and no gain in speed or tokens showed. Not tested: large operations, or several ships already
 engaged. The code stays on the branch `admiralty/op7-crew` (`a65b1df`); the figures are in
 `tools/token-benchmark/results/CREW.md` on `admiralty/op4-crew-test` (`cb5de9f`). Neither is merged.
+
+Another rule replaced it the same day: one ship when the parts of a job read the same files, several at once when they read
+different ones. How it came about, and what was measured: [tools/crew-test/RESULTS.md](../tools/crew-test/RESULTS.md).

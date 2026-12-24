@@ -140,6 +140,8 @@ pub struct App {
     /// are done; and how many full reviews of each had findings.
     pub climbed: std::sync::Mutex<HashSet<(i64, i64)>>,
     pub review_fails: std::sync::Mutex<HashMap<(i64, i64), u32>>,
+    /// How many full reviews of each ship are running: they have ended their turn, and their order goes on.
+    pub in_review: std::sync::Mutex<HashMap<Key, u32>>,
     /// Required on /api/hub: only the hub processes of this daemon's ships know it.
     pub hub_key: String,
     pub home: String,
@@ -501,7 +503,7 @@ pub async fn give_order(app: Arc<App>, op: i64, shown: &str, sent: &str, from: &
             let got = list(targets.iter().map(|t| t.name.as_str()).collect());
             let rest = list(ships.iter().filter(|s| not_called.contains(&s.name.to_lowercase())).map(|s| s.name.as_str()).collect());
             let rest = if rest.is_empty() { rest } else { format!(" Named but not called: {rest}.") };
-            copy = Some((flag.id, format!("\n\n[Also sent to {got}.{rest} You have it as flagship: see to what nobody else has, repeat nothing of theirs.]")));
+            copy = Some((flag.id, format!("\n\n[Also sent to {got}.{rest} You have it as flagship: give what nobody else has to a ship, repeat nothing of theirs.]")));
             targets.push(flag.clone());
         }
         targets
@@ -695,7 +697,7 @@ fn open_app(data: &str, home: String) -> anyhow::Result<Arc<App>> {
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), unread: Default::default(), lost: Default::default(), resuming: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), climbed: Default::default(), review_fails: Default::default(), home,
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), climbed: Default::default(), review_fails: Default::default(), in_review: Default::default(), home,
     });
     Ok(app)
 }

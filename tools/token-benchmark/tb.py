@@ -181,7 +181,7 @@ def users_defaults() -> dict:
 def setting_of(case: dict, auto: bool, options, version: str) -> dict:
     """Runs are put together, compared or skipped as done only when all of this is the same."""
     return {"model": "free choice" if auto else options.model, "effort": "free choice" if auto else options.effort,
-            "models": MODELS, "claude": version, "case": fixture.digest(case), "user": users_defaults(), "stage": options.stage, "tmp": "open"}
+            "models": MODELS, "claude": version, "case": fixture.digest(case), "user": users_defaults(), "stage": options.stage, "tmp": "open", "output": "open"}
 
 
 def is_free(case: dict, base: str, auto: bool) -> bool:
@@ -301,6 +301,9 @@ class Job:
             target.chmod(0o755)
         # /tmp as on a normal machine: models write their scripts there, and a refusal costs a call and the script again.
         open_to_all = [str(p) for p in (self.repo, self.work / "home", self.tmp, SHARED)]
+        if build is not None:       # the operations' output folders, which a ship is told to write to; it must exist to be opened
+            (output := self.work / "data/output").mkdir(parents=True)
+            open_to_all.append(str(output))
         restore = {k: os.environ[k] for k in ("HOME", "DBUS_SESSION_BUS_ADDRESS") if k in os.environ}
         conf = {
             "claude": self.claude, "procs": str(self.results / "procs"), "collector": self.collector.url, "pin": self.pin, "models": MODELS,
@@ -901,7 +904,8 @@ def tables(runs: list[dict]) -> str:
     for text, group in sorted(settings.items()):
         s = json.loads(text)
         user = ", ".join(f"{k} {v or 'not set'}" for k, v in (s.get("user") or {}).items())
-        out += [f"## {s['model']}, effort {s['effort']}, Claude Code {s['claude']}" + (f", stage {s['stage']}" if s.get("stage") else "") + ("" if s.get("tmp") else ", /tmp closed to the runs"), "",
+        out += [f"## {s['model']}, effort {s['effort']}, Claude Code {s['claude']}" + (f", stage {s['stage']}" if s.get("stage") else "") + ("" if s.get("tmp") else ", /tmp closed to the runs")
+                + ("" if s.get("output") else ", output folder closed to the fleet"), "",
                 "Aliases and helpers: " + ", ".join(f"{a} = {m}" for a, m in s["models"].items()) + "." + (f" The user's own settings: {user}." if user else ""), ""]
         fleets = sorted({json.dumps(r["fleet"]) for r in group if r.get("fleet")})
         if len(fleets) > 1:
