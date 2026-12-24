@@ -24,16 +24,31 @@ pub struct Pause {
     at: i64,
     ships: Vec<Stopped>,
     mail: Vec<Mail>,
-    /// Held in memory only otherwise: unanswered questions, plans awaiting approval, file locks, reviewed commits, worktrees.
+    /// Held in memory only otherwise: unanswered questions, plans awaiting approval, file locks, worktrees.
     asked: Vec<Key>,
     held: Vec<i64>,
     locks: Vec<(String, String, i64)>,
+    /// Filled only by an older version: these have their own table now. Always written: that version reads no pause
+    /// without it, should the Admiral go back to it.
+    #[serde(default)]
     reviewed: Vec<(Key, String)>,
     worktrees: Vec<(Key, String)>,
 }
 
 impl App {
     pub fn paused_at(&self) -> Option<i64> { self.paused.lock().unwrap().as_ref().map(|p| p.at) }
+
+    /// The ships whose question the Admiral has not answered. A pause keeps them through a restart, and holds
+    /// his answers until /resume.
+    pub fn open_questions(&self) -> std::collections::HashSet<Key> {
+        // Same order of locks as in pause().
+        let p = self.paused.lock().unwrap();
+        let mut asked = self.asked.lock().unwrap().clone();
+        if let Some(p) = p.as_ref() {
+            asked.extend(p.asked.iter().copied());
+        }
+        asked
+    }
 
     async fn save_pause(&self) -> anyhow::Result<()> {
         let db = self.db.lock().await;
@@ -48,7 +63,38 @@ impl App {
             None => return Ok(false),
         }
         self.save_pause().await?;
+        if from == "Admiral" { self.attention_changed(); }
         Ok(true)
+    }
+
+    /// Takes the lines that `gone` knows out of what she is told at /resume; returns what it found.
+    pub async fn unsay(&self, ship: i64, op: i64, gone: impl Fn(&str) -> Option<i64>) -> Vec<i64> {
+        let mut found = vec![];
+        {
+            let mut g = self.paused.lock().unwrap();
+            let Some(p) = g.as_mut() else { return found };
+            let mut keep = |l: &str| match gone(l) { Some(x) => { found.push(x); false } None => true };
+            for s in p.ships.iter_mut().filter(|s| (s.ship, s.op) == (ship, op)) { s.orders.retain(|l| keep(l)); }
+            p.mail.retain(|m| (m.ship, m.op) != (ship, op) || keep(&format!("[{}] {}", m.from, m.text)));
+        }
+        if !found.is_empty() { let _ = self.save_pause().await; }
+        found
+    }
+
+    /// No question of hers is open any more: /resume does not say that one is.
+    pub async fn unasked(&self, ship: i64, op: i64) {
+        let changed = self.paused.lock().unwrap().as_mut().is_some_and(|p| {
+            let n = p.asked.len();
+            p.asked.retain(|k| *k != (ship, op));
+            p.asked.len() < n
+        });
+        if changed { let _ = self.save_pause().await; }
+    }
+
+    /// Whether /resume has a line for her that `it` knows.
+    pub fn holds(&self, ship: i64, op: i64, it: impl Fn(&str) -> bool) -> bool {
+        self.paused.lock().unwrap().as_ref().is_some_and(|p| p.ships.iter().any(|s| (s.ship, s.op) == (ship, op) && s.orders.iter().any(|l| it(l)))
+            || p.mail.iter().any(|m| (m.ship, m.op) == (ship, op) && it(&format!("[{}] {}", m.from, m.text))))
     }
 
     /// An operation cleared or deleted, or a ship recalled, during the pause: nothing to resume there.
@@ -84,18 +130,19 @@ async fn stop(pids: impl Fn() -> Vec<u32>) {
 }
 
 pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
-    let (locks, reviewed) = (app.locks.lock().await.clone(), app.reviewed.lock().await.clone());
+    let locks = app.locks.lock().await.clone();
     let (n, ops) = {
         let mut g = app.paused.lock().unwrap();
         if g.is_some() { return Ok("Already paused: `/resume` takes up the work.".into()); }
         let (states, asked, reply, orders) = (app.states.lock().unwrap(), app.asked.lock().unwrap(), app.reply_to.lock().unwrap(), app.orders.lock().unwrap());
         let shells = app.shells.lock().unwrap();
+        let busy = app.busy.lock().unwrap();
         let mut keys: Vec<Key> = states.keys().chain(shells.keys()).copied().collect();
         keys.sort_unstable(); keys.dedup();
         let ships: Vec<Stopped> = keys.into_iter().filter_map(|k| {
             let (state, doing) = states.get(&k).cloned().unwrap_or_default();
-            // Waiting for the Admiral's answer is no work; waiting for a permission is.
-            let midturn = matches!(state.as_str(), "thinking" | "working") || state == "waiting" && !asked.contains(&k);
+            // Waiting for the Admiral's answer is no work; waiting for a permission is, also with a question of hers open.
+            let midturn = matches!(state.as_str(), "thinking" | "working") || state == "waiting" && (!asked.contains(&k) || busy.contains(&k));
             let left: Vec<String> = shells.get(&k).map(|(a, b)| a.iter().chain(b).map(|s| s.label.clone()).collect()).unwrap_or_default();
             (midturn || !left.is_empty()).then(|| Stopped { ship: k.0, op: k.1, doing, shells: left,
                 reply_to: reply.get(&k).cloned().unwrap_or_default(), orders: orders.get(&k).cloned().unwrap_or_default(), midturn })
@@ -105,7 +152,7 @@ pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
         let n = ships.len();
         *g = Some(Pause { at: crate::now(), ships, mail: vec![], asked: asked.iter().copied().collect(),
             held: app.held.lock().unwrap().iter().copied().collect(),
-            locks: locks.into_iter().map(|(p, (who, op))| (p, who, op)).collect(), reviewed: reviewed.into_iter().collect(),
+            locks: locks.into_iter().map(|(p, (who, op))| (p, who, op)).collect(), reviewed: vec![],
             worktrees: app.worktrees.lock().unwrap().iter().map(|(k, v)| (*k, v.clone())).collect() });
         (n, ops)
     };
@@ -136,7 +183,9 @@ pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
         match n { 0 => "No ship was at work.".to_string(), 1 => "1 ship stopped in mid-work.".into(), n => format!("{n} ships stopped in mid-work.") }))
 }
 
-fn clip(t: &str) -> String {
+/// An order without the context that came with it, which would take the place of the order here.
+fn clip(line: &str) -> String {
+    let t = &crate::context::without_block(line);
     if t.chars().count() > ORDER_CHARS { t.chars().take(ORDER_CHARS).collect::<String>() + "…" } else { t.into() }
 }
 
@@ -149,16 +198,20 @@ fn wake(s: &Stopped, minutes: i64) -> String {
     t += "Files on disk are as you left them, but a command cut short may have left things half done, and /tmp may be empty. \
 First check where the work stands (git status, your files, the outputs), then carry on from there: start again what was lost and is still needed, \
 do not redo what is finished. If all was finished, just report.";
-    if !s.orders.is_empty() { t += &format!("\nThe orders you were on, as a reminder:\n{}", s.orders.iter().map(|o| clip(o)).collect::<Vec<_>>().join("\n")); }
+    if !s.orders.is_empty() { t += &format!("\nThe orders you were on, as a reminder:\n{}", s.orders.iter().map(|o| crate::decisions::bare(o).unwrap_or_else(|| clip(o))).collect::<Vec<_>>().join("\n")); }
     t
 }
 
 pub async fn resume(app: &Arc<App>) -> anyhow::Result<String> {
+    let _resuming = app.resuming.lock().await;
     let Some(p) = app.paused.lock().unwrap().take() else { return Ok("The fleet is not paused.".into()) };
     app.asked.lock().unwrap().extend(p.asked.iter().copied());
     app.held.lock().unwrap().extend(p.held.iter().copied());
     app.locks.lock().await.extend(p.locks.iter().cloned().map(|(path, who, op)| (path, (who, op))));
-    app.reviewed.lock().await.extend(p.reviewed.iter().cloned());
+    for ((ship, op), head) in &p.reviewed {
+        let db = app.db.lock().await;
+        if db.reviewed(*ship, *op)?.is_none() { db.set_reviewed(*ship, *op, head)?; }
+    }
     app.worktrees.lock().unwrap().extend(p.worktrees.iter().cloned());
     app.emit(json!({"kind": "paused", "at": null}));
     for k in &p.asked { app.state(k.0, k.1, "waiting", "question to the Admiral"); }
@@ -221,10 +274,28 @@ mod tests {
         assert!(t.contains("paused 12 min ago") && t.contains("Tests (~10 min)") && t.contains("run the tests") && !t.contains("middle of your turn"));
     }
 
+    #[tokio::test]
+    async fn a_pause_keeps_the_questions_the_admiral_has_not_answered() {
+        let app = crate::open_app(":memory:", String::new()).unwrap();
+        app.asked.lock().unwrap().insert((1, 1));
+        // His message settles what decisions::answered says it does, not every question of hers.
+        let mail = |ship| Mail { ship, op: 1, from: "Admiral".into(), text: String::new() };
+        *app.paused.lock().unwrap() = Some(Pause { asked: vec![(2, 1), (3, 1)], mail: vec![mail(2)], ..Default::default() });
+        assert_eq!(app.open_questions(), [(1, 1), (2, 1), (3, 1)].into());
+        app.unasked(2, 1).await;
+        assert_eq!(app.open_questions(), [(1, 1), (3, 1)].into());
+    }
+
     #[test]
     fn a_pause_survives_storage() {
         let p = Pause { at: 5, asked: vec![(1, 2)], reviewed: vec![((3, 2), "abc".into())], locks: vec![("f".into(), "Atago".into(), 2)], ..Default::default() };
         let q: Pause = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert!(q.asked == p.asked && q.reviewed == p.reviewed && q.locks == p.locks && q.at == 5);
+    }
+
+    #[test]
+    fn an_older_version_can_read_a_new_pause() {
+        let v = serde_json::to_value(Pause::default()).unwrap();
+        for k in ["at", "ships", "mail", "asked", "held", "locks", "reviewed", "worktrees"] { assert!(v.get(k).is_some(), "{k}"); }
     }
 }

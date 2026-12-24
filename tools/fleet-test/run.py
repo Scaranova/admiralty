@@ -1,0 +1,1305 @@
+"""The daemon as a whole, against a stand-in for Claude Code (./claude): no model is called, no token spent.
+Each test has its own daemon, HOME, database, repository and free port; they run side by side.
+Usage: cargo build && python3 tools/fleet-test/run.py [test names]"""
+import concurrent.futures, http.client, json, os, shutil, socket, sqlite3, subprocess, sys, tempfile, threading, time, traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BIN = os.environ.get("ADMIRALTY_BIN") or os.path.join(HERE, "../../target/debug/admiralty")
+WAIT = 8
+PORTS, PORTS_LOCK = set(), threading.Lock()
+
+
+def port():
+    """A free one that no other test of this run was given: it stays free only until its daemon listens."""
+    with PORTS_LOCK:
+        while True:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                p = s.getsockname()[1]
+            if p not in PORTS:
+                PORTS.add(p)
+                return p
+
+
+class Fleet:
+    def __init__(self, **env):
+        self.dir = tempfile.mkdtemp(prefix="fleet-test-")
+        self.repo, self.log, self.db = f"{self.dir}/repo", f"{self.dir}/log", f"{self.dir}/a.db"
+        os.makedirs(f"{self.dir}/bin")
+        shutil.copy(f"{HERE}/claude", f"{self.dir}/bin/claude")
+        open(self.log, "w").close()
+        self.git("init", "-q", "-b", "main", self.repo, cwd=self.dir)
+        self.commit("start")
+        self.addr = f"127.0.0.1:{port()}"
+        self.env = {"PATH": f"{self.dir}/bin:/usr/bin:/bin", "HOME": self.dir, "ADMIRALTY_ADDR": self.addr, "ADMIRALTY_DB": self.db,
+                    "ADMIRALTY_WORKDIR": self.repo, "FAKE_LOG": self.log,
+                    # Not the desktop's: it would show every notification of every test.
+                    "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.dir}/bus", **env}
+        self.start()
+        self.id = {s["name"]: s["id"] for s in self.api("snapshot")["ships"]}
+        self.op = self.api("operations", {"text": "hello", "workdir": self.repo})["id"]
+        self.until(lambda: self.got("Nagato"))
+        self.idle()
+
+    def start(self):
+        self.p = subprocess.Popen([BIN, "serve"], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.until(lambda: self.api("snapshot"))
+        assert self.p.poll() is None, "another daemon has this port"
+
+    def stop(self):
+        self.p.terminate()
+        self.p.wait()
+
+    def git(self, *a, cwd=None):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd or self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name, cwd=None):
+        with open(f"{cwd or self.repo}/{name}", "w") as f:
+            f.write(name)
+        self.git("add", "-A", cwd=cwd)
+        self.git("commit", "-qm", name, cwd=cwd)
+        return self.git("rev-parse", "HEAD", cwd=cwd)
+
+    def api(self, path, body=None):
+        c = http.client.HTTPConnection(self.addr, timeout=30)
+        c.request("GET" if body is None else "POST", f"/api/{path}", None if body is None else json.dumps(body), {"Content-Type": "application/json"})
+        r = c.getresponse()
+        t = r.read()
+        assert r.status == 200, (path, r.status, t)
+        return json.loads(t)
+
+    def until(self, f):
+        end = time.time() + WAIT
+        while time.time() < end:
+            try:
+                r = f()
+                if r:
+                    return r
+            except OSError:
+                pass
+            time.sleep(0.05)
+        raise AssertionError("waited in vain")
+
+    def idle(self):
+        """No ship is in a turn, for a moment."""
+        quiet = lambda: all(s["state"] in ("standby", "docked") for s in self.api("snapshot")["states"])
+        self.until(lambda: quiet() and (time.sleep(0.3), quiet())[1])
+
+    def entries(self, ship, key):
+        return [v[key] for v in map(json.loads, open(self.log)) if v["ship"] == self.id.get(ship, 0) and key in v]
+
+    def got(self, ship):
+        return self.entries(ship, "got")
+
+    def order(self, text, *do):
+        """A message of the Admiral's, acted out by whoever receives it."""
+        self.api(f"operations/{self.op}/messages", {"text": text + ("\nDO: " + json.dumps(do) if do else "")})
+
+    def tell(self, author, tool, body, idle=True):
+        """A hub call by `author`, made during a turn of hers. Not `idle`: what it set off may still run."""
+        n = len(self.entries(author, "answer"))
+        self.order(f"@{author} go", [tool, body])
+        self.until(lambda: len(self.entries(author, "answer")) > n)
+        if idle:
+            self.idle()
+        return self.entries(author, "answer")[-1]
+
+    def sql(self, q):
+        with sqlite3.connect(f"file:{self.db}?mode=ro", uri=True) as c:
+            return c.execute(q).fetchall()
+
+
+def model_is_kept(f):
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "first"})
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "look", "effort": "light"})
+    models = lambda: [t.split()[1] for t in f.got("Mutsu") if t.startswith("/model")]
+    assert models() == ["haiku"], models()
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "an order without an effort"})
+    assert models() == ["haiku", "sonnet"], models()
+    # A deep order holds through a compaction and a question; the Admiral's own words are read on her own model.
+    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu", "effort": "deep", "think": "xhigh"})  # with the ladder too
+    f.api(f"operations/{f.op}/compact", {})
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "a finding"})
+    assert models()[2:] == ["opus"], models()
+    # A compaction with an order right behind it: she stays at work until that order is done.
+    f.api(f"operations/{f.op}/compact", {})
+    f.order("@Mutsu work", ["sleep", 1.5])
+    f.until(lambda: f.got("Mutsu")[-1].startswith("[Admiral]") and "work" in f.got("Mutsu")[-1])
+    time.sleep(0.5)
+    state = [s["state"] for s in f.api("snapshot")["states"] if s["ship"] == f.id["Mutsu"]]
+    assert state == ["thinking"], state
+    f.idle()
+    assert models()[3:] == ["sonnet"], models()
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "another finding"})
+    f.tell("Mutsu", "complete_task", {"id": 1})
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "thanks"})
+    assert models()[4:] == ["opus", "sonnet"], models()
+    # An order that waits for the end of her turn keeps its effort when the Admiral breaks in before it.
+    f.order("@Mutsu work", ["sleep", 1.5])
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "look", "effort": "light"}, idle=False)
+    f.order("!@Mutsu quick")
+    f.idle()
+    assert models()[6:] == ["haiku"] and "quick" in f.got("Mutsu")[-4] and "look" in f.got("Mutsu")[-1], f.got("Mutsu")
+    # Breaking in goes straight into her turn: no line for Claude Code before it.
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "design\nDO: " + json.dumps([["sleep", 1.5]]), "effort": "deep"}, idle=False)
+    f.until(lambda: "design" in f.got("Mutsu")[-1])
+    f.order("!@Mutsu quick")
+    f.idle()
+    assert "design" in f.got("Mutsu")[-2] and "quick" in f.got("Mutsu")[-1], f.got("Mutsu")
+
+
+def an_effort_ends_with_its_order(f):
+    efforts = lambda: [t.split()[1] for t in f.got("Mutsu") if t.startswith("/effort")]
+    said = lambda text, **k: f.tell("Nagato", "send_message", {"to": "Mutsu", "text": text, **k})
+    said("first")
+    said("look", effort="light")
+    assert efforts() == ["low"], efforts()
+    f.order("@Mutsu and you?")
+    f.idle()
+    assert efforts() == ["low", "auto"], efforts()
+    # An order of the board: until it is done, the Admiral's own words apart.
+    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu", "think": "xhigh"})
+    said("a finding")
+    f.order("@Mutsu and you?")
+    f.idle()
+    said("another finding")
+    assert efforts()[2:] == ["xhigh", "auto", "xhigh"], efforts()
+    # Her own setting goes before it, and is still hers when the order is done.
+    f.tell("Mutsu", "set_effort", {"think": "medium"})
+    said("go on")
+    said("quick", think="low")
+    said("go on")
+    assert efforts()[5:] == ["auto", "medium", "low", "xhigh"], efforts()
+    f.tell("Mutsu", "complete_task", {"id": 1})
+    said("thanks")
+    assert efforts()[9:] == ["medium"], efforts()
+
+
+def a_light_model_does_not_judge(f):
+    """An escort left on Haiku by a light errand reviews and gives verdicts on her own model."""
+    models = lambda s: [t for t in f.got(s) if t.startswith("/model")]
+    f.tell("Nagato", "send_message", {"to": "Yahagi", "text": "errand", "effort": "light"})
+    args = f.entries("Yahagi", "args")[0]
+    assert models("Yahagi") == [] and args[args.index("--model") + 1] == "haiku"
+    f.order("@Mutsu join")
+    f.idle()
+    f.commit("a", f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu")
+    f.tell("Mutsu", "checkpoint", {"summary": "a"})
+    review = next(i for i, t in enumerate(f.got("Yahagi")) if "STEP REVIEW of @Mutsu" in t)
+    assert len(models("Yahagi")) == 1 and "haiku" not in models("Yahagi")[0] and models("Yahagi")[0] in f.got("Yahagi")[review - 2:review], f.got("Yahagi")
+    f.tell("Atago", "send_message", {"to": "Nagato", "text": "errand", "effort": "light"})
+    assert models("Nagato")[-1] == "/model haiku", models("Nagato")
+    assert f.tell("Mutsu", "approve", RM)["allow"] is True
+    assert "haiku" not in models("Nagato")[-1], models("Nagato")
+
+
+def spending_is_recorded(f):
+    f.api(f"operations/{f.op}/compact", {})
+    f.idle()
+    f.order("@Nagato go on")
+    f.idle()
+    f.stop()
+    f.start()
+    f.order("@Nagato again")
+    f.idle()
+    mine = f.sql(f"SELECT kind,input,calls FROM spending WHERE ship={f.id['Nagato']} ORDER BY id")
+    # The stand-in starts its totals afresh on a restart; the real one goes on (unit test in src/db.rs).
+    assert mine == [("turn", 10, 1), ("compact", 5, 0), ("turn", 10, 1), ("turn", 10, 1)], mine
+    assert {k for k, in f.sql("SELECT kind FROM spending WHERE ship=0")} == {"name", "usage"}
+
+
+def steps_are_reviewed_once(f):
+    ranges = lambda: [t.split("STEP REVIEW of @Mutsu (")[1].split(",")[0] for t in f.got("Yahagi") if "STEP REVIEW" in t]
+    f.order("@Mutsu join")
+    f.idle()
+    tree = f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu"
+    base, a = f.git("rev-parse", "HEAD"), f.commit("a", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "a"})
+    # A full review begins at `a`; `b` is reviewed as a step before it ends.
+    f.tell("Mutsu", "request_review", {"summary": "all", "tests": "none"}, idle=False)
+    b = f.commit("b", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "b"}, idle=False)
+    assert len([t for t in f.got("Mutsu") if "full review of your branch" in t]) == 0, "the review ended too early for this test"
+    f.until(lambda: [t for t in f.got("Mutsu") if "full review of your branch" in t])
+    f.idle()
+    f.stop()
+    f.start()
+    c = f.commit("c", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "c"})
+    assert ranges() == [f"{base}..{a}", f"{a}..{b}", f"{b}..{c}"], ranges()
+    assert f.tell("Mutsu", "checkpoint", {"summary": "none"})["ok"] is False
+
+
+def a_rebased_step_is_reviewed_from_the_main_line(f):
+    """The commit reviewed last is still in the repository, but no longer in her branch."""
+    f.order("@Mutsu join")
+    f.idle()
+    tree = f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu"
+    f.commit("a", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "a"})
+    main = f.commit("theirs")
+    f.git("rebase", "-q", "main", cwd=tree)
+    b = f.commit("b", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "b"})
+    last = [t for t in f.got("Yahagi") if "STEP REVIEW" in t][-1]
+    assert f"({main}..{b}," in last and "+theirs" not in last, last
+    # Amended after its review: from the commit before it.
+    c = f.commit("c", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "c"})
+    f.git("commit", "-q", "--amend", "-m", "c again", cwd=tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "c again"})
+    last = [t for t in f.got("Yahagi") if "STEP REVIEW" in t][-1]
+    assert f"({b}.." in last and c not in last, last
+
+
+def a_report_arrives_whole(f):
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "x\nDO: " + json.dumps([["say", "é" * 9000 + " the end"]])})
+    assert any(t.startswith("[Mutsu] Report: é") and t.endswith("the end") for t in f.got("Nagato"))
+
+
+def a_request_does_not_lose_the_report(f):
+    """@Atago ends her turn on @Nagato's order with a shell running, is told something that wants no report, then finishes."""
+    reports = lambda: [t for t in f.got("Nagato") if t.startswith("[Atago] Report:")]
+    f.tell("Nagato", "send_message", {"to": "Atago", "text": "build\nDO: " + json.dumps([["later", 4]])})
+    assert len(reports()) == 1, reports()
+    f.tell("Mutsu", "send_message", {"to": "Atago", "text": "Report: a note"}, idle=False)
+    f.until(lambda: any("a note" in t for t in f.got("Atago")))
+    f.until(lambda: len(reports()) > 1)
+    assert reports()[1:] == ["[Atago] Report: the shell has ended"] and not [t for t in f.got("Mutsu") if "[Atago] Report:" in t], reports()
+
+
+def every_named_ship_is_started(f):
+    f.order("@Mutsu builds it, @Atago and @Yahagi stay in port")
+    f.idle()
+    assert f.got("Mutsu") and f.got("Atago") and f.got("Yahagi")
+
+
+def named_ships_are_not_started(f):
+    f.order("@Mutsu builds it, @Atago and @Yahagi stay in port")
+    f.order("so what do you think, @Shinano?")
+    f.idle()
+    assert f.got("Mutsu") and f.got("Shinano") and not f.got("Atago") and not f.got("Yahagi")
+    copy = [t for t in f.got("Nagato") if "You have it as flagship" in t]
+    assert len(copy) == 1 and "Also sent to @Mutsu. Named but not called: @Atago, @Yahagi." in copy[0], f.got("Nagato")
+    f.order("Have @Akagi build it. @Atago reviews it afterwards.")
+    f.idle()
+    assert f.got("Atago") and not f.got("Akagi") and "Named but not called: @Akagi." in f.got("Nagato")[-1], f.got("Nagato")
+    f.tell("Nagato", "create_operation", {"order": "Split this between @Akagi and @Zuikaku", "name": "new", "flagship": "Yamato"})
+    assert f.got("Yamato") and not f.got("Akagi") and not f.got("Zuikaku")
+
+
+def tools_are_as_shipped(f):
+    assert all("--tools" not in a for a in f.entries("Nagato", "args"))
+
+
+def tools_are_few(f):
+    f.order("@Atago report")
+    f.idle()
+    tools = lambda s: (lambda a: a[a.index("--tools") + 1].split(","))(f.entries(s, "args")[0])
+    assert "Skill" in tools("Atago") and "Skill" not in tools("Nagato") and "ToolSearch" in tools("Nagato")
+    assert {"CronCreate", "CronDelete"} <= set(tools("Nagato")), tools("Nagato")
+    assert "--disable-slash-commands" not in f.entries("Nagato", "args")[0]
+
+
+RM = {"tool_name": "Bash", "input": {"command": "rm x"}}
+ON = {"ADMIRALTY_ONE_CALL_VERDICT": "1"}
+
+
+def a_message_at_the_end_of_a_turn_keeps_its_marks(f):
+    """The end of a flagship's turn notifies the desktop, here one that takes its time."""
+    desktop = socket.socket(socket.AF_UNIX)
+    desktop.bind(f"{f.dir}/bus")
+    desktop.listen(9)
+    threading.Thread(target=lambda: [(time.sleep(1), desktop.accept()[0].close()) for _ in range(9)], daemon=True).start()
+    n = len(f.got("Nagato"))
+    f.order("@Nagato go")
+    f.until(lambda: len(f.got("Nagato")) > n)
+    time.sleep(0.3)
+    f.order("@Mutsu go", ["approve", RM])
+    f.until(lambda: f.entries("Mutsu", "answer"))
+    assert f.entries("Mutsu", "answer")[-1]["allow"] is True and not [t for t in f.got("Nagato") if "Still waiting" in t], f.got("Nagato")
+
+
+def pending(f):
+    """The number of the request that waits, once there is one."""
+    f.until(lambda: f.api("snapshot"))
+    return f.until(lambda: [v["id"] for b, in f.sql("SELECT body FROM messages WHERE kind='permission'") for v in [json.loads(b)] if v["status"] == "pending"])[0]
+
+
+def a_text_verdict_grants(f):
+    assert f.tell("Mutsu", "approve", RM)["allow"] is True
+    assert len([t for t in f.got("Nagato") if "GRANT" in t]) == 1
+
+
+def a_loose_verdict_does_not(f):
+    r = f.tell("Mutsu", "approve", RM)
+    assert r["allow"] is False and r["message"] == "Denied by @Nagato: no need", r
+    asked = [t for t in f.got("Nagato") if "GRANT" in t]
+    assert len(asked) == 2 and "Still waiting" in asked[1], asked
+
+
+def a_reminder_after_a_compaction_repeats_the_request(f):
+    f.order("@Nagato go", ["context", 1000])
+    f.idle()
+    # The turn that leaves the request unanswered also crosses the compaction threshold.
+    assert f.tell("Mutsu", "approve", RM)["allow"] is False
+    asked = [t for t in f.got("Nagato") if "GRANT" in t]
+    assert len(asked) == 2 and "Still waiting" in asked[1], asked
+    assert f.got("Nagato").count("/compact") == 1 and "Permission request" in asked[1] and "rm x" in asked[1] and "refuse what is destructive" in asked[1], asked
+
+
+def a_grant_with_a_note_leaves_the_daemon_answering(f):
+    """The note goes to the asking ship, and the daemon still answers: it once waited for a lock of its own."""
+    f.order("@Mutsu go", ["approve", RM])
+    id = pending(f)
+    f.order("@Nagato go", ["answer_permission", {"id": id, "allow": True, "reason": "only this once"}])
+    f.until(lambda: f.entries("Mutsu", "answer"))
+    assert f.entries("Mutsu", "answer")[-1]["allow"] is True
+    f.until(lambda: any("only this once" in t for t in f.got("Mutsu")))
+    f.idle()
+    assert f.entries("Nagato", "answer")[-1] == {"ok": True}
+
+
+def nothing_else_grants(f):
+    """Two unusable answers from the supervisor, then the right words from another ship and from herself, unasked."""
+    f.order("@Mutsu go", ["approve", RM])
+    id = pending(f)
+    f.until(lambda: len([t for t in f.got("Nagato") if "GRANT" in t]) == 2)
+    for who in ("Atago", "Nagato"):
+        f.order(f"@{who} go", ["say", f"GRANT {id}"])
+        f.until(lambda: any(f"GRANT {id}" in b for b, in f.sql(f"SELECT body FROM messages WHERE kind='text' AND author='{f.id[who]}' ORDER BY id DESC LIMIT 1")))
+        time.sleep(0.3)
+        assert pending(f) == id and not f.entries("Mutsu", "answer")
+    f.api(f"permissions/{id}", {"allow": False})
+    f.idle()
+    assert f.entries("Mutsu", "answer")[-1]["allow"] is False
+
+
+def edits_in_the_worktrees_are_granted(f):
+    """Not by --add-dir: with it, Claude Code runs rm in there without a word."""
+    trees = f"{f.dir}/.local/share/admiralty/worktrees/repo"
+    f.order("@Mutsu hello")
+    f.order("@Yamato hello")
+    f.idle()
+    assert not [a for a in f.entries("Mutsu", "args") if "--add-dir" in a]
+    theirs = f"{trees}/op{f.op}-yamato"
+    os.symlink(f.repo, f"{theirs}/link")
+    for tool in ("Read", "Edit", "Write"):
+        for path in ("start", "new/dir/file", ".gitignore"):
+            assert f.tell("Mutsu", "approve", {"tool_name": tool, "input": {"file_path": f"{theirs}/{path}"}}) == {"allow": True}, (tool, path)
+    for tool, input in [("Bash", {"command": "rm -rf ../op1-yamato/src"}), ("Edit", {"file_path": f"{f.repo}/start"}), ("Write", {"file_path": f"{theirs}/link/x"}),
+                        ("Write", {"file_path": f"{theirs}/../../../x"}), ("Write", {"file_path": f"{theirs}/.git"}), ("Write", {"file_path": f"{theirs}/.claude/settings.json"})]:
+        n = len(f.entries("Mutsu", "answer"))
+        f.order("@Mutsu go", ["approve", {"tool_name": tool, "input": input}])
+        id = pending(f)
+        f.api(f"permissions/{id}", {"allow": False})
+        f.until(lambda: len(f.entries("Mutsu", "answer")) > n)
+        f.idle()
+        assert f.entries("Mutsu", "answer")[-1]["allow"] is False, (tool, input)
+
+
+def a_second_daemon_leaves_the_database_alone(f):
+    f.order("@Mutsu go", ["approve", RM])
+    id = pending(f)
+    second = subprocess.run([BIN, "serve"], env=f.env, capture_output=True, text=True, timeout=WAIT)
+    assert second.returncode and "in use" in second.stderr, second
+    assert pending(f) == id
+    f.api(f"permissions/{id}", {"allow": False})
+
+
+def night_watch_has_a_plan(f):
+    plan = lambda: f.api("snapshot")["night_watch_plan"]
+    write = lambda by, **b: f.tell(by, "night_watch_plan", b)
+    steps = [{"text": "Build <b>it</b>", "operation": "docs", "state": "in progress"}, {"text": "Merge it"}]
+    f.tell("Nagato", "create_operation", {"order": "write the docs", "name": "docs"})
+    assert "error" in write("Nagato", steps=steps) and plan() is None
+    f.order("/night-watch the docs")
+    f.idle()
+    assert plan()["ship"] == f.id["Nagato"] and plan()["steps"] == []
+    assert "night_watch_plan" in f.got("Nagato")[-1] and "the docs" in f.got("Nagato")[-1], f.got("Nagato")[-1]
+    assert "error" in write("Mutsu", steps=steps) and plan()["steps"] == []
+    assert write("Nagato", steps=steps) == {"ok": True, "done": "0 of 2"}
+    assert write("Nagato", step=1, state="done")["done"] == "1 of 2"
+    write("Nagato", step=2, state="blocked", why="no slot")
+    docs = next(o["id"] for o in f.api("snapshot")["operations"] if o["name"] == "docs")
+    seen = plan()
+    assert [(s["text"], s["op"], s["state"], s["why"]) for s in seen["steps"]] == [
+        ("Build <b>it</b>", docs, "done", ""), ("Merge it", f.op, "blocked", "no slot")], seen
+    # It outlives a restart, and an operation of it that is deleted.
+    f.stop()
+    f.start()
+    assert plan() == seen
+    f.api(f"operations/{docs}/delete", {})
+    assert write("Nagato", step=2, state="done")["done"] == "2 of 2" and plan()["steps"][0]["name"] == "docs"
+    f.order("/night-watch again")
+    f.idle()
+    assert plan()["steps"] == [] and plan()["at"] > seen["at"]
+    assert not f.api("night-watch-plan/dismiss", {"at": seen["at"]})["ok"] and plan()
+    assert f.api("night-watch-plan/dismiss", {"at": plan()["at"]})["ok"] and plan() is None
+    assert "error" in write("Nagato", steps=steps)
+    # Only a flagship is offered the tool.
+    assert (f.entries("Nagato", "flagship")[0], f.entries("Mutsu", "flagship")[0]) == ("1", "0")
+    for flag in ("1", "0"):
+        hub = subprocess.run([BIN, "mcp", "1", "1"], env={**f.env, "ADMIRALTY_FLAGSHIP": flag}, capture_output=True, text=True, timeout=WAIT,
+                             input='{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}\n')
+        assert ("night_watch_plan" in hub.stdout) == (flag == "1") and "send_message" in hub.stdout
+
+
+def night_watch_calls_only_for_reports(f):
+    """While a night watch holds, only a flagship's @Admiral that reports a step, or the final report, calls him."""
+    def say(by, text):
+        f.order(f"@{by} go", ["say", text])
+        f.idle()
+        return [m["calls"] for m in f.api(f"operations/{f.op}/messages") if m["author"] == str(f.id[by]) and text in m["body"]]
+    assert say("Nagato", "@Admiral before the watch") == [None], "no night watch: as before"
+    f.order("/night-watch")
+    f.idle()
+    assert say("Nagato", "@Admiral the plan is not written yet") == [True], "no plan yet: the flagship calls as usual"
+    assert say("Mutsu", "@Admiral no plan, from a ship") == [False], "no plan yet: only a flagship calls"
+    f.tell("Nagato", "night_watch_plan", {"steps": [{"text": "Build it", "state": "in progress"}, {"text": "Merge it"}]})
+    assert say("Nagato", "@Admiral the plan is set") == [False], "an ordinary @Admiral does not call"
+    assert say("Mutsu", "@Admiral from a ship") == [False], "only a flagship calls"
+    f.tell("Nagato", "night_watch_plan", {"step": 1, "state": "done"})
+    assert say("Nagato", "@Admiral step one is done") == [True], "the step report calls"
+    assert say("Nagato", "@Admiral thinking aloud") == [False], "one call for each step"
+    # The last step and its report in one turn, as the order asks: once no step is left, his own next message ends the watch.
+    f.order("@Nagato go", ["night_watch_plan", {"step": 2, "state": "done"}], ["say", "@Admiral the final report"])
+    f.idle()
+    assert [m["calls"] for m in f.api(f"operations/{f.op}/messages") if m["body"] == "@Admiral the final report"] == [True], "the final report calls"
+    assert say("Nagato", "@Admiral after the end") == [None], "the watch is over"
+
+
+def text_is_no_verdict_without_the_switch(f):
+    f.order("@Mutsu go", ["approve", RM])
+    id = pending(f)
+    f.until(lambda: any("answer_permission with id" in t for t in f.got("Nagato")))
+    time.sleep(0.5)
+    assert pending(f) == id and not f.entries("Mutsu", "answer")
+    f.api(f"permissions/{id}", {"allow": True})
+    f.idle()
+    assert f.entries("Mutsu", "answer")[-1]["allow"] is True
+
+
+def grow(f, tokens, calls=1):
+    """@Mutsu's context at the end of a turn of so many calls; how often she was compacted so far."""
+    f.order("@Mutsu work", *[["context", tokens]] * calls)
+    f.idle()
+    return f.got("Mutsu").count("/compact")
+
+
+def compaction_as_shipped(f):
+    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu"})
+    assert [grow(f, n) for n in (1000, 30000, 45000)] == [0, 0, 1]
+    f.tell("Mutsu", "complete_task", {"id": 1})
+    assert [grow(f, n) for n in (1000, 30000)] == [1, 1]
+
+
+def compaction_waits_for_the_end_of_an_order(f):
+    assert [grow(f, n) for n in (1000, 45000)] == [0, 1]  # no order on the board: the usual threshold
+    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu"})
+    assert [grow(f, n) for n in (1000, 90000)] == [1, 1]
+    f.tell("Mutsu", "complete_task", {"id": 1})
+    assert f.got("Mutsu").count("/compact") == 2
+    f.tell("Nagato", "post_task", {"title": "more", "summary": "more", "assignee": "Mutsu"})
+    assert [grow(f, n) for n in (1000, 102000)] == [2, 3]  # the hard cap
+    assert grow(f, 1000) == 3
+    f.tell("Mutsu", "complete_task", {"id": 2})  # little to gain: left alone
+    assert f.got("Mutsu").count("/compact") == 3
+
+
+def compactions(f):
+    return f.sql("SELECT why,before,after,ms FROM compactions ORDER BY id")
+
+
+def compaction_by_debt(f):
+    """At 50,000 tokens on the hour's cache a compaction costs 43,500, and each call adds 2,450 of debt."""
+    assert [grow(f, 1000), grow(f, 50000)] == [0, 0]  # past the usual threshold, but it has cost nothing yet
+    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu"})
+    assert [grow(f, 50000, 20), grow(f, 50000, 20)] == [0, 1]  # her order is waited for: at twice the price
+    assert compactions(f) == [("due", 50000, None, 200)]
+    debt, price = f.sql("SELECT debt,price FROM compactions")[0]
+    assert 2 * price <= debt < 3 * price and price == 43500, (debt, price)
+    assert grow(f, 12000) == 1 and compactions(f)[0][2] == 12000
+    f.tell("Mutsu", "complete_task", {"id": 1})
+    assert [grow(f, 61000, 5), grow(f, 61000, 12)] == [1, 2]  # nobody waits any more; the first call wrote nothing to the cache
+    assert [w for w, *_ in compactions(f)] == ["due", "due"]
+
+
+def compaction_waits_for_the_cache_to_expire(f):
+    f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu"})
+    assert [grow(f, n) for n in (1000, 45000)] == [0, 1]  # her order is waited for: as before
+    f.tell("Mutsu", "complete_task", {"id": 1})
+    assert [grow(f, n) for n in (1000, 45000)] == [1, 1]
+    time.sleep(1.5)
+    assert grow(f, 46000) == 1  # a turn began: the wait starts again
+    time.sleep(2)
+    assert f.got("Mutsu").count("/compact") == 1
+    f.until(lambda: f.got("Mutsu").count("/compact") == 2)
+    f.idle()
+    assert [w for w, *_ in compactions(f)] == ["threshold", "expiry"], compactions(f)
+    # Not the flagship, whose cache lasts an hour.
+    f.order("@Nagato go", ["context", 1000])
+    f.idle()
+    f.order("@Nagato go", ["context", 45000])
+    f.idle()
+    assert f.got("Nagato").count("/compact") == 1
+
+
+def a_closed_operation_is_not_compacted(f):
+    f.tell("Nagato", "close_operation", {"summary": "done"})
+    assert [grow(f, 1000), grow(f, 250000)] == [0, 0]
+
+
+def compactions_are_written_down_as_shipped(f):
+    assert [grow(f, n) for n in (1000, 45000, 9000)] == [0, 1, 1]
+    f.api(f"operations/{f.op}/compact", {})
+    f.until(lambda: len(compactions(f)) == 3)  # hers, and one of each ship
+    assert ("threshold", 45000, 9000, 200) in compactions(f) and ("asked", 9000, None, 200) in compactions(f), compactions(f)
+
+
+def cache_is_as_shipped(f):
+    assert f.entries("Nagato", "env") == [{}]
+
+
+def cache_lasts_five_minutes(f):
+    assert f.entries("Nagato", "env") == [{"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}]
+
+
+def cache_follows_the_role(f):
+    f.order("@Mutsu hello")
+    f.idle()
+    assert [f.entries(s, "env") for s in ("Nagato", "Mutsu")] == [[{"CLAUDE_CODE_PROMPT_CACHE_TTL": "1h"}], [{"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}]]
+
+
+def shell_output_is_short(f):
+    assert f.entries("Nagato", "env") == [{"BASH_MAX_OUTPUT_LENGTH": "10000"}]
+
+
+def a_run_elsewhere_is_told(f):
+    """What another operation is at reaches the flagship with the Admiral's next order, once."""
+    b = f.api("operations", {"text": "hello there", "workdir": f.repo})["id"]
+    got = lambda ship: [v["got"] for v in map(json.loads, open(f.log)) if v["ship"] == f.id[ship] and v["op"] == b and "got" in v]
+    f.until(lambda: got("Nagato"))
+    f.idle()
+
+    def say(text, ship="Nagato"):
+        """The Admiral's words in operation b, as the ship receives them."""
+        n = len(got(ship))
+        f.api(f"operations/{b}/messages", {"text": f"@{ship} {text}"})
+        f.until(lambda: len(got(ship)) > n)
+        return got(ship)[-1]
+
+    says = lambda *a: (say(*a), f.idle())[0]
+    assert "ELSEWHERE" not in got("Nagato")[0] + says("all quiet")
+    bench = {"what": "round 3", "disturbed_by": "builds, tests", "minutes": 60}
+    r = f.tell("Nagato", "declare_run", bench)
+    assert r["run"] == 1 and "run 1 in this operation, @Nagato: round 3." in r["elsewhere"], r
+    f.order("@Nagato go on")
+    f.idle()
+    t = f.got("Nagato")[-1]
+    assert "run 1 in this operation" in t and "Other operations at work: none now." in t, "the answer to declare_run does not count as told: " + t
+    t = says("build it")
+    assert t.startswith("(For information, no order to you:\nELSEWHERE IN ADMIRALTY") and "\n[Admiral] " in t and t.endswith("build it"), t
+    assert "run 1 in #" in t and "round 3. Since " in t and "Disturbed by: builds, tests" in t and "at work" not in t, t
+    assert "ELSEWHERE" not in says("again")
+    # Whoever joins is told, and all of them again after a compaction or a restart.
+    assert "SITUATION" in says("join", "Yahagi") and "run 1 in #" in got("Yahagi")[0] and "ELSEWHERE" not in says("go on", "Yahagi")
+    f.api(f"operations/{b}/compact", {})
+    f.idle()
+    assert "run 1 in #" in says("go on") and "run 1 in #" in says("go on", "Yahagi")
+    f.stop()
+    f.start()
+    assert "run 1 in #" in says("go on") and "run 1 in #" in says("go on", "Yahagi")
+    # A ship at work: to those who command only.
+    f.order("@Mutsu work", ["sleep", 2])
+    f.until(lambda: any(s["state"] == "thinking" and s["ship"] == f.id["Mutsu"] for s in f.api("snapshot")["states"]))
+    assert "ELSEWHERE" not in say("go on", "Yahagi")
+    t = say("go on")
+    assert "Other operations at work:\n- #" in t and "(same directory as here): @Mutsu at work" in t and "run 1" not in t, t
+    f.idle()
+    assert "Other operations at work: none now." in says("go on")
+    f.tell("Nagato", "declare_run", {**bench, "what": "round 4", "id": 1})
+    assert "run 1 in #" in says("go on") and "round 4" in got("Nagato")[-1]
+    assert "round 4" in f.tell("Nagato", "fleet_status", {})["declared_runs"][0]
+    # Told when she gets the message, not when it was written: she is at work, and the run changes meanwhile.
+    say("work\nDO: " + json.dumps([["sleep", 3]]))
+    n = len(got("Nagato"))
+    f.api(f"operations/{b}/messages", {"text": "@Nagato next"})
+    f.tell("Nagato", "declare_run", {**bench, "what": "round 5", "id": 1}, idle=False)
+    assert len(got("Nagato")) == n
+    f.until(lambda: len(got("Nagato")) > n)
+    assert "round 5" in got("Nagato")[-1] and got("Nagato")[-1].endswith("next"), got("Nagato")[-1]
+    f.idle()
+    f.tell("Nagato", "end_run", {})
+    assert "Declared runs, not to be disturbed: none now." in says("go on")
+    assert not f.sql("SELECT * FROM runs")
+    f.tell("Nagato", "declare_run", bench)
+    assert [len(o.get("declared_runs", [])) for o in f.tell("Nagato", "list_operations", {})["operations"]] == [0, 1]
+    f.tell("Nagato", "close_operation", {"summary": "done"})
+    assert not f.sql("SELECT * FROM runs") and "ELSEWHERE" not in says("go on")
+
+
+CHOICE = {"question": "Redo the runs?", "options": ["Redo", "Go on"], "recommended": "Redo: the data must be right"}
+
+
+def cards(f):
+    return [json.loads(b) for b, in f.sql("SELECT body FROM messages WHERE kind='question' ORDER BY id")]
+
+
+def woken(f, ship="Nagato"):
+    return [t for t in f.got(ship) if "No answer from the Admiral to your question" in t]
+
+
+def ask(f, ship="Nagato", **k):
+    """She asks and ends her turn; the number of the question."""
+    r = f.tell(ship, "ask_admiral", {**CHOICE, **k}, idle=False)
+    time.sleep(0.3)
+    return r["question"]
+
+
+def states(f, ship):
+    return [s["state"] for s in f.api("snapshot")["states"] if s["ship"] == f.id[ship]]
+
+
+def a_question_without_an_answer_is_decided_once(f):
+    r = f.tell("Nagato", "ask_admiral", CHOICE, idle=False)
+    assert "you are woken at about" in r["note"], r
+    card = cards(f)[0]
+    assert card["status"] == "open" and card["due"] > time.time() * 1000 and not card["must_answer"] and states(f, "Nagato") == ["waiting"], card
+    f.until(lambda: woken(f))
+    f.idle()
+    assert "Redo: the data must be right" in woken(f)[0] and cards(f)[0]["status"] == "decided"
+    time.sleep(2.5)
+    assert len(woken(f)) == 1
+    # The answer that comes late, from the button of the card.
+    f.order(f"@Nagato Go on [question {r['question']}]")
+    f.idle()
+    assert "his answer overrides your decision" in f.got("Nagato")[-1] and "Go on [question" in f.got("Nagato")[-1], f.got("Nagato")[-1]
+    assert cards(f)[0]["status"] == "answered"
+    # What another ship decides is reported to the ship who had ordered the work.
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "work\nDO: " + json.dumps([["ask_admiral", CHOICE]])}, idle=False)
+    f.until(lambda: woken(f, "Mutsu"))
+    f.until(lambda: len([t for t in f.got("Nagato") if t.startswith("[Mutsu] Report:")]) == 2)
+
+
+def an_answer_in_time_stops_the_clock(f):
+    a, b = ask(f), ask(f, question="And the graphs?")
+    f.order(f"@Nagato Redo [question {a}]")
+    f.until(lambda: "Redo [question" in f.got("Nagato")[-1])
+    assert f"this answers your question {a}, " in f.got("Nagato")[-1] and "overrides" not in f.got("Nagato")[-1], f.got("Nagato")[-1]
+    # Only the one he named: the other goes on.
+    assert [c["status"] for c in cards(f)] == ["answered", "open"]
+    f.until(lambda: woken(f))
+    f.idle()
+    assert len(woken(f)) == 1 and f"question {b}," in woken(f)[0]
+    # Any words of his to her: she is told to ask again if they do not settle it.
+    c = ask(f)
+    f.order("!@Nagato hold on")
+    f.idle()
+    assert f"your question {c}, " in f.got("Nagato")[-1] and "ask it again" in f.got("Nagato")[-1] and cards(f)[2]["status"] == "closed", f.got("Nagato")[-1]
+    ask(f, "Mutsu")
+    f.order("@Nagato all well?")  # not to her
+    f.until(lambda: woken(f, "Mutsu"))
+    f.idle()
+    assert len(woken(f)) == 1
+
+
+def an_answer_overtakes_the_wake_up(f):
+    """The time is over while she is still in her turn, then he answers: she never reads that she is to decide."""
+    for tag in (True, False):
+        n = len(cards(f))
+        f.order("@Nagato go", ["ask_admiral", CHOICE], ["sleep", 2.5])
+        f.until(lambda: len(cards(f)) > n and cards(f)[-1]["status"] == "decided")
+        id, = f.sql("SELECT MAX(id) FROM messages WHERE kind='question'")[0]
+        f.order(f"@Nagato Redo [question {id}]" if tag else "@Nagato redo them")
+        f.idle()
+        assert not woken(f) and f"question {id}" in f.got("Nagato")[-1] and cards(f)[-1]["status"] == ("answered" if tag else "closed"), f.got("Nagato")
+
+
+def a_dangerous_question_waits_for_ever(f):
+    ask(f, must_answer="It pushes to the public repository")
+    r = f.tell("Nagato", "ask_admiral", {"question": "What now?"}, idle=False)
+    assert "counts as must_answer" in r["note"], r
+    # He spoke to her for the second one: the first is closed. Asked in one turn, both stay.
+    f.order("@Nagato go", ["ask_admiral", {**CHOICE, "must_answer": "It pushes"}], ["ask_admiral", {"question": "What now?"}])
+    f.until(lambda: len(cards(f)) == 4)
+    time.sleep(2)
+    assert not woken(f) and [c["status"] for c in cards(f)] == ["closed", "closed", "open", "open"] and states(f, "Nagato") == ["waiting"], cards(f)
+    assert cards(f)[2]["must_answer"] == "It pushes" and cards(f)[2]["due"] == 0
+    # The same question again, with a recommendation: it takes the place of the first.
+    f.order("@Mutsu go", ["ask_admiral", {"question": "What now?"}], ["ask_admiral", {**CHOICE, "question": "What now?"}])
+    f.until(lambda: woken(f, "Mutsu"))
+    assert [c["status"] for c in cards(f)[4:]] == ["closed", "decided"], cards(f)
+
+
+def a_plan_waits_for_his_go(f):
+    f.order("@Nagato go", ["sleep", 1], ["ask_admiral", CHOICE])
+    f.order("/plan the next round")  # the fleet is held from here on
+    f.until(lambda: cards(f))
+    time.sleep(1.5)
+    assert cards(f)[0]["must_answer"] and cards(f)[0]["status"] == "open" and not woken(f), cards(f)
+    # A comment is no go: the revised plan waits too, though she gives only a recommendation.
+    f.order("@Nagato shorter, please", ["ask_admiral", {**CHOICE, "question": "Revised plan?"}])
+    f.until(lambda: len(cards(f)) == 2)
+    time.sleep(1.5)
+    assert cards(f)[1]["must_answer"] and cards(f)[1]["status"] == "open" and not woken(f), cards(f)
+    # It outlives a restart, and an order that posts nothing is no go. With the mark, a question without a
+    # recommendation is not told to add one.
+    f.stop()
+    f.start()
+    f.tell("Nagato", "post_tasks", {"tasks": []})
+    r = f.tell("Nagato", "ask_admiral", {"question": "Launch it?"}, idle=False)
+    assert "counts as must_answer" not in r["note"] and cards(f)[-1]["must_answer"], (r, cards(f))
+    # Nor is a message: she may ask a scout while she revises the plan.
+    f.tell("Nagato", "send_message", {"to": "Atago", "text": "how many rounds were run?"})
+    ask(f, question="And now?")
+    assert cards(f)[-1]["must_answer"], cards(f)
+    # Somebody engaged: the plan is under way.
+    f.tell("Nagato", "post_task", {"title": "look", "assignee": "Atago"})
+    ask(f, question="Which port?")
+    assert not cards(f)[-1]["must_answer"], cards(f)
+    f.until(lambda: cards(f)[-1]["status"] == "decided")
+    f.idle()
+    # Dropped from the button of its card.
+    f.order("/plan another round")
+    f.idle()
+    id = ask(f, question="This plan?", options=["Launch it", "Drop it"])
+    f.order(f"@Nagato Drop it [question {id}]")
+    f.idle()
+    ask(f, question="And the logs?")
+    assert not cards(f)[-1]["must_answer"], cards(f)
+    f.until(lambda: cards(f)[-1]["status"] == "decided")
+    f.idle()
+    # Launched from it, also if she then carries the plan out alone.
+    f.order("/plan one more")
+    f.idle()
+    id = ask(f, question="Launch this one?", options=["Launch it", "Drop it"])
+    f.order(f"@Nagato Launch it [question {id}]")
+    f.idle()
+    ask(f, question="And the tests?")
+    assert not cards(f)[-1]["must_answer"], cards(f)
+    f.until(lambda: cards(f)[-1]["status"] == "decided")
+    f.idle()
+    # Closed.
+    f.order("/plan a third round")
+    f.idle()
+    assert f.sql("SELECT * FROM plans")
+    f.tell("Atago", "close_operation", {"summary": "done"}, idle=False)
+    assert not f.sql("SELECT * FROM plans")
+
+
+def the_clock_goes_on_after_a_restart(f):
+    ask(f)
+    f.stop()
+    time.sleep(3.5)  # longer than she waits: he could not have answered
+    f.start()
+    assert cards(f)[0]["status"] == "open" and states(f, "Nagato") == ["waiting"]
+    time.sleep(1)
+    assert not woken(f)
+    f.until(lambda: woken(f))
+    f.idle()
+    f.stop()
+    f.start()
+    time.sleep(1)
+    assert len(woken(f)) == 1 and cards(f)[0]["status"] == "decided"
+    # Ordered by another ship, restarted before the time is over: the report still reaches her.
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "work\nDO: " + json.dumps([["ask_admiral", CHOICE]])}, idle=False)
+    f.until(lambda: len([t for t in f.got("Nagato") if t.startswith("[Mutsu] Report:")]) == 1)
+    f.stop()
+    f.start()
+    f.until(lambda: woken(f, "Mutsu"))
+    f.until(lambda: len([t for t in f.got("Nagato") if t.startswith("[Mutsu] Report:")]) == 2)
+
+
+def the_clock_stands_still_in_a_pause(f):
+    ask(f)
+    f.order("/pause")
+    time.sleep(3)
+    assert not woken(f) and cards(f)[0]["status"] == "open" and cards(f)[0]["due"] == 0, cards(f)
+    f.order("/resume")
+    f.until(lambda: cards(f)[0]["due"])
+    f.until(lambda: woken(f))
+    f.idle()
+    # Answered during the pause.
+    id = ask(f)
+    f.order("/pause")
+    f.order(f"@Nagato Redo [question {id}]")
+    assert cards(f)[1]["status"] == "answered"
+    f.order("/resume")
+    f.until(lambda: "Redo [question" in f.got("Nagato")[-1])
+    time.sleep(2.5)
+    f.idle()
+    assert len(woken(f)) == 1 and f.got("Nagato")[-1].count("this answers your question") == 1, f.got("Nagato")
+    # The time was over, but she had not read it when the pause began.
+    f.order("@Nagato go", ["ask_admiral", CHOICE], ["sleep", 6])
+    f.until(lambda: len(cards(f)) == 3)
+    # Behind the order: in the reminder she resumes with, the stand-in would act out a last line that is a DO, and ask again.
+    f.tell("Mutsu", "send_message", {"to": "Nagato", "text": "also this"}, idle=False)
+    f.until(lambda: cards(f)[2]["status"] == "decided")
+    f.order("/pause")
+    f.order("@Nagato redo them")
+    f.order("/resume")
+    f.until(lambda: "redo them" in f.got("Nagato")[-1])
+    f.idle()
+    assert len(woken(f)) == 1 and [c["status"] for c in cards(f)] == ["decided", "answered", "closed"], f.got("Nagato")
+
+
+def a_wake_up_lost_in_a_restart_is_sent_again(f):
+    # The time is over while she is in her turn: the wake-up waits in memory, and the daemon stops.
+    f.order("@Nagato go", ["ask_admiral", CHOICE], ["sleep", 8])
+    f.until(lambda: cards(f) and cards(f)[0]["status"] == "decided")
+    assert not woken(f) and f.sql("SELECT sent FROM questions") == [(1,)]
+    f.stop()
+    f.start()
+    assert states(f, "Nagato") != ["waiting"], states(f, "Nagato")
+    f.until(lambda: woken(f))
+    f.until(lambda: not f.sql("SELECT * FROM questions"))
+    f.idle()
+    # Read: never again.
+    f.stop()
+    f.start()
+    time.sleep(1)
+    assert len(woken(f)) == 1 and cards(f)[0]["status"] == "decided", f.got("Nagato")
+
+
+def a_reassigned_order_answers_nothing(f):
+    ask(f, "Mutsu", must_answer="It pushes")
+    f.tell("Nagato", "post_task", {"title": "look", "assignee": "Atago"}, idle=False)  # @Mutsu goes on waiting
+    id, = f.sql("SELECT MAX(id) FROM tasks")[0]
+    f.api(f"operations/{f.op}/tasks/{id}", {"assignee": "Mutsu"})
+    f.until(lambda: "is now yours" in f.got("Mutsu")[-1])
+    assert cards(f)[0]["status"] == "open" and "your question" not in f.got("Mutsu")[-1], (cards(f), f.got("Mutsu")[-1])
+
+
+def a_wake_up_lost_with_her_process_is_sent_again(f):
+    ask(f)
+    f.until(lambda: len(woken(f)) == 2)
+    f.idle()
+    time.sleep(1.5)
+    assert len(woken(f)) == 2 and not f.sql("SELECT * FROM questions"), f.got("Nagato")
+
+
+def a_permission_is_work_also_with_a_question_open(f):
+    f.order("@Mutsu go", ["ask_admiral", {**CHOICE, "must_answer": "It pushes"}], ["approve", RM])
+    pending(f)
+    f.order("/pause")
+    f.order("/resume")
+    f.until(lambda: "stopped in the middle of your turn" in f.got("Mutsu")[-1])
+
+
+def only_her_own_question_is_closed(f):
+    id = ask(f, must_answer="It pushes", options=["Go on [question 5]", ["x [question 5]"]])
+    assert cards(f)[0]["options"] == ["Go on (question 5]"], cards(f)
+    f.order(f"@Mutsu Redo [question {id}]")
+    f.until(lambda: any("Redo [question" in t for t in f.got("Mutsu")))
+    assert cards(f)[0]["status"] == "open", cards(f)
+
+
+def a_reminder_never_cuts_a_wake_up_short(f):
+    # Longer than what a reminder keeps of an order (ORDER_CHARS in src/pause.rs).
+    f.order("@Nagato go", ["ask_admiral", {**CHOICE, "recommended": "Redo " + "all of it, " * 150}], ["sleep", 3])
+    f.until(lambda: cards(f) and cards(f)[0]["status"] == "decided")
+    # In the same batch as the wake-up: she is still at both when the pause begins.
+    f.tell("Mutsu", "send_message", {"to": "Nagato", "text": "also\nDO: " + json.dumps([["sleep", 6]])}, idle=False)
+    f.until(lambda: woken(f))
+    f.order("/pause")
+    f.order("/resume")
+    f.until(lambda: "as a reminder" in f.got("Nagato")[-1])
+    assert "overrides your decision." in f.got("Nagato")[-1], f.got("Nagato")[-1]
+
+
+def a_spent_budget_stops_the_countdown(f):
+    ask(f)
+    f.until(lambda: cards(f)[0]["due"] == 0)
+    time.sleep(1)
+    assert cards(f)[0]["status"] == "open" and not woken(f), cards(f)
+
+
+def a_wake_up_that_cannot_start_her_waits_for_him(f):
+    id = ask(f)
+    f.stop()
+    f.start()  # no process of hers runs now
+    os.rename(f"{f.dir}/bin/claude", f"{f.dir}/bin/away")
+    f.until(lambda: f.sql("SELECT 1 FROM messages WHERE body LIKE '%could not be woken%'"))
+    card = cards(f)[0]
+    assert card["status"] == "open" and card["must_answer"] and not card["due"] and states(f, "Nagato") == ["waiting"], card
+    os.rename(f"{f.dir}/bin/away", f"{f.dir}/bin/claude")
+    # She is not left marked as at work: his answer reaches her.
+    f.order(f"@Nagato Redo [question {id}]")
+    f.until(lambda: any("Redo [question" in t for t in f.got("Nagato")))
+    assert not woken(f)
+
+
+def a_compaction_ahead_of_a_wake_up_does_not_count_as_read(f):
+    """The wake-up stands behind a /compact; what she writes before its end is no sign that she has read it."""
+    ask(f)
+    f.api(f"operations/{f.op}/compact", {})
+    f.until(lambda: len(woken(f)) == 2)  # her process died on reading it: it was still unread, so it is sent again
+    f.idle()
+    assert not f.sql("SELECT * FROM questions"), f.got("Nagato")
+
+
+def mail_that_waits_for_a_compaction_is_delivered(f):
+    """However the /compact ends, and with a subagent's words in it, which are no report."""
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "first"})
+    f.api(f"operations/{f.op}/compact", {})
+    f.until(lambda: "/compact" in f.got("Mutsu"))
+    time.sleep(0.3)
+    f.order("@Mutsu the next order")
+    assert "the next order" not in f.got("Mutsu")[-1], "it did not wait"
+    f.until(lambda: "the next order" in f.got("Mutsu")[-1] and states(f, "Mutsu") == ["standby"])
+    assert sum("the next order" in t for t in f.got("Mutsu")) == 1, f.got("Mutsu")
+    assert not any("still at the turn before" in t for t in f.got("Nagato")), f.got("Nagato")
+
+
+def nobody_is_woken_where_nothing_goes_on(f):
+    ask(f, "Mutsu")
+    f.api(f"operations/{f.op}/recall/{f.id['Mutsu']}", {})
+    ask(f)
+    f.tell("Atago", "close_operation", {"summary": "done"}, idle=False)
+    assert [c["status"] for c in cards(f)] == ["closed", "closed"] and not f.sql("SELECT * FROM questions")
+    time.sleep(2)
+    assert not woken(f) and not woken(f, "Mutsu")
+
+
+def switched(f, ship, what="model"):
+    return [t.split()[1] for t in f.got(ship) if t.startswith(f"/{what} ")]
+
+
+def models(f, ship):
+    """What she was switched to, in order; first the model her process began on."""
+    a = f.entries(ship, "args")[0]
+    return [a[a.index("--model") + 1]] + switched(f, ship)
+
+
+def post(f, to, effort="deep", **more):
+    return f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": to, "effort": effort, **more})["id"]
+
+
+def said(f, text, to="Mutsu", **more):
+    f.tell("Nagato", "send_message", {"to": to, "text": text, **more})
+
+
+def climbs(f):
+    return [b for b, in f.sql("SELECT body FROM messages WHERE author='system' AND body LIKE '⬆%' ORDER BY id")]
+
+
+def join(f, *ships):
+    for s in ships:
+        f.order(f"@{s} join")
+    f.idle()
+
+
+def where_orders_start(f):
+    """Board orders of every kind, and a message with an effort. Returns the models each ship went through."""
+    join(f, "Mutsu", "Yukikaze", "Shimakaze", "Yahagi")
+    first = post(f, "Mutsu")
+    post(f, "Yukikaze")
+    post(f, "Yukikaze", think="xhigh")
+    post(f, "Shimakaze", after=[first])
+    assert models(f, "Shimakaze") == ["haiku"]
+    f.tell("Mutsu", "complete_task", {"id": first})
+    second = post(f, "Mutsu", "light")
+    f.tell("Nagato", "reassign_task", {"id": post(f, "Mutsu"), "assignee": "Yahagi"})
+    said(f, "now", effort="deep")
+    f.api(f"operations/{f.op}/tasks/{second}", {"assignee": "Yahagi"})
+    f.idle()
+    return {s: models(f, s) for s in ("Mutsu", "Yukikaze", "Shimakaze", "Yahagi")}
+
+
+def orders_start_on_their_rating(f):
+    got = where_orders_start(f)
+    # @Mutsu closes the first one in a turn of the Admiral's, on her own model.
+    assert got == {"Mutsu": ["sonnet", "opus", "sonnet", "haiku", "opus"], "Yukikaze": ["haiku", "opus"], "Shimakaze": ["haiku", "opus"],
+                   "Yahagi": ["sonnet", "opus", "haiku"]}, got
+
+
+def orders_start_under_their_rating(f):
+    got = where_orders_start(f)
+    assert got == {"Mutsu": ["sonnet", "haiku", "sonnet", "opus"], "Yukikaze": ["haiku", "sonnet", "opus"], "Shimakaze": ["haiku", "sonnet"],
+                   "Yahagi": ["sonnet", "haiku"]}, got
+    assert not climbs(f)
+
+
+def hub_tools(f):
+    r = subprocess.run([BIN, "mcp", "1", "1"], env=f.env, input='{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n', capture_output=True, text=True, timeout=WAIT)
+    return {t["name"]: t for t in json.loads(r.stdout)["result"]["tools"]}
+
+
+def rules(f):
+    a = f.entries("Nagato", "args")[0]
+    return a[a.index("--append-system-prompt") + 1]
+
+
+def no_ladder_as_shipped(f):
+    assert "escalate" not in hub_tools(f) and "escalate" not in rules(f)
+    assert "which picks the model it is worked on" in rules(f)
+    assert "model the order is worked on" in hub_tools(f)["post_task"]["inputSchema"]["properties"]["effort"]["description"]
+
+
+def the_ladder_is_explained(f):
+    tools = hub_tools(f)
+    effort = lambda t: tools[t]["inputSchema"]["properties"]["effort"]["description"]
+    assert "escalate" in tools and "call escalate with the reason" in rules(f)
+    assert "may climb to" in rules(f) and "which picks the model it is worked on" not in rules(f)
+    assert "may climb to" in effort("post_task") and "model the order is worked on" in effort("send_message")
+
+
+def stuck_she_climbs(f):
+    join(f, "Mutsu")
+    n = post(f, "Mutsu")
+    reports = lambda: len([t for t in f.got("Nagato") if t.startswith("[Mutsu] Report:")])
+    before = reports()
+    assert f.tell("Mutsu", "escalate", {"reason": "the test\nstill fails"})["ok"] is True
+    got = f.got("Mutsu")
+    after = [t for t in got[got.index("/model opus"):] if not t.startswith("/")]
+    assert models(f, "Mutsu") == ["sonnet", "opus"] and len(after) == 1 and f"Order {n} goes on" in after[0], got
+    # The turn in which she escalated was the Admiral's; the one after it is reported to the order's author.
+    assert reports() == before + 1
+    assert climbs(f) == [f"⬆ @Mutsu climbs from sonnet to opus for order {n} (escalate): the test still fails"], climbs(f)
+    # The Admiral's own words are read on her own model: the order is at its ceiling all the same.
+    assert f.tell("Mutsu", "escalate", {"reason": "again"})["ok"] is False and len(climbs(f)) == 1
+    f.api(f"operations/{f.op}/compact", {})
+    said(f, "a finding")
+    said(f, "Report: a note", effort="light")
+    said(f, "an errand", effort="light")
+    said(f, "another finding")
+    assert models(f, "Mutsu") == ["sonnet", "opus", "sonnet", "opus", "haiku", "opus"], models(f, "Mutsu")
+    f.tell("Mutsu", "complete_task", {"id": n})
+    post(f, "Mutsu")
+    said(f, "a finding")
+    assert models(f, "Mutsu")[6:] == ["sonnet"], models(f, "Mutsu")
+
+
+def a_climb_stays_in_its_order(f):
+    """Not in another order of hers."""
+    join(f, "Mutsu")
+    first = post(f, "Mutsu")
+    f.tell("Mutsu", "escalate", {"reason": "stuck"})
+    post(f, "Mutsu")
+    assert models(f, "Mutsu") == ["sonnet", "opus", "sonnet"], models(f, "Mutsu")
+    said(f, "a finding")  # the strongest of her open orders
+    assert models(f, "Mutsu")[3:] == ["opus"], models(f, "Mutsu")
+    f.tell("Mutsu", "complete_task", {"id": first})
+    said(f, "a finding")
+    assert models(f, "Mutsu")[4:] == ["sonnet"], models(f, "Mutsu")
+    again = post(f, "Mutsu")
+    # Closed in the turn in which it climbed: it does not raise her any more.
+    f.order("@Mutsu go", ["escalate", {"reason": "stuck"}], ["complete_task", {"id": first + 1}])
+    f.idle()
+    assert len(climbs(f)) == 2 and f"order {first + 1} " in climbs(f)[1] and models(f, "Mutsu")[5:] == [], (climbs(f), models(f, "Mutsu"))
+    f.tell("Mutsu", "escalate", {"reason": "stuck"})
+    assert models(f, "Mutsu")[5:] == ["opus"] and f"order {again} " in climbs(f)[2], (climbs(f), models(f, "Mutsu"))
+
+
+def a_cleared_operation_forgets_its_climbs(f):
+    join(f, "Mutsu")
+    n = post(f, "Mutsu")
+    f.tell("Mutsu", "escalate", {"reason": "stuck"})
+    assert models(f, "Mutsu") == ["sonnet", "opus"], models(f, "Mutsu")
+    f.api(f"operations/{f.op}/clear", {})
+    f.idle()
+    join(f, "Mutsu")
+    assert post(f, "Mutsu") == n  # the number is given again
+    said(f, "a finding")
+    args = f.entries("Mutsu", "args")
+    assert len(args) == 2 and args[1][args[1].index("--model") + 1] == "sonnet" and models(f, "Mutsu") == ["sonnet", "opus"], f.got("Mutsu")
+    assert f.tell("Mutsu", "escalate", {"reason": "stuck"})["ok"] is True and models(f, "Mutsu")[2:] == ["opus"], f.got("Mutsu")
+
+
+def a_climb_leaves_how_hard_she_thinks(f):
+    join(f, "Mutsu")
+    n = post(f, "Mutsu")
+    # Asked by a message, off the board: until the next order. A climb is none.
+    said(f, "think\nDO: " + json.dumps([["escalate", {"reason": "stuck"}]]), think="max")
+    assert switched(f, "Mutsu", "effort") == ["high", "max"] and models(f, "Mutsu") == ["sonnet", "opus"], f.got("Mutsu")
+    f.tell("Mutsu", "complete_task", {"id": n})
+    assert switched(f, "Mutsu", "effort")[2:] == ["auto"], f.got("Mutsu")
+    # Her own setting goes before what the order asked, climbed or not.
+    n = post(f, "Mutsu")
+    f.tell("Mutsu", "set_effort", {"think": "medium"})
+    f.tell("Mutsu", "escalate", {"reason": "stuck"})
+    said(f, "a finding")
+    assert switched(f, "Mutsu", "effort")[3:] == ["high", "auto", "medium"] and models(f, "Mutsu")[2:] == ["sonnet", "opus"], f.got("Mutsu")
+
+
+def the_admiral_breaks_into_a_climb(f):
+    join(f, "Mutsu")
+    n = post(f, "Mutsu")
+    f.order("@Mutsu go", ["escalate", {"reason": "stuck"}], ["sleep", 1.5])
+    f.until(lambda: f.entries("Mutsu", "answer"))
+    f.order("!@Mutsu quick")
+    f.idle()
+    got = f.got("Mutsu")
+    quick = next(i for i, t in enumerate(got) if "quick" in t)
+    assert not got[quick - 1].startswith("/") and "/model opus" in got[quick + 1:-1] and f"Order {n} goes on" in got[-1], got
+
+
+def an_early_report_is_kept_from_the_author_only(f):
+    join(f, "Mutsu", "Yahagi")
+    reports = lambda s: [t.split("Report: ", 1)[1] for t in f.got(s) if t.startswith("[Mutsu] Report:")]
+    def stuck(author, words):
+        """`author` writes to @Mutsu, who escalates in that turn. Returns the reports the author got of it."""
+        n = len(reports(author))
+        f.tell(author, "send_message", {"to": "Mutsu", "text": "how far?\nDO: " + json.dumps([["escalate", {"reason": "stuck"}], ["say", words]])})
+        return reports(author)[n:]
+    n = post(f, "Mutsu")
+    assert stuck("Nagato", "early") == ["ok"], reports("Nagato")  # of the turn after it, on the stronger model
+    assert stuck("Nagato", "no room") == ["no room"], reports("Nagato")  # nothing goes on: she must hear of it
+    f.tell("Mutsu", "complete_task", {"id": n})
+    post(f, "Mutsu")
+    before = len(reports("Nagato"))
+    assert stuck("Yahagi", "for Yahagi") == ["for Yahagi"], reports("Yahagi")
+    assert reports("Nagato")[before:] == ["ok"] and len(climbs(f)) == 2, reports("Nagato")
+    assert [a["ok"] for a in f.entries("Mutsu", "answer") if "note" in a] == [True, False, True], f.entries("Mutsu", "answer")
+
+
+def closed_in_the_same_turn_nothing_goes_on(f):
+    join(f, "Mutsu")
+    n = post(f, "Mutsu")
+    before = len(f.got("Nagato"))
+    said(f, "how far?\nDO: " + json.dumps([["escalate", {"reason": "stuck"}], ["complete_task", {"id": n}], ["say", "closed"]]))
+    assert any("[Mutsu] Report: closed" in t for t in f.got("Nagato")[before:]), f.got("Nagato")[before:]
+    assert len(climbs(f)) == 1 and not any("goes on" in t for t in f.got("Mutsu")), f.got("Mutsu")
+    # She wrote to the author herself in that turn: no report on top of it.
+    n = post(f, "Mutsu")
+    said(f, "how far?\nDO: " + json.dumps([["escalate", {"reason": "stuck"}], ["send_message", {"to": "Nagato", "text": "by hand"}],
+                                           ["complete_task", {"id": n}], ["say", "twice"]]))
+    got = f.got("Nagato")
+    assert len(climbs(f)) == 2 and any("by hand" in t for t in got) and not any("Report: twice" in t for t in got), got
+
+
+def given_away_in_the_same_turn_nothing_goes_on(f):
+    """By a ship who commands, then by the Admiral on the board. The order stays at its ceiling."""
+    join(f, "Mutsu", "Yahagi")
+    for k, give in enumerate((lambda n: f.tell("Nagato", "reassign_task", {"id": n, "assignee": "Yahagi"}, idle=False),
+                              lambda n: f.api(f"operations/{f.op}/tasks/{n}", {"assignee": "Yahagi"}))):
+        n = post(f, "Mutsu")
+        f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "how far?\nDO: " + json.dumps([["escalate", {"reason": "stuck"}], ["sleep", 3], ["say", "early"]])}, idle=False)
+        f.until(lambda: len(f.entries("Mutsu", "answer")) == k + 1)
+        give(n)
+        f.idle()
+        assert len(climbs(f)) == k + 1 and not any("goes on" in t for t in f.got("Mutsu")), f.got("Mutsu")
+        assert sum("[Mutsu] Report: early" in t for t in f.got("Nagato")) == k + 1, f.got("Nagato")
+    assert models(f, "Mutsu") == ["sonnet"] and models(f, "Yahagi") == ["sonnet", "opus"], (models(f, "Mutsu"), models(f, "Yahagi"))
+
+
+def twice_in_a_turn_is_one_climb(f):
+    join(f, "Mutsu")
+    post(f, "Mutsu")
+    post(f, "Mutsu")
+    f.order("@Mutsu go", ["escalate", {"reason": "a"}], ["escalate", {"reason": "b"}])
+    f.until(lambda: len(f.entries("Mutsu", "answer")) == 2)
+    f.idle()
+    assert [a["ok"] for a in f.entries("Mutsu", "answer")] == [True, False] and len(climbs(f)) == 1
+
+
+def no_room_no_climb(f):
+    join(f, "Mutsu")
+    assert f.tell("Mutsu", "escalate", {"reason": "no order"})["ok"] is False
+    post(f, "Mutsu", "standard")
+    f.tell("Mutsu", "post_task", {"title": "mine", "summary": "mine", "assignee": "Mutsu", "effort": "deep"})
+    r = f.tell("Mutsu", "escalate", {"reason": "at the ceiling"})
+    assert r["ok"] is False and "tell the order's author" in r["note"], r
+    assert models(f, "Mutsu") == ["sonnet"], models(f, "Mutsu")
+    # Begun at its ceiling: not a climb, though the Admiral's words are read on less.
+    post(f, "Mutsu", think="max")
+    assert f.tell("Mutsu", "escalate", {"reason": "at the ceiling"})["ok"] is False and not climbs(f)
+
+
+def full_reviews(f, n):
+    """@Mutsu with a deep order asks for n full reviews of her branch, one after the other."""
+    join(f, "Mutsu")
+    f.commit("a", f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu")
+    order = post(f, "Mutsu")
+    reviews = lambda: [t for t in f.got("Mutsu") if "full review of your branch" in t]
+    for k in range(n):
+        f.tell("Mutsu", "request_review", {"summary": "all", "tests": "none"}, idle=False)
+        f.until(lambda: len(reviews()) == k + 1)
+        f.idle()
+        yield order, reviews()[-1]
+
+
+def failed_reviews_climb(f):
+    seen = [(climbs(f), models(f, "Mutsu"), t, n) for n, t in full_reviews(f, 2)]
+    assert seen[0][:2] == ([], ["sonnet"]), seen
+    lines, now, text, n = seen[1]
+    assert lines == [f"⬆ @Mutsu climbs from sonnet to opus for order {n} (reviews): 2 full reviews with findings"] and now == ["sonnet", "opus"], seen
+    assert f"Order {n} goes on" in text and "start:1 broken" in text, text
+
+
+def clean_reviews_do_not_climb(f):
+    assert all("goes on" not in t for _, t in full_reviews(f, 2)) and not climbs(f) and models(f, "Mutsu") == ["sonnet"]
+
+
+def failed_reviews_as_shipped(f):
+    assert all("goes on" not in t for _, t in full_reviews(f, 2)) and not climbs(f)
+    # The Admiral's turns on her own model, the reports on the order's.
+    assert models(f, "Mutsu") == ["sonnet", "opus", "sonnet", "opus", "sonnet", "opus"], models(f, "Mutsu")
+
+
+ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "COMPACT_BY_DEBT", "COMPACT_AT_EXPIRY",
+                                       "CACHE_5M", "CACHE_BY_ROLE", "SMALL_OUTPUT")}
+
+# Each test, with the switches its daemon runs with.
+TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S": "2"}), (an_answer_in_time_stops_the_clock, {"ADMIRALTY_DECISION_S": "2.5"}),
+         (an_answer_overtakes_the_wake_up, {"ADMIRALTY_DECISION_S": "1"}), (a_dangerous_question_waits_for_ever, {"ADMIRALTY_DECISION_S": "1"}),
+         (a_plan_waits_for_his_go, {"ADMIRALTY_DECISION_S": "0.5"}), (the_clock_goes_on_after_a_restart, {"ADMIRALTY_DECISION_S": "3"}),
+         (the_clock_stands_still_in_a_pause, {"ADMIRALTY_DECISION_S": "2"}), (nobody_is_woken_where_nothing_goes_on, {"ADMIRALTY_DECISION_S": "1.5"}),
+         (a_wake_up_lost_in_a_restart_is_sent_again, {"ADMIRALTY_DECISION_S": "1"}), (a_reassigned_order_answers_nothing, {}),
+         (a_wake_up_lost_with_her_process_is_sent_again, {"ADMIRALTY_DECISION_S": "1", "FAKE_DIE_ON": "No answer from the Admiral"}),
+         (a_wake_up_that_cannot_start_her_waits_for_him, {"ADMIRALTY_DECISION_S": "3"}),
+         (a_compaction_ahead_of_a_wake_up_does_not_count_as_read, {"ADMIRALTY_DECISION_S": "1.5", "FAKE_COMPACT_S": "3", "FAKE_DIE_ON": "No answer from the Admiral"}),
+         *[(mail_that_waits_for_a_compaction_is_delivered, {"FAKE_COMPACT_S": "1.5", "FAKE_COMPACT_ENDS": e}) for e in ("well", "fails", "dies")],
+         (a_permission_is_work_also_with_a_question_open, {}), (only_her_own_question_is_closed, {}),
+         (a_reminder_never_cuts_a_wake_up_short, {"ADMIRALTY_DECISION_S": "1"}), (a_spent_budget_stops_the_countdown, {"ADMIRALTY_DECISION_S": "1", "ADMIRALTY_OP_BUDGET_USD": "1"}),
+         (a_run_elsewhere_is_told, {}), (cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE_5M": "1"}),
+         (cache_follows_the_role, {"ADMIRALTY_CACHE_BY_ROLE": "1"}), (shell_output_is_short, {"ADMIRALTY_SMALL_OUTPUT": "1"}),
+         (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1", "ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
+         (a_closed_operation_is_not_compacted, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compactions_are_written_down_as_shipped, {}),
+         (compaction_waits_for_the_cache_to_expire, {"ADMIRALTY_COMPACT_AT_EXPIRY": "1", "ADMIRALTY_COMPACT_EXPIRY_S": "3"}),
+         (model_is_kept, ALL), (steps_are_reviewed_once, {**ALL, "FAKE_OFFICER_S": "2"}), (spending_is_recorded, ALL),
+         (compaction_as_shipped, {}), (compaction_waits_for_the_end_of_an_order, {"ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
+         (a_text_verdict_grants, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}),
+         (a_message_at_the_end_of_a_turn_keeps_its_marks, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}),
+         (a_loose_verdict_does_not, {**ON, "FAKE_VERDICTS": '["I would GRANT {id}", "REFUSE {id}: no need"]'}),
+         (a_reminder_after_a_compaction_repeats_the_request, {**ON, "FAKE_JUDGE_CONTEXT": "50000", "FAKE_VERDICTS": '["hm", "REFUSE {id}: no need"]'}),
+         (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
+         (a_grant_with_a_note_leaves_the_daemon_answering, {}), (a_grant_with_a_note_leaves_the_daemon_answering, ON),
+         (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
+         (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
+LADDER = {"ADMIRALTY_LADDER": "1"}
+FAULTS = {"FAKE_OFFICER_SAYS": "1. high start:1 broken"}
+# The ladder changes nothing that these check.
+TESTS += [(test, {**env, **LADDER}) for test, env in TESTS]
+TESTS += [(orders_start_on_their_rating, {}), (orders_start_under_their_rating, LADDER), (no_ladder_as_shipped, {}), (the_ladder_is_explained, LADDER),
+          (stuck_she_climbs, LADDER), (stuck_she_climbs, {**ALL, **LADDER}), (a_climb_stays_in_its_order, LADDER), (a_climb_leaves_how_hard_she_thinks, LADDER),
+          (the_admiral_breaks_into_a_climb, LADDER), (an_early_report_is_kept_from_the_author_only, LADDER), (twice_in_a_turn_is_one_climb, LADDER), (closed_in_the_same_turn_nothing_goes_on, LADDER),
+          (given_away_in_the_same_turn_nothing_goes_on, LADDER), (a_cleared_operation_forgets_its_climbs, LADDER),
+          (no_room_no_climb, LADDER), (failed_reviews_climb, {**LADDER, **FAULTS}), (clean_reviews_do_not_climb, LADDER),
+          (clean_reviews_do_not_climb, {**LADDER, "FAKE_OFFICER_SAYS": "SURVIVE: none\nDISMISSED: 1. a guard upstream"}),
+          (failed_reviews_as_shipped, FAULTS)]
+
+
+def run(test, env):
+    f, name = None, test.__name__ + (" (all switches on)" if ALL.items() <= env.items() else "") + (" (ladder)" if LADDER.items() <= env.items() else "")
+    try:
+        f = Fleet(**env)
+        test(f)
+        return name, None
+    except Exception:
+        return name, traceback.format_exc() + (open(f.log).read()[-3000:] if f else "")
+    finally:
+        if f:
+            f.stop()
+            shutil.rmtree(f.dir)
+
+
+if __name__ == "__main__":
+    chosen = [t for t in TESTS if not sys.argv[1:] or t[0].__name__ in sys.argv[1:]]
+    with concurrent.futures.ThreadPoolExecutor(max(4, (os.cpu_count() or 4) // 2)) as pool:
+        results = list(pool.map(lambda t: run(*t), chosen))
+    for name, why in results:
+        print("ok  " if why is None else "FAIL", name, why or "")
+    sys.exit(any(why for _, why in results))

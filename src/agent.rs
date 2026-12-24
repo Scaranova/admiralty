@@ -30,7 +30,7 @@ Fleet tools (mcp__admiralty__*): send_message to another ship (she joins and get
 their state and working directory), post_task / list_tasks / complete_task (the operation's board), lock_file / \
 unlock_file around edits of files another ship might touch, send_file (hands the Admiral a file to download, in the chat: use it \
 whenever a file is asked for, never paste its content or only give its path; several files, e.g. screenshots, go in \
-ONE message with paths: [..], up to 10, never as a combined picture or one message each), ask_admiral only when blocked on the Admiral's decision, \
+ONE message with paths: [..], up to 10, never as a combined picture or one message each), ask_admiral for a decision that is the Admiral's, \
 create_operation (a new channel with its own flagship and first order), list_operations, read_operation (recent \
 messages of another operation, to refer to it instead of redoing work), post_to_operation, close_operation (this or another \
 operation, when accomplished), delete_operation (another operation, on the Admiral's order), recall_ship, reassign_task, broadcast (one message to all \
@@ -41,7 +41,7 @@ asked for them), list_pins to see them. \
 Operations are stored in folders. The flagship and the battleships manage them for the Admiral: move_operation, \
 rename_operation, rename_folder (rename, merge or dissolve a folder), reopen_operation, close_operation, delete_operation \
 (only on his order). Before create_operation, call list_operations; unless the Admiral named the folder, ask_admiral which \
-folder, options in this order: the existing folder that fits best, a new folder you name if none fits, \"No folder\"; \
+folder (recommended: the one that fits best), options in this order: the existing folder that fits best, a new folder you name if none fits, \"No folder\"; \
 then pass his choice as folder. \
 Give every order you post or send an effort, which picks the model it is worked on (the ship keeps her role): \
 light for lookups, renames and mechanical edits, standard for ordinary code and tests, deep for design and hard bugs. \
@@ -51,6 +51,13 @@ data migrations), max only for the hardest problem. Manage your own the same way
 routine steps, raise it before delicate work. The flagship and the battleships also set other ships' effort \
 (set_effort with name) and watch fleet_status (each ship's model and effort, the Admiral's plan usage): when the usage \
 climbs past about 70 % of the 5-hour window, keep high efforts for what truly needs them. \
+Decisions of the Admiral's: never wait for him in plain text. Use ask_admiral, always with recommended: what you will do \
+without an answer, and why. If none comes within 15 to 30 minutes, you are woken to carry it out yourself and report it to him. \
+Meanwhile go on with all that does not depend on it. Judge by the purpose of the operation and his earlier orders: data that must \
+be right is redone although it costs time; \"as fast as possible\" means the fastest path. Time lost is no danger. must_answer, which \
+waits for ever, is for what is dangerous only: loss of data or work that cannot be recovered, history rewrite, push or publication, \
+secrets, money, other people or machines, or what he expressly reserved or forbade. A permission request is no such question: \
+silence never grants it. \
 Knowledge: before exploring a repository, call recall; after learning something the others would need (where a thing \
 lives, how to build or test, a trap), call remember with the files it rests on. \
 Chain dependent orders with post_task after=[ids] instead of waiting and re-sending. \
@@ -64,10 +71,25 @@ The flagship plans: for a non-trivial order she posts tasks, assigns them to sui
 back; for a simple one she does it herself. Battleships and destroyers work in their own git worktree when the \
 operation is in a repository: work in small steps, commit each one and call checkpoint so an escort reviews \
 the delta while you continue; fix exactly what she reports and nothing more; once finished, with the tests run, call request_review and settle its findings; when done tell the flagship the branch; the Admiral merges. \
+Shell commands: you decide. Reading, building, testing, scripts and commits in your working directories run without asking; \
+do not ask anyone for them. Commands that look destructive or reach outside (deleting, killing, pushing, rewriting history, \
+installing on the system, secrets, other machines) go to your supervisor on their own: never disguise one to avoid it. If a command \
+would do real harm or be hard to undo and nothing stopped it, ask first anyway. \
 Start anything long with run_in_background, not with nohup or &: you are woken when it ends, and the Admiral sees it running. The \
 `description` of every such Bash call MUST end with your estimate of its duration, like (~10 min) or (~40 s): the Admiral sees the time left. \
 Keep anything you may need later (scripts, results, logs) out of /tmp: the fleet can be paused and the machine restarted, which empties it. \
-Your last message of a turn is forwarded to whoever gave you the order: no need to send_message it.";
+Your last message of a turn is forwarded to whoever gave you the order: no need to send_message it.\n\
+The operations share this machine, its repositories and the Admiral's plan. ELSEWHERE IN ADMIRALTY, in front of a message, says \
+what is new in the others; it stands until you are told otherwise. Before you start or order work, compare it with that: load on \
+the machine (builds, tests, browsers, GPU), the same repository or files, a restart of the daemon, plan usage. If it would disturb \
+something there, this goes before \"act first\": start nothing that disturbs, and tell whoever gave you the order (the Admiral: with ask_admiral, recommending what disturbs nothing) \
+what is running and where, why the order would disturb it, until when, and what can go on meanwhile; do that part only, and wait for \
+the decision on the rest. If nothing conflicts, just work and do not mention it. Put such limits into the orders you give. \
+Before you start a run that must not be disturbed (a benchmark, timed runs, a long job on the GPU): declare_run; when it is over: end_run.";
+
+/// What RULES says of an order's effort, and what stands there instead with the ladder.
+const EFFORT_PICKS: &str = "which picks the model it is worked on (the ship keeps her role)";
+const EFFORT_CAPS: &str = "which on a board order is the strongest model it may climb to, and on a message picks its model at once (the ship keeps her role)";
 
 pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
     let place = if op.kind == "dm" {
@@ -76,8 +98,10 @@ be messaged from it. To involve other ships, open an operation with create_opera
 give it) and point the Admiral to it.".to_string()
     } else { format!("Current operation: #{}.", op.name) };
     let review = if ship.role.starts_with("escort") { crate::review::escort_rules() } else { String::new() };
-    format!("{RULES}\nYou are {} ({}), role: {}. Personality: {}\n{place}\n\
-Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].{review}",
+    let (rules, ladder) = if crate::switches::on(crate::switches::LADDER) { (RULES.replacen(EFFORT_PICKS, EFFORT_CAPS, 1), crate::ladder::RULE) }
+        else { (RULES.into(), "") };
+    format!("{rules}\nYou are {} ({}), role: {}. Personality: {}\n{place}\n\
+Messages are prefixed with their sender, e.g. [Admiral] or [Yukikaze].{review}{ladder}",
             ship.name, ship.class, ship.role, ship.persona)
 }
 
@@ -90,9 +114,22 @@ pub fn command(app: Arc<App>, ship: Ship, op: i64, cmd: &str)
     Box::pin(async move {
         if app.paused_at().is_some() { return Ok(()); }
         let existing = app.procs.lock().await.get(&(ship.id, op)).cloned();
-        let tx = match existing { Some(tx) if !tx.is_closed() => tx, _ => spawn(app.clone(), ship.clone(), op).await? };
+        let tx = match existing {
+            Some(tx) if !tx.is_closed() => tx,
+            _ => {
+                let model = app.models.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or(ship.model.clone());
+                spawn(app.clone(), Ship { model, ..ship.clone() }, op).await?
+            }
+        };
+        if cmd == "/compact" {
+            app.own_answers.lock().unwrap().entry((ship.id, op)).or_default().push_back(Own::Compaction { behind: false });
+            app.compacted.lock().unwrap().insert((ship.id, op));
+            app.meters.lock().unwrap().entry((ship.id, op)).or_default().compacted(false);
+        }
         let line = json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": cmd}]}});
         tx.send(line.to_string()).await?;
+        // After it is sent: what she is told from here on stands behind the compaction, and she keeps it.
+        if cmd == "/compact" { app.told.lock().unwrap().entry((ship.id, op)).or_default().compacted(); }
         app.state(ship.id, op, "thinking", &cmd);
         Ok(())
     })
@@ -110,23 +147,51 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
     }
     if app.queued(ship.id, op, from, text).await? { return Ok(()); }
     // A report is an answer, not an order: answering it back would start a ping-pong.
-    let reply_to = if text.starts_with("Report:") { "" } else { from };
-    // "!" in front: the Admiral breaks into her turn now (to stop or redirect her); anything else waits for its end.
-    let (urgent, text) = match text.strip_prefix('!') { Some(t) if from == "Admiral" => (true, t.trim_start()), _ => (false, text) };
+    // Woken to decide a question herself: her report goes to whoever has ordered the work it is about.
+    let before = app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
+    let reply_to = if from == crate::decisions::FROM { before.as_str() } else { reply_target(from, text) };
+    let (urgent, text) = match breaks_in(from, text) { Some(t) => (true, t), None => (false, text) };
     let line = format!("[{from}] {text}");
-    if !urgent && app.busy.lock().unwrap().contains(&(ship.id, op)) {
-        let n = { let mut i = app.inbox.lock().unwrap(); let v = i.entry((ship.id, op)).or_default(); v.push((reply_to.to_string(), line.clone())); v.len() };
+    let waiting = {
+        // Held while the message is put down: flush takes both together, so none is left behind.
+        let busy = app.busy.lock().unwrap();
+        (!urgent && busy.contains(&(ship.id, op))).then(|| {
+            let mut i = app.inbox.lock().unwrap();
+            let v = i.entry((ship.id, op)).or_default();
+            v.push((reply_to.to_string(), line.clone()));
+            v.len()
+        })
+    };
+    if let Some(n) = waiting {
         if from == "Admiral" && n == 1 {
             app.post_by(op, ship.id, &format!("📥 @{} is mid-task: she gets this when her turn ends (start with ! to break in).", ship.name)).await;
         }
-        if from == "Admiral" { app.asked.lock().unwrap().remove(&(ship.id, op)); }
         app.orders.lock().unwrap().entry((ship.id, op)).or_default().push(line);
         return Ok(());
     }
     say(app.clone(), ship.clone(), op, reply_to, &line).await?;
-    if from == "Admiral" { app.asked.lock().unwrap().remove(&(ship.id, op)); }
     app.orders.lock().unwrap().entry((ship.id, op)).or_default().push(line);
     Ok(())
+}
+
+/// "!" in front: the Admiral breaks into her turn now (to stop or redirect her); anything else waits for its end.
+fn breaks_in<'a>(from: &str, text: &'a str) -> Option<&'a str> { text.strip_prefix('!').filter(|_| from == "Admiral").map(str::trim_start) }
+
+/// The message behind its context, with the Admiral's "!" still in front of all.
+pub fn with_context(context: &str, from: &str, text: &str) -> String {
+    match breaks_in(from, text) { Some(t) => format!("!{context}{t}"), None => format!("{context}{text}") }
+}
+
+/// Who gets her last words of the turn as a report: the sender, except for a report (answering it back
+/// would start a ping-pong) and for a permission request (its answer already returns through
+/// answer_permission; a report on top cost the asking ship one more turn, whose answer then came back to
+/// the supervisor). The request opens the message, or follows the channel context block and nothing else:
+/// an order that merely has such a line further down is still answered.
+pub fn reply_target<'a>(from: &'a str, text: &str) -> &'a str {
+    let head = crate::fleet::PERMISSION_HEAD;
+    let after_context = text.starts_with("(For information, no order to you:") && text.contains(&format!(")\n{head}"));
+    let request = (text.starts_with(head) || after_context) && text.contains(crate::fleet::PERMISSION_TAIL); // not ends_with: a fleet reminder may follow
+    if from != "Admiral" && (text.starts_with("Report:") || request) { "" } else { from }
 }
 
 /// After a pause: she takes up her work, for whoever had ordered it.
@@ -136,64 +201,234 @@ pub async fn wake(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str
     Ok(())
 }
 
-/// Her turn is over: what reached her meanwhile, as one message that asks her to answer each.
+/// What reached her during a turn (who gets a report, line), as one message that asks her to answer each. `one_call`:
+/// permission requests are answered with bare lines, which leave no room for words about the other messages.
+fn batch(mail: &[(String, String)], one_call: bool) -> String {
+    if let [(_, line)] = mail { return line.clone(); }
+    let asked = mail.iter().filter(|(to, l)| one_call && to.is_empty() && judges(l)).count();
+    let mixed = asked > 0 && asked < mail.len();
+    let head = if mixed {
+        format!("{} messages reached you during your last turn. Answer the permission requests among them first, each with answer_permission; \
+then handle EVERY other one, in order, and say what you did for each:", mail.len())
+    } else if asked > 0 { "Permission requests reached you during your last turn. Your whole message is their verdicts, one line for each:".into() }
+    else { format!("{} messages reached you during your last turn. Handle EVERY one of them, in order, and say what you did for each:", mail.len()) };
+    let lines = mail.iter().enumerate().map(|(k, (_, l))| format!("{}. {}", k + 1, if mixed { crate::verdict::by_tool(l) } else { l.clone() }));
+    format!("{head}\n\n{}", lines.collect::<Vec<_>>().join("\n\n"))
+}
+
+/// Her turn is over, and all that its end brings is done: she is free, and what reached her meanwhile is handed over.
 fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
-        let mail = app.inbox.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
-        if mail.is_empty() { return; }
-        let mut to: Vec<String> = vec![];
-        for (r, _) in &mail { if !r.is_empty() && !to.contains(r) { to.push(r.clone()); } }
-        let text = if mail.len() == 1 { mail[0].1.clone() } else {
-            format!("{} messages reached you during your last turn. Handle EVERY one of them, in order, and say what you did for each:\n\n{}",
-                    mail.len(), mail.iter().enumerate().map(|(k, (_, l))| format!("{}. {l}", k + 1)).collect::<Vec<_>>().join("\n\n"))
+        let mail = {
+            let mut busy = app.busy.lock().unwrap();
+            busy.remove(&(ship.id, op));
+            app.inbox.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default()
         };
+        if mail.is_empty() { return; }
+        let to = recipients(&mail);
+        let text = batch(&mail, crate::switches::on(crate::switches::ONE_CALL_VERDICT));
         app.orders.lock().unwrap().insert((ship.id, op), mail.iter().map(|m| m.1.clone()).collect());
         let _ = say(app.clone(), ship, op, &to.join(","), &text).await;
     })
 }
 
+/// Who gets the report of a turn that answers this mail (those to report to, the line): each name once.
+fn recipients(mail: &[(String, String)]) -> Vec<String> {
+    let mut to: Vec<String> = vec![];
+    for name in mail.iter().flat_map(|(r, _)| r.split(',')) { if !name.is_empty() && !to.iter().any(|t| t == name) { to.push(name.into()); } }
+    to
+}
+
+/// The escorts review, and a repository's rules may be in a skill: they keep that tool.
+fn short_tools(role: &str) -> String {
+    let list = crate::switches::SHORT_TOOLS_LIST;
+    if role.starts_with("escort") { format!("{list},Skill") } else { list.into() }
+}
+
+/// The model and the effort (`think`) an author asked for, until the message they go with is handed over.
+pub struct Wanted { pub from: String, pub model: Option<String>, pub think: Option<String>, pub with: Source }
+
+/// What asked for them: an order of the board, which says itself when it ends; a message; or an order of hers that climbed
+/// and goes on (ladder.rs), which is no new one.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Source { Board, Message, Climb(i64) }
+
+/// The effort Claude Code picks itself when nobody chose one.
+const AUTO: &str = "auto";
+
+/// A line that Claude Code answers itself. `behind`: a message was sent after the /compact, and she has not answered it yet.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Own { Switch, Compaction { behind: bool } }
+
+/// Who wrote the message at hand.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Authors { Admiral, Both, Ships }
+
+fn authors(reply_to: &str) -> Authors {
+    match reply_to.split(',').filter(|f| *f == "Admiral").count() {
+        0 => Authors::Ships,
+        _ if reply_to == "Admiral" => Authors::Admiral,
+        _ => Authors::Both,
+    }
+}
+
+/// The model, or the effort, for her next message: the one asked with it; else that of the work she is on (`work`), so
+/// that neither a question nor a compaction in the middle of an order changes it; else her own. The Admiral's own words
+/// are never read on less than her own, and on nothing else when they come alone.
+fn next_level(asked: Option<String>, work: Vec<String>, authors: Authors, own: &str) -> String {
+    let work = if authors == Authors::Admiral { None } else { strongest(work) };
+    let asked_here = asked.is_some();
+    let level = asked.or(work).unwrap_or_else(|| own.into());
+    if authors == Authors::Ships || authors == Authors::Admiral && asked_here { level } else { at_least(level, own) }
+}
+
+/// The orders she has open on the board.
+pub fn open_orders<'a>(tasks: &'a [Value], ship: &Ship) -> Vec<&'a Value> {
+    tasks.iter().filter(|t| t["status"] == "open" && t["assignee"].as_str().is_some_and(|a| a.trim_start_matches('@').eq_ignore_ascii_case(&ship.name))).collect()
+}
+
+/// Of a model or of an effort; one is never compared with the other. AUTO stands with high, the API's own default.
+fn rank(level: &str) -> Option<usize> {
+    let level = if level == AUTO { "high" } else { level };
+    crate::models::rank(level).or_else(|| crate::models::THINKS.iter().position(|t| *t == level))
+}
+
+pub fn strongest(levels: Vec<String>) -> Option<String> { levels.into_iter().max_by_key(|m| rank(m)) }
+
+/// What an order off the board asked for lasts until the next order (`renewed`; `asked`: what that one asks for off the
+/// board), or until the Admiral speaks.
+fn lasting(given: &mut Option<String>, asked: Vec<String>, renewed: bool, from: Authors) {
+    if renewed || from != Authors::Ships { *given = strongest(asked); }
+}
+
+/// A step review, a permission request or the reminder of one, wherever it stands in the message: she judges another's work.
+fn judges(text: &str) -> bool {
+    let head = crate::fleet::PERMISSION_HEAD;
+    let opens = |l: &str, what: &str| l.starts_with(what) || l.starts_with('[') && l.split_once("] ").is_some_and(|(_, r)| r.starts_with(what))
+        || l.split_once(". [").and_then(|(_, r)| r.split_once("] ")).is_some_and(|(_, r)| r.starts_with(what));
+    text.lines().any(|l| opens(l, "STEP REVIEW of @") || opens(l, crate::verdict::AGAIN) || opens(l, head) && text.contains(crate::fleet::PERMISSION_TAIL))
+}
+
+/// Her own model (or effort), unless this one is at least as strong: what a light order runs on must not judge.
+pub fn at_least(target: String, own: &str) -> String {
+    match (rank(&target), rank(own)) {
+        (Some(t), Some(o)) if t >= o => target,
+        _ => own.into(),
+    }
+}
+
+/// Frees her again if the line never reaches her: no turn of hers would end to do it.
+struct Claim<'a>(&'a App, (i64, i64), bool);
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) { if self.2 { self.0.busy.lock().unwrap().remove(&self.1); } }
+}
+
 async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> anyhow::Result<()> {
     let key = (ship.id, op);
-    app.busy.lock().unwrap().insert(key);
-    // The model for this order: the effort its author gave, else her own; a report changes nothing.
-    let wanted = app.wanted.lock().unwrap().remove(&key);
+    // The Admiral breaking in.
+    let mid_turn = !app.busy.lock().unwrap().insert(key);
+    let mut claim = Claim(&app, key, !mid_turn);
+    app.meters.lock().unwrap().entry(key).or_default().began = Some(std::time::Instant::now());
     let current = app.models.lock().unwrap().get(&key).cloned();
-    let target = match (wanted, &current) {
-        (Some(m), _) => m,
-        (None, Some(c)) if text.contains("] Report:") => c.clone(),
-        _ => ship.model.clone(),
+    // `ship` may come from a process started on another model: her own is in the database.
+    let (own, mut work, mut thinking, open) = {
+        let db = app.db.lock().await;
+        let me = db.ship(ship.id)?.unwrap_or_else(|| ship.clone());
+        let tasks = db.tasks(op)?;
+        let open = open_orders(&tasks, &me);
+        // Without an effort, her own model.
+        let models: Vec<String> = open.iter().map(|t| crate::ladder::model_for(&app, &me, op, t)).collect();
+        (me.model, models, open.iter().map(|t| crate::models::think_of(t)).collect::<Vec<_>>(), open.iter().filter_map(|t| t["id"].as_i64()).collect::<Vec<_>>())
     };
-    // The effort: the order's, else the one she set herself; nothing asked leaves it where it is.
-    // A report keeps the effort for the next real order: it must not use it up.
-    let think = if text.contains("] Report:") { None } else { app.wanted_think.lock().unwrap().remove(&key) };
-    let cur_think = app.thinks.lock().unwrap().get(&key).cloned();
+    // A wake-up to decide is nobody's words, whoever her report goes to.
+    let from = if crate::decisions::bare(text).is_some() { Authors::Ships } else { authors(reply_to) };
+    // What the authors of this message asked for; what another asked waits for the message it goes with.
+    let asked: Vec<Wanted> = {
+        let mut all = app.wanted.lock().unwrap();
+        let (here, later): (Vec<Wanted>, Vec<Wanted>) = all.remove(&key).unwrap_or_default().into_iter().partition(|w| reply_to.split(',').any(|f| f == w.from));
+        if !later.is_empty() { all.insert(key, later); }
+        // An order that climbed and was closed, or given to another, before this message.
+        here.into_iter().filter(|w| !matches!(w.with, Source::Climb(id) if !open.contains(&id))).collect()
+    };
+    // set_effort's, which goes before what her open orders ask until the next order that asks for one.
+    let (own_think, just_set) = {
+        let mut set = app.set_efforts.lock().unwrap();
+        if let Some(s) = set.get_mut(&key).filter(|_| asked.iter().any(|w| w.think.is_some())) { s.1 = false; }
+        set.get(&key).cloned().unwrap_or((AUTO.into(), false))
+    };
+    {
+        let mut all = app.given.lock().unwrap();
+        let (model, think) = all.entry(key).or_default();
+        // An order not on the board has no end of its own.
+        let off = |level: fn(&Wanted) -> Option<String>| asked.iter().filter(|w| w.with == Source::Message).filter_map(level).collect::<Vec<_>>();
+        lasting(model, off(|w| w.model.clone()), asked.iter().any(|w| w.model.is_some() && !matches!(w.with, Source::Climb(_))), from);
+        lasting(think, off(|w| w.think.clone()), asked.iter().any(|w| w.with == Source::Board || w.think.is_some()), from);
+        // A light message is over with its turn.
+        let kept = |given: &Option<String>, own: &str| given.clone().filter(|m| at_least(m.clone(), own) == *m);
+        work.extend(kept(model, &own));
+        thinking.extend(kept(think, &own_think).map(Some));
+    }
+    // Compacted in the turn at hand: its end still has to know.
+    if !mid_turn { app.compacted.lock().unwrap().remove(&key); }
+    let current_think = app.thinks.lock().unwrap().get(&key).cloned().unwrap_or(AUTO.into());
     let existing = app.procs.lock().await.get(&key).cloned();
+    // Neither does it decide in the Admiral's place.
+    let judging = judges(text) || text.contains(crate::decisions::HEAD);
+    let level = |asked: Vec<String>, work: Vec<String>, own: &str| {
+        let l = next_level(strongest(asked), work, from, own);
+        if judging { at_least(l, own) } else { l }
+    };
+    let target = level(asked.iter().filter_map(|w| w.model.clone()).collect(), work, &own);
+    let thinking = if just_set { vec![] } else { thinking.into_iter().map(|t| t.unwrap_or(own_think.clone())).collect() };
+    let think = level(asked.iter().filter_map(|w| w.think.clone()).collect(), thinking, &own_think);
     let tx = match existing {
+        // His words must reach her now, not behind lines that wait for the end of the turn: her next message switches.
+        Some(tx) if !tx.is_closed() && mid_turn => tx,
         Some(tx) if !tx.is_closed() => {
-            // Claude Code answers /model and /effort with a turn of its own, which is not hers: see `switching`.
+            // Claude Code answers /model and /effort with a turn of its own, which is not hers.
             let switch = |cmd: String| {
-                *app.switching.lock().unwrap().entry(key).or_default() += 1;
+                app.own_answers.lock().unwrap().entry(key).or_default().push_back(Own::Switch);
                 json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": cmd}]}}).to_string()
             };
             if current.as_deref() != Some(target.as_str()) {
                 tx.send(switch(format!("/model {target}"))).await?;
                 app.set_model(key, &target);
             }
-            if let Some(t) = think.filter(|t| cur_think.as_deref() != Some(t.as_str())) {
-                tx.send(switch(format!("/effort {t}"))).await?;
-                app.set_think(key, &t);
+            if think != current_think {
+                tx.send(switch(format!("/effort {think}"))).await?;
+                app.set_think(key, &think);
             }
             tx
         }
         _ => {
-            if let Some(t) = think.or(cur_think) { app.set_think(key, &t); }
+            if think != current_think { app.set_think(key, &think); }
             spawn(app.clone(), Ship { model: target, ..ship.clone() }, op).await?
         }
     };
+    if crate::switches::on(crate::switches::ONE_CALL_VERDICT) {
+        // Added: the Admiral may break into the turn in which she judges others.
+        app.to_judge.lock().unwrap().entry(key).or_default().extend(crate::verdict::requests(text));
+    }
+    // A report answers her own order and may come often: it stays bare.
+    let news = if reply_to.is_empty() && !judging { String::new() } else {
+        crate::elsewhere::news(&app, &ship, op, from != Authors::Ships).await.unwrap_or_default()
+    };
     let line = json!({"type": "user", "message": {"role": "user",
-        "content": [{"type": "text", "text": text}]}});
+        "content": [{"type": "text", "text": format!("{news}{text}")}]}});
+    // Counted before it is sent: a compaction asked from now on stands behind it.
+    let ahead = behind_compactions(&app, key, true);
     tx.send(line.to_string()).await?;
-    app.reply_to.lock().unwrap().insert((ship.id, op), reply_to.to_string());
+    claim.2 = false;
+    let woken = crate::decisions::in_text(text);
+    if !woken.is_empty() { app.unread.lock().unwrap().entry(key).or_default().extend(woken.into_iter().map(|id| (id, ahead))); }
+    // A report, a permission request or the note of a grant gets no report back, but it does not relieve her of the one
+    // she owes: work still running in a shell ends in a later turn of hers.
+    if reply_to.is_empty() { app.unreported.lock().unwrap().insert(key); }
+    else {
+        app.unreported.lock().unwrap().remove(&key);
+        app.reply_to.lock().unwrap().insert(key, reply_to.to_string());
+    }
     app.turn.lock().unwrap().insert((ship.id, op), Default::default());
     app.state(ship.id, op, "thinking", "");
     Ok(())
@@ -216,15 +451,24 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
               "--model", &ship.model, "--permission-mode", &ship.permission_mode,
               // Only the fleet hub: the Admiral's other MCP servers would add their tool schemas
               // to every turn of every ship.
-              "--mcp-config", &mcp, "--strict-mcp-config", "--allowedTools", "mcp__admiralty__*",
+              "--mcp-config", &mcp, "--strict-mcp-config",
               "--permission-prompt-tool", "mcp__admiralty__approve",
               "--append-system-prompt", &prompt]);
-    if let Some(t) = app.thinks.lock().unwrap().get(&(ship.id, op)) { cmd.args(["--effort", t]); }
+    // Not --disable-slash-commands, which saves more but refuses /compact, /model and /effort (tried on 2.1.356).
+    if crate::switches::on(crate::switches::SHORT_TOOLS) { cmd.args(["--tools", &short_tools(&ship.role)]); }
+    // Not --add-dir (nor an Edit rule) for the fleet's other worktrees: with either, Claude Code runs rm there without
+    // asking (tried on 2.1.356). fleet::approve grants her edits in them instead.
+    cmd.args(["--allowedTools", "mcp__admiralty__*"]);
+    if let Some(t) = app.thinks.lock().unwrap().get(&(ship.id, op)).filter(|t| *t != AUTO) { cmd.args(["--effort", t]); }
     if let Some(sid) = &resume { cmd.args(["--resume", sid]); }
+    else { app.told.lock().unwrap().insert((ship.id, op), crate::elsewhere::Told::nothing()); }
     // Inherited by everything she starts: shells that outlive her turn are found by it.
     cmd.env(crate::shells::MARK, crate::shells::mark(ship.id, op));
     // Passed on to her hub process, which proves with it that the call comes from a ship of this daemon.
     cmd.env(crate::guard::HUB_ENV, &app.hub_key);
+    cmd.env(crate::night_watch::FLAGSHIP_ENV, if operation.flagship == ship.id { "1" } else { "0" });
+    if let Some(life) = cache(operation.flagship == ship.id).0 { cmd.env("CLAUDE_CODE_PROMPT_CACHE_TTL", life); }
+    if crate::switches::on(crate::switches::SMALL_OUTPUT) { cmd.env("BASH_MAX_OUTPUT_LENGTH", crate::switches::SMALL_OUTPUT_CHARS); }
     cmd.current_dir(&dir)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let mut child = cmd.spawn()?;
@@ -242,21 +486,37 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     });
 
     let reader_app = app.clone();
+    let resumed = resume.is_some();
     tokio::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(l)) = lines.next_line().await {
-            if let Ok(v) = serde_json::from_str::<Value>(&l) { handle(&reader_app, &ship, op, &v).await; }
+            if let Ok(v) = serde_json::from_str::<Value>(&l) {
+                if v["type"] == "result" { reader_app.record(ship.id, op, "turn", resumed, &v).await; }
+                handle(&reader_app, &ship, op, &v).await;
+            }
         }
         let _ = child.wait().await;
         reader_app.procs.lock().await.remove(&(ship.id, op));
-        reader_app.busy.lock().unwrap().remove(&(ship.id, op));
+        reader_app.own_answers.lock().unwrap().remove(&(ship.id, op));
+        // What she had not read is not read by the process that follows her.
+        let unread = reader_app.unread.lock().unwrap().remove(&(ship.id, op));
         // Gone mid-turn: a pause repeats her orders when she wakes (the waiting ones are among them); otherwise
         // what waited is handed to a fresh process now.
-        if reader_app.paused_at().is_some() { reader_app.inbox.lock().unwrap().remove(&(ship.id, op)); }
-        else { flush(reader_app.clone(), ship.clone(), op).await; }
+        if reader_app.paused_at().is_some() {
+            reader_app.busy.lock().unwrap().remove(&(ship.id, op));
+            reader_app.inbox.lock().unwrap().remove(&(ship.id, op));
+        } else {
+            // A wake-up lost with her process is sent again, once.
+            let ids: Vec<i64> = unread.iter().flatten().map(|w| w.0).collect();
+            // Its line would stay in her orders until a turn's result, and count as delivered. Her other orders stay.
+            if let Some(v) = reader_app.orders.lock().unwrap().get_mut(&(ship.id, op)) { v.retain(|l| !crate::decisions::woken(l).is_some_and(|id| ids.contains(&id))); }
+            for id in ids { reader_app.lost.lock().unwrap().entry(id).or_insert(true); }
+            flush(reader_app.clone(), ship.clone(), op).await;
+        }
         reader_app.pids.lock().unwrap().remove(&(ship.id, op));
         reader_app.set_followed((ship.id, op), vec![]);
         reader_app.state(ship.id, op, "docked", "");
+        reader_app.attention_changed(); // her permission requests went with her
     });
     Ok(tx)
 }
@@ -272,13 +532,24 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 let _ = app.db.lock().await.set_session(ship.id, op, sid);
             }
             // A turn begins, also one she starts herself when a shell ends.
-            let idle = app.states.lock().unwrap().get(&(ship.id, op)).is_some_and(|s| s.0 == "standby");
+            let idle = app.states.lock().unwrap().get(&(ship.id, op)).is_some_and(|s| s.0 == "standby" || s.0 == "error");
             if idle { app.state(ship.id, op, "thinking", ""); }
             app.busy.lock().unwrap().insert((ship.id, op));
+            app.meters.lock().unwrap().entry((ship.id, op)).or_default().began = Some(std::time::Instant::now());
+        }
+        Some("system") if v["subtype"] == "compact_boundary" => {
+            let meta = &v["compact_metadata"];
+            // Claude Code's own, in the middle of a turn.
+            if meta["trigger"] == "auto" {
+                app.compacted.lock().unwrap().insert((ship.id, op));
+                app.told.lock().unwrap().entry((ship.id, op)).or_default().compacted();
+            }
+            compaction_done(app, ship, op, meta).await;
         }
         // The answer to a /model line is Claude Code's, not hers.
         Some("assistant") if v["message"]["model"] == "<synthetic>" => {}
         Some("assistant") => {
+            if v["parent_tool_use_id"].is_null() { crate::decisions::read(app, ship.id, op).await; }
             // Context size of this turn: what the model read (fresh, cached, newly cached).
             let u = &v["message"]["usage"];
             let ctx = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
@@ -288,13 +559,21 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 let e = m.entry((ship.id, op)).or_insert((ctx, ctx));
                 e.1 = ctx;
             }
+            if v["parent_tool_use_id"].is_null() {
+                let first = app.meters.lock().unwrap().entry((ship.id, op)).or_default().call(v["message"]["id"].as_str().unwrap_or(""), ctx,
+                    u["cache_creation_input_tokens"].as_u64().unwrap_or(0), v["message"]["model"].as_str().unwrap_or(""));
+                let row = if first { app.compaction_rows.lock().unwrap().remove(&(ship.id, op)) } else { None };
+                if let Some(id) = row { let _ = app.db.lock().await.compacted_to(id, ctx as i64); }
+            }
             for c in v["message"]["content"].as_array().into_iter().flatten() {
                 match c["type"].as_str() {
                     Some("text") => {
                         let t = c["text"].as_str().unwrap_or("").trim();
                         if !t.is_empty() {
-                            app.post(op, &ship.id.to_string(), "text", t).await;
-                            *app.last_text.lock().unwrap() = (ship.id, t.chars().take(160).collect());
+                            let may_notify = app.post(op, &ship.id.to_string(), "text", t).await;
+                            // Not a subagent's words, which carry the call that started it.
+                            if v["parent_tool_use_id"].is_null() { crate::fleet::text_verdicts(app, ship, op, t).await; }
+                            *app.last_text.lock().unwrap() = (ship.id, t.chars().take(160).collect(), may_notify);
                             app.turn.lock().unwrap().entry((ship.id, op)).or_default().0 = t.to_string();
                         }
                     }
@@ -308,46 +587,75 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 }
             }
         }
-        Some("result") if {
-            let mut sw = app.switching.lock().unwrap();
-            match sw.get_mut(&(ship.id, op)) { Some(n) if *n > 1 => { *n -= 1; true } Some(_) => { sw.remove(&(ship.id, op)); true } None => false }
-        } => {}
+        Some("result") if v["num_turns"].as_u64().unwrap_or(0) == 0 && own_answer(app, (ship.id, op)).is_some_and(|own| {
+            // A compaction with a message sent behind it: she is at work on that one. A switch always has one.
+            let at_work = own != Own::Compaction { behind: false };
+            // Else her turn ends here, without words of hers: those written meanwhile (a subagent's) are nobody's report.
+            if !at_work { app.turn.lock().unwrap().remove(&(ship.id, op)); }
+            at_work
+        }) => {
+            if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
+        }
         Some("result") => {
+            // What belongs to this turn is taken before anything that takes time. She counts as busy until flush: a message
+            // that arrives meanwhile waits for it, instead of having its own marks used up here.
             app.orders.lock().unwrap().remove(&(ship.id, op));
-            app.busy.lock().unwrap().remove(&(ship.id, op));
+            let quiet = app.unreported.lock().unwrap().remove(&(ship.id, op));
+            let froms = if quiet { String::new() } else { app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default() };
+            let (text, sent, climbs) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
+            // What was sent before this end may have been answered in this turn (the Admiral breaking in).
+            behind_compactions(app, (ship.id, op), false);
+            let judged = app.to_judge.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
             app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));
-            // Her turn is over, but she still awaits an answer.
-            if app.asked.lock().unwrap().contains(&(ship.id, op)) { app.state(ship.id, op, "waiting", "question to the Admiral"); }
-            else { app.state(ship.id, op, "standby", ""); }
-            auto_compact(app, ship, op).await;
+            let asked = app.asked.lock().unwrap().contains(&(ship.id, op));
+            let (state, detail) = after_turn(asked, v);
+            app.state(ship.id, op, state, &detail);
+            // Not after a broken turn: the compaction's own turn would hide the damage.
+            if v["is_error"] != true { auto_compact(app, ship, op).await; }
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
             // A ship ordered by another ship reports back on her own: her last words of the
-            // turn go to whoever gave the order, unless she already wrote to her.
-            let froms = app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
-            let (text, sent) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
+            // turn go to whoever gave the order, unless she already wrote to her or the order goes on (ladder.rs).
             // Several senders when she answered a batch: each ship among them gets the report.
-            for from in froms.split(',').filter(|f| !f.is_empty()) {
+            for from in froms.split(',').filter(|f| !f.is_empty() && !climbs.values().any(|a| a == f)) {
             if from != "Admiral" && !text.is_empty() && !sent.contains(from) {
                 let to = app.db.lock().await.ships().ok().and_then(|v| v.into_iter().find(|x| x.name == from));
                 if let Some(to) = to {
-                    let report: String = text.chars().take(if ship.role.starts_with("escort") { 4000 } else { 1500 }).collect();
                     if app.allow_chatter(op).await {
-                        let _ = crate::deliver(app.clone(), to, op, &ship.name, &format!("Report: {report}")).await;
+                        let _ = crate::deliver(app.clone(), to, op, &ship.name, &format!("Report: {text}")).await;
                     }
                 }
             }
             }
             let last = app.last_text.lock().unwrap().clone();
-            if ship.role == "flagship" && last.0 == ship.id { crate::notify(&ship.name, &last.1); }
+            if ship.role == "flagship" && last.0 == ship.id && last.2 { crate::notify(&ship.name, &last.1); }
             if v["is_error"] == true {
                 let e = v["result"].as_str().unwrap_or("error");
-                app.post(op, "system", "text", &format!("{} reports damage: {e}", ship.name)).await;
-                crate::notify(&format!("{} damaged", ship.name), e);
+                let may_notify = app.post(op, "system", "text", &format!("{} reports damage: {e}", ship.name)).await;
+                if may_notify { crate::notify(&format!("{} damaged", ship.name), e); }
+            }
+            if let Some(again) = crate::fleet::unanswered(app, ship, op, &judged).await {
+                // First in her mail; asked again once only.
+                app.inbox.lock().unwrap().entry((ship.id, op)).or_default().insert(0, (String::new(), again));
             }
             flush(app.clone(), ship.clone(), op).await;
         }
         _ => {}
     }
+}
+
+/// Notes whether a message stands behind the compactions still to be answered; how many lines Claude Code has yet to answer.
+fn behind_compactions(app: &App, key: (i64, i64), sent: bool) -> usize {
+    let mut own = app.own_answers.lock().unwrap();
+    let Some(lines) = own.get_mut(&key) else { return 0 };
+    for l in lines.iter_mut() { if let Own::Compaction { behind } = l { *behind = sent; } }
+    lines.len()
+}
+
+/// Takes the oldest line still to be answered by Claude Code itself.
+fn own_answer(app: &App, key: (i64, i64)) -> Option<Own> {
+    let own = app.own_answers.lock().unwrap().get_mut(&key)?.pop_front()?;
+    for (_, ahead) in app.unread.lock().unwrap().get_mut(&key).into_iter().flatten() { *ahead = ahead.saturating_sub(1); }
+    Some(own)
 }
 
 /// One human line for a tool call.
@@ -369,27 +677,152 @@ pub fn activity(tool: &str, i: &Value) -> String {
     }
 }
 
+/// A ship's state once her turn is over, with its detail. `asked`: she still awaits the Admiral's answer.
+fn after_turn(asked: bool, result: &Value) -> (&'static str, String) {
+    if asked { return ("waiting", "question to the Admiral".into()); }
+    // Her turn broke off (a limit, a lost connection): damaged until her next one.
+    if result["is_error"] == true { return ("error", result["result"].as_str().unwrap_or("error").chars().take(160).collect()); }
+    ("standby", String::new())
+}
+
+#[test]
+fn a_broken_turn_leaves_a_ship_damaged() {
+    let broken = json!({"is_error": true, "result": "usage limit"});
+    assert_eq!(after_turn(false, &broken), ("error", "usage limit".into()));
+    assert_eq!(after_turn(false, &json!({"is_error": true})), ("error", "error".into()));
+    assert_eq!(after_turn(true, &broken).0, "waiting");
+    assert_eq!(after_turn(false, &json!({"is_error": false, "result": "done"})), ("standby", String::new()));
+}
+
 /// Once a ship's conversation has grown well beyond her starting context, compact it between two
 /// turns: every later turn then re-reads a summary instead of the whole history. Invisible in the chat
 /// apart from one quiet line; the threshold is ADMIRALTY_COMPACT_TOKENS (growth, default 40000).
+/// With ADMIRALTY_COMPACT_ON_ORDER_END, a ship who has an open order goes on up to a hard cap, and is compacted when it
+/// is marked done, from a smaller growth on; one without any order on the board keeps the usual threshold.
+/// ADMIRALTY_COMPACT_BY_DEBT and ADMIRALTY_COMPACT_AT_EXPIRY: see compaction.rs.
 async fn auto_compact(app: &Arc<App>, ship: &Ship, op: i64) {
-    let limit: u64 = std::env::var("ADMIRALTY_COMPACT_TOKENS").ok().and_then(|v| v.parse().ok()).unwrap_or(40_000);
+    use crate::{compaction::{self, When}, switches};
+    let key = (ship.id, op);
+    let tokens = |k: &str, default: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
+    let mut limit = tokens("ADMIRALTY_COMPACT_TOKENS", 40_000);
+    let ended = app.order_ended.lock().unwrap().remove(&(ship.id, op));
+    let (by_debt, mut at_expiry) = (switches::on(switches::COMPACT_BY_DEBT), switches::on(switches::COMPACT_AT_EXPIRY));
+    let at_work = (by_debt || at_expiry || switches::on(switches::COMPACT_ON_ORDER_END))
+        && !open_orders(&app.db.lock().await.tasks(op).unwrap_or_default(), ship).is_empty();
+    if switches::on(switches::COMPACT_ON_ORDER_END) {
+        // Ended first: with another order waiting, this is still the moment between the two.
+        if ended { limit = tokens("ADMIRALTY_COMPACT_MIN", 20_000); }
+        else if at_work { limit = tokens("ADMIRALTY_COMPACT_CAP", 100_000).max(limit); }
+    }
     let grown = {
         let m = app.context.lock().unwrap();
         m.get(&(ship.id, op)).map(|(base, last)| last.saturating_sub(*base)).unwrap_or(0)
     };
-    if grown < limit { return; }
+    if !by_debt && !at_expiry {
+        if grown >= limit { compact_now(app, ship, op, grown, "threshold").await; }
+        return;
+    }
+    let Some(o) = app.db.lock().await.operation(op).ok().flatten().filter(|o| o.status != "done") else { return };
+    let (_, life) = cache(o.flagship == ship.id);
+    // A flagship on the one-hour cache is compacted as without this switch.
+    at_expiry &= !(o.flagship == ship.id && life == compaction::Cache::Hour);
+    let waited_for = at_work || app.inbox.lock().unwrap().contains_key(&key);
+    let (reading, began) = reading(app, ship, op, life);
+    let when = if by_debt {
+        let factor = std::env::var("ADMIRALTY_COMPACT_BUSY_FACTOR").ok().and_then(|v| v.parse().ok()).unwrap_or(2.0);
+        compaction::decide(reading, waited_for, factor, at_expiry)
+    } else if grown < limit { When::No } else if at_expiry && !waited_for { When::Later } else { When::Now("threshold") };
+    match when {
+        When::No => {}
+        When::Now(why) => compact_now(app, ship, op, if by_debt { reading.growth } else { grown }, why).await,
+        When::Later => {
+            let (app, ship) = (app.clone(), ship.clone());
+            // Seconds, for the tests; else 80 % of the cache's life.
+            let wait = std::env::var("ADMIRALTY_COMPACT_EXPIRY_S").ok().and_then(|v| v.parse().ok()).map_or(life.life().mul_f64(0.8), std::time::Duration::from_secs_f64);
+            tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
+                compact_idle(&app, &ship, op, began, life).await;
+            });
+        }
+    }
+}
+
+/// Her cache is about to expire: compacted if no turn began since, she is still there, and it is worth her next message.
+async fn compact_idle(app: &Arc<App>, ship: &Ship, op: i64, began: Option<std::time::Instant>, life: crate::compaction::Cache) {
+    let key = (ship.id, op);
+    let (now, last) = reading(app, ship, op, life);
+    if last != began || !crate::compaction::pays_at_expiry(now, &model_of(app, ship, op), life) || app.paused_at().is_some() { return; }
+    if !app.procs.lock().await.get(&key).is_some_and(|tx| !tx.is_closed()) { return; }
+    if !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.status != "done") { return; }
+    // Claimed, so that a message arriving while /compact is on its way does not begin a turn in front of it.
+    if !app.busy.lock().unwrap().insert(key) { return; }
+    compact_now(app, ship, op, now.growth, "expiry").await;
+    // As at the end of a turn: what arrived meanwhile goes behind the /compact, and she is free, also if it failed.
+    flush(app.clone(), ship.clone(), op).await;
+}
+
+async fn compact_now(app: &Arc<App>, ship: &Ship, op: i64, grown: u64, why: &'static str) {
     app.context.lock().unwrap().remove(&(ship.id, op));
     app.post(op, "system", "text", &format!("🗜 @{}'s context compacted ({}k tokens of history summarised).", ship.name, grown / 1000)).await;
-    let _ = command(app.clone(), ship.clone(), op, "/compact").await;
+    let _ = compact(app, ship, op, why).await;
+}
+
+/// /compact; `why` is written down with it.
+pub async fn compact(app: &Arc<App>, ship: &Ship, op: i64, why: &'static str) -> anyhow::Result<()> {
+    let life = cache(app.db.lock().await.operation(op)?.is_some_and(|o| o.flagship == ship.id)).1;
+    let judged = reading(app, ship, op, life).0;
+    app.compacting.lock().unwrap().insert((ship.id, op), (why, judged));
+    command(app.clone(), ship.clone(), op, "/compact").await
+}
+
+/// A compaction has ended: what it was judged by, its size and its time go to the table `compactions`.
+async fn compaction_done(app: &App, ship: &Ship, op: i64, meta: &Value) {
+    let key = (ship.id, op);
+    let life = cache(app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == ship.id)).1;
+    let ordered = if meta["trigger"] == "auto" { None } else { app.compacting.lock().unwrap().remove(&key) };
+    let (why, r) = ordered.unwrap_or_else(|| ("claude", reading(app, ship, op, life).0));
+    app.meters.lock().unwrap().entry(key).or_default().compacted(true);
+    let before = meta["pre_tokens"].as_u64().unwrap_or(r.context);
+    let row = app.db.lock().await.add_compaction(crate::now(), ship.id, op, &model_of(app, ship, op), why, before as i64,
+        meta["duration_ms"].as_i64().unwrap_or(0), r.debt, r.price);
+    match row {
+        Ok(id) => { app.compaction_rows.lock().unwrap().insert(key, id); }
+        Err(e) => eprintln!("compaction not recorded: {e}"),
+    }
+}
+
+fn model_of(app: &App, ship: &Ship, op: i64) -> String { app.models.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or(ship.model.clone()) }
+
+/// Her meter now, and when her last turn began.
+fn reading(app: &App, ship: &Ship, op: i64, life: crate::compaction::Cache) -> (crate::compaction::Reading, Option<std::time::Instant>) {
+    let m = app.meters.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
+    (m.reading(&model_of(app, ship, op), life), m.began)
+}
+
+/// How long a ship's conversation stays in the cache: what her process is told, if anything, and what it comes to.
+fn cache(flagship: bool) -> (Option<&'static str>, crate::compaction::Cache) {
+    use crate::switches::{on, CACHE_5M, CACHE_BY_ROLE};
+    let inherited = std::env::var("CLAUDE_CODE_PROMPT_CACHE_TTL").is_ok_and(|v| v == "5m");
+    // Claude Code obeys it before anything else.
+    let forced = std::env::var("FORCE_PROMPT_CACHING_5M").is_ok_and(|v| !["", "0", "false"].contains(&v.as_str()));
+    cache_life(on(CACHE_BY_ROLE), on(CACHE_5M), inherited, forced, flagship)
+}
+
+fn cache_life(by_role: bool, five: bool, inherited: bool, forced: bool, flagship: bool) -> (Option<&'static str>, crate::compaction::Cache) {
+    use crate::compaction::Cache::{FiveMinutes, Hour};
+    let told = if by_role { Some(if flagship { "1h" } else { "5m" }) } else if five { Some("5m") } else { None };
+    (told, if forced || told.map_or(inherited, |t| t == "5m") { FiveMinutes } else { Hour })
 }
 
 /// Short channel name from the first order (one cheap one-shot call).
-pub async fn name_operation(text: &str) -> Option<String> {
+pub async fn name_operation(app: &App, op: i64, text: &str) -> Option<String> {
     let prompt = format!("Give a 2-4 word kebab-case name (lowercase ascii, hyphens, no other text) for this task: {text}");
-    let out = Command::new("claude").args(["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--no-session-persistence", &prompt])
+    let out = Command::new("claude").args(["-p", "--output-format", "json", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--no-session-persistence", &prompt])
         .current_dir(std::env::temp_dir()).output().await.ok()?;
-    let s: String = String::from_utf8_lossy(&out.stdout).trim().to_lowercase()
+    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    app.record(0, op, "name", false, &v).await;
+    if v["is_error"] == true { return None; }
+    let s: String = v["result"].as_str()?.trim().to_lowercase()
         .chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
     if s.len() >= 3 { Some(s) } else { None }
 }
@@ -412,7 +845,165 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
     let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| anyhow::anyhow!("no answer"))?;
     if let Some(op) = op { *app.one_shot_costs.lock().unwrap().entry(op).or_default() += v["total_cost_usd"].as_f64().unwrap_or(0.0); }
     app.officer_tokens(crate::tokens::count(&v["usage"]));
+    app.record(0, op.unwrap_or(0), "review", false, &v).await;
     let text = v["result"].as_str().unwrap_or("").trim().to_string();
     if v["is_error"] == true || text.is_empty() { anyhow::bail!("{}", if text.is_empty() { "empty answer" } else { &text }); }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{at_least, authors, batch, breaks_in, judges, lasting, next_level, open_orders, recipients, reply_target, with_context, Authors};
+
+    #[test]
+    fn each_name_gets_the_report_once() {
+        let mail: Vec<(String, String)> = ["Nagato,Admiral", "", "Nagato", "Mutsu,Nagato"].iter().map(|r| (r.to_string(), String::new())).collect();
+        assert_eq!(recipients(&mail), ["Nagato", "Admiral", "Mutsu"]);
+    }
+
+    #[test]
+    fn the_ladder_has_a_sentence_of_the_rules_to_reword() {
+        assert!(super::RULES.contains(super::EFFORT_PICKS));
+    }
+
+    #[test]
+    fn the_model_is_that_of_the_work_she_is_on() {
+        let s = |x: &str| Some(x.to_string());
+        let v = |x: &[&str]| x.iter().map(|m| m.to_string()).collect::<Vec<_>>();
+        let (ships, both, admiral) = (Authors::Ships, Authors::Both, Authors::Admiral);
+        assert_eq!(next_level(s("haiku"), v(&["opus"]), ships, "sonnet"), "haiku");
+        assert_eq!(next_level(None, v(&["opus"]), ships, "sonnet"), "opus"); // a question, a finding, after a compaction too
+        assert_eq!(next_level(None, v(&["haiku"]), ships, "sonnet"), "haiku");
+        assert_eq!(next_level(None, v(&["haiku", "opus", "sonnet"]), ships, "sonnet"), "opus");
+        assert_eq!(next_level(None, vec![], ships, "sonnet"), "sonnet"); // the light order is over
+        assert_eq!(next_level(None, v(&["opus"]), admiral, "sonnet"), "sonnet");
+        assert_eq!(next_level(s("haiku"), vec![], admiral, "sonnet"), "haiku"); // an order he reassigned, with its effort
+        assert_eq!(next_level(s("haiku"), vec![], both, "sonnet"), "sonnet");
+        assert_eq!(next_level(s("opus"), vec![], both, "sonnet"), "opus");
+        assert_eq!([authors(""), authors("Nagato"), authors("Admiral"), authors("Nagato,Admiral")], [ships, ships, admiral, both]);
+    }
+
+    #[test]
+    fn only_her_own_open_orders_count() {
+        let ship = crate::db::Ship { id: 1, name: "Mutsu".into(), class: String::new(), role: "battleship".into(), persona: String::new(),
+            color: String::new(), model: "sonnet".into(), permission_mode: String::new() };
+        let t = |who: &str, status: &str, effort: &str| serde_json::json!({"assignee": who, "status": status, "effort": effort});
+        let tasks = [t("@mutsu", "open", "deep"), t("Mutsu", "done", "light"), t("Mutsu", "waiting", "light"), t("Atago", "open", "light"), t("Mutsu", "open", "")];
+        assert_eq!(open_orders(&tasks, &ship), [&tasks[0], &tasks[4]]);
+    }
+
+    #[test]
+    fn an_effort_follows_the_same_rule_as_a_model() {
+        let s = |x: &str| Some(x.to_string());
+        let v = |x: &[&str]| x.iter().map(|m| m.to_string()).collect::<Vec<_>>();
+        let (ships, both, admiral) = (Authors::Ships, Authors::Both, Authors::Admiral);
+        assert_eq!(next_level(s("low"), v(&["high"]), ships, "auto"), "low");
+        assert_eq!(next_level(None, v(&["low", "xhigh"]), ships, "auto"), "xhigh");
+        assert_eq!(next_level(None, vec![], ships, "auto"), "auto"); // the light order is over
+        assert_eq!(next_level(None, v(&["low"]), admiral, "medium"), "medium");
+        assert_eq!(next_level(s("low"), vec![], both, "auto"), "auto");
+        assert_eq!([at_least("low".into(), "auto"), at_least("max".into(), "auto"), at_least("low".into(), "medium")], ["auto", "max", "medium"]);
+        // Off the board: until the next order, or the Admiral.
+        let mut given = None;
+        lasting(&mut given, v(&["max"]), true, ships);
+        lasting(&mut given, vec![], false, ships);
+        assert_eq!(given.as_deref(), Some("max"));
+        lasting(&mut given, vec![], true, ships);
+        assert_eq!(given, None);
+        lasting(&mut given, v(&["high"]), true, ships);
+        lasting(&mut given, vec![], false, both);
+        assert_eq!(given, None);
+    }
+
+    #[test]
+    fn the_cache_lasts_as_long_as_the_switches_say() {
+        use super::cache_life;
+        use crate::compaction::Cache::{FiveMinutes, Hour};
+        for flagship in [true, false] {
+            assert_eq!(cache_life(false, false, false, false, flagship), (None, Hour));
+            assert_eq!(cache_life(false, false, true, false, flagship), (None, FiveMinutes)); // the daemon's own environment
+            assert_eq!(cache_life(false, true, false, false, flagship), (Some("5m"), FiveMinutes));
+        }
+        for five in [true, false] {
+            assert_eq!(cache_life(true, five, true, false, true), (Some("1h"), Hour));
+            assert_eq!(cache_life(true, five, false, false, false), (Some("5m"), FiveMinutes));
+        }
+        assert_eq!(cache_life(true, false, false, true, true), (Some("1h"), FiveMinutes));
+    }
+
+    #[test]
+    fn the_short_list_adds_no_search_tool() {
+        for role in ["destroyer", "escort-lead"] {
+            let list = super::short_tools(role);
+            assert!(["Bash", "ToolSearch", "WebFetch", "CronCreate", "CronDelete"].iter().all(|t| list.split(',').any(|x| x == *t)) && !list.contains("Grep") && !list.contains("Glob"), "{list}");
+            assert_eq!(list.contains("Skill"), role == "escort-lead");
+        }
+    }
+
+    #[test]
+    fn a_review_or_a_verdict_is_not_done_on_a_weaker_model() {
+        let (head, tail) = (crate::fleet::PERMISSION_HEAD, crate::fleet::PERMISSION_TAIL);
+        let request = format!("{head}7 from @Akagi: ▶ ls\n{tail}");
+        assert!(judges("[Musashi] STEP REVIEW of @Musashi (a..b, in /x)"));
+        assert!(judges(&format!("[Akagi] {request}")));
+        assert!(judges(&format!("(For information, no order to you:\n[Atago] ok)\n[Akagi] {request}")));
+        assert!(judges(&format!("2 messages reached you:\n\n1. [Nagato] Report: ok\n\n2. [Akagi] {request}")));
+        let again = crate::verdict::reminder(&[7], &[]);
+        assert!(judges(&again) && judges(&format!("2 messages reached you:\n\n1. {again}\n\n2. [Nagato] a light errand")));
+        assert!(!judges("[Admiral] what did the STEP REVIEW of @Musashi say?"));
+        assert!(!judges("[Admiral] Was the Permission request granted?"));
+        assert_eq!(at_least("haiku".into(), "opus"), "opus");
+        assert_eq!(at_least("sonnet".into(), "opus"), "opus");
+        assert_eq!(at_least("opus".into(), "sonnet"), "opus");
+        assert_eq!(at_least("claude-haiku-5-5".into(), "claude-sonnet-5-6"), "claude-sonnet-5-6");
+        assert_eq!(at_least("something".into(), "opus"), "opus");
+    }
+
+    #[test]
+    fn a_batch_gives_one_instruction() {
+        let request = |id: i64| (String::new(), format!("[Akagi] {}{id} from @Akagi: ls\n{} {}", crate::fleet::PERMISSION_HEAD, crate::verdict::form(id), crate::fleet::PERMISSION_TAIL));
+        let order = ("Nagato".to_string(), "[Nagato] build".to_string());
+        let alone = batch(&[request(7)], true);
+        assert!(alone.starts_with("[Akagi]") && alone.contains("GRANT 7"));
+        let requests = batch(&[request(7), request(8)], true);
+        assert!(requests.contains("GRANT 7") && requests.contains("GRANT 8") && !requests.contains("say what you did"));
+        let mixed = batch(&[request(7), order.clone()], true);
+        assert!(!mixed.contains("GRANT") && mixed.contains("answer_permission with id 7") && mixed.contains("say what you did") && judges(&mixed), "{mixed}");
+        // A report that quotes a request is none.
+        let quote = (String::new(), format!("[Atago] Report: {}7 from @Akagi was refused", crate::fleet::PERMISSION_HEAD));
+        assert!(batch(&[quote, order.clone()], true).contains("Handle EVERY one of them"));
+        // As before without requests, or without the switch.
+        assert_eq!(batch(&[order.clone(), order.clone()], true), batch(&[order.clone(), order.clone()], false));
+        assert!(batch(&[request(7), order], false).contains("Handle EVERY one of them"));
+    }
+
+    #[test]
+    fn the_admiral_breaks_in_whatever_was_said_before() {
+        let context = "(For information, no order to you:\n[Atago] ok)\n";
+        let t = with_context(context, "Admiral", "! stop");
+        assert_eq!(breaks_in("Admiral", &t), Some(format!("{context}stop").as_str()));
+        assert_eq!(breaks_in("Admiral", &with_context(context, "Admiral", "go on!")), None);
+        assert_eq!(with_context(context, "Atago", "!x"), format!("{context}!x"));
+        assert_eq!(breaks_in("Atago", "!x"), None);
+    }
+
+    #[test]
+    fn a_permission_request_is_not_reported_back() {
+        let (head, tail) = (crate::fleet::PERMISSION_HEAD, crate::fleet::PERMISSION_TAIL);
+        let context = "(For information, no order to you:\n[Atago] ok (done))\n";
+        assert_eq!(reply_target("Akagi", &format!("{head}7 from @Akagi: ▶ ls\nTool: Bash\n{tail}")), "");
+        // With the channel context in front, as a supervisor who missed messages receives it.
+        assert_eq!(reply_target("Akagi", &format!("{context}{head}7 from @Akagi: ▶ ls\n{tail}")), "");
+        // A reminder added after the request does not hide it.
+        assert_eq!(reply_target("Akagi", &format!("{head}7 from @Akagi: ▶ ls\n{tail}\n\n[Fleet reminder, not from the sender: 25 messages.]")), "");
+        // An ordinary order after a context block, with such a line further down, even right after a ")".
+        assert_eq!(reply_target("Nagato", &format!("{context}Order 9 for you: document this (briefly)\n{head}texts are clipped.")), "Nagato");
+        assert_eq!(reply_target("Akagi", "Report: done"), "");
+        assert_eq!(reply_target("Admiral", "Report: to whom?"), "Admiral");
+        // An order or a question is still answered to its sender.
+        assert_eq!(reply_target("Nagato", "Order 6 for you: study the tokens"), "Nagato");
+        assert_eq!(reply_target("Yamato", "Was the Permission request granted?"), "Yamato");
+        // So is an order that happens to have a later line starting like a request.
+        assert_eq!(reply_target("Nagato", &format!("Order 9 for you: document this.\n{head}texts are clipped at 1500 characters")), "Nagato");
+    }
 }

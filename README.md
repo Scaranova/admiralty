@@ -15,7 +15,8 @@ a web UI, and an optional desktop window.
 **Chat**
 - Operations (channels) and private direct lines with one ship.
 - `@Name` reaches a ship (autocomplete, several at once); any other message goes to the operation's flagship.
-- Markdown messages (tables, lists, code, quotes), `#operation` links, unread dots.
+- Markdown messages (tables, lists, code, quotes), `#operation` links. An unread channel has a white dot, or a red badge
+  with the number of messages that call you.
 - Messages that mention `@Admiral` are highlighted. Ships write `@Admiral` only when they speak to you or need you.
 - Works on a phone: the lists slide in from ☰, the crew becomes a strip above the chat. In a background tab, the
   title counts unread channels and a notification arrives only when you are called (a question, a permission only
@@ -29,6 +30,8 @@ a web UI, and an optional desktop window.
 - Ships talk to each other through a fleet hub (an MCP server): messages, an order board with dependencies, file
   locks, operation brief, broadcasts, questions to the Admiral, creating and reading other operations.
 - A ship ordered by another reports back automatically (one hop, no ping-pong).
+- Ships may write to each other as much as they need. Every 25 messages without a finished order or a committed step,
+  the ship that receives the last one is reminded to wrap up; at 75 you are notified. Nothing is blocked.
 - Battleships and destroyers work in their own git worktree and branch; you merge them from the UI.
 - `checkpoint`: after each committed step, an escort reviews the new diff while the author goes on.
 - `request_review`: before a ship reports her work done, her branch goes through four read-only review passes
@@ -54,6 +57,19 @@ a web UI, and an optional desktop window.
   that fits best.
 - **Messages during a turn**: what reaches a busy ship waits for the end of her turn, then comes as one message
   asking her to handle each in order (a 📥 line says so). Start an order with `!` to break into her turn instead.
+- **Aware of each other**: with your message, a ship who commands (a flagship, a battleship, the escort leader, the
+  ship of a direct line) is told what the other operations are at (ships at work, shells left running), when that
+  changed since she was last told, and she warns you before she starts something that would disturb it. A ship protects
+  a benchmark or another delicate run with `declare_run` (what it is, what disturbs it, how long); every ship then
+  knows, until `end_run` or the end of the operation, also across a restart. `/status` lists the declared runs. It is a
+  warning, not a lock.
+- **Questions that do not block**: a ship who needs a decision of yours says what she recommends and goes on with the
+  rest. Without an answer in 15 to 30 minutes (the card shows the time) she decides it herself, by your earlier orders
+  and what the operation is for, and reports what she did and how to undo it; a later answer overrides her. Dangerous
+  decisions (lost data, rewritten history, a push, secrets, money, other people…) and plans wait for you for ever, and
+  silence never grants a permission. What you write to her closes all her open questions, an answer on a card only that
+  one; the time stands still during a pause. A wake-up she had not read when Admiralty stopped is sent again at the next
+  start.
 - **Pictures in the chat**: a PNG, JPEG, GIF, WebP or AVIF a ship sends with `send_file` shows in the chat; a click
   opens it full screen (Esc or a click beside it closes, ← → go through the channel's pictures, a click on a large
   one shows it at full size). The type is read from the file's bytes; SVG and anything else stay downloads. A ship can send up to 10
@@ -68,7 +84,8 @@ a web UI, and an optional desktop window.
   assignee, effort and dependencies. Reassign an order from its card; drop it on Done to close it.
 - **A model per order, not per ship**: whoever posts an order gives an effort (`light` → Haiku, `standard` → Sonnet,
   `deep` → Opus, or the ship's own top model). The ship keeps her role and switches model for that order inside her
-  session (`/model`), so her context stays. No effort given: her own model. The card shows the model in use.
+  session (`/model`), so her context stays. What other ships write to her while the order is open is worked on that model
+  too, also after a compaction; your own messages, and orders without an effort, use her own. The card shows the model in use.
 - **Shared knowledge** per repository: ships `recall` what the fleet already learned (where things are, how to build
   and test, traps) before exploring, and `remember` new facts with the files they rest on. A fact is shown as stale
   once one of those files changed. `/knowledge [query]` lists them.
@@ -77,6 +94,11 @@ a web UI, and an optional desktop window.
 - `send_file`: ask a ship for a file and it arrives in the chat with a download button.
 
 **Permissions**
+- Ships edit files in the fleet's worktrees of the operation's repository without asking.
+- Shell commands are the ship's own decision, except those that look destructive or reach outside the work (deleting,
+  killing, `git push` or history rewriting, system installs, secrets, other machines, writing elsewhere): these are
+  asked for as below. `src/risk.rs` holds the lists. It reads the command's text, so it catches mistakes; it is not a
+  sandbox, and a script can do anything you can.
 - Claude Code permission requests appear in the chat with Allow / Always / Deny buttons.
 - In an operation, a ship asks her supervisor first (escorts and destroyers their escort leader, the others the
   flagship), who answers in your place. You can still decide first, and the request comes back to you after ten
@@ -88,9 +110,13 @@ a web UI, and an optional desktop window.
   delivered, questions still waiting). Messages sent meanwhile wait for the resume.
 - Plan usage in the side panel (5-hour window and week). Click it for gauges: tokens per minute, tokens written,
   share of the 5-hour window left, and its pace ("holds until the reset" or "empty at 16:40").
+- Operations plan, beside the plan usage: it appears when you use `/night-watch`. The flagship writes the main steps and updates
+  them; each shows its operation (click to open it) and its state, with the progress of the whole. It stays until you
+  dismiss it, and the next `/night-watch` replaces it. While it holds, only a step's report or the final report calls him: the rest stays in its channel, without badge, sound or notification. A plan that ends with a blocked step stays quiet until you write.
 - Ships see the same plan usage, so you can tell the flagship to stay under a given share.
 - Token economy: ships load only the fleet hub MCP server; each keeps one session per operation (prompt cache);
-  long histories are compacted automatically; ship-to-ship traffic is capped per order; cheap models for cheap roles.
+  long histories are compacted automatically; cheap models for cheap roles. Messages between ships are not limited: they
+  and you are told when many go by without visible progress, and `ADMIRALTY_OP_BUDGET_USD` can stop them at a cost.
 - Shells still running after a turn are tracked, including the ones a ship detached with `nohup` or `&` (Linux).
 
 ## Requirements
@@ -113,11 +139,45 @@ cargo build --release
 ./target/release/admiralty window    # a window on a running daemon
 ```
 
-To open it from other machines of your network, use `./lan.sh` (it builds, then listens on all interfaces and
+To open it from other machines of your network, use `./lan.sh` (on Debian/Ubuntu it installs missing build libraries
+with `sudo apt-get`, then builds, listens on all interfaces and
 prints the address). **There is no login**: anyone who can reach the port commands the ships, and the ships act on
 your machine with your rights. Only do this on a network you trust.
 
 Type your first order on the home page: an operation is created and the flagship takes command.
+
+## Versions
+
+The program itself shows no version number: these names stand for commits.
+
+- **1.0.0** (`c7d8764`, tag `before-1.2.0`): the chat, the fleet and its order board, reviews, permissions judged by risk.
+- **1.1.0** (`3a60295`): tokens, cost and time of every turn in the database, a stricter risk rule, fixes to permission
+  requests and step reviews, and five cost switches, off by default. Measured with the five on: the six benchmark cases
+  cost $2.97, against $3.83 for `3e5c143` (a little older than 1.0.0) and $4.04 for plain Claude Code (sums of medians of
+  three runs). It was not faster than `3e5c143` (590 s against 531 s), and most of the gain comes from the five-minute cache.
+- **1.2.0**: the isometric office at `/office/`, gauges that move continuously, ships aware of the
+  other operations, questions that no longer block, `/night-watch` with its operations plan, a fix for ships stuck after
+  `/compact`, and four more cost switches. Measured against 1.1.0 with five switches on (both on Opus 5.6, medium effort,
+  three runs per case): equal quality, and the six cases cost $2.77 against $2.94 (sums of medians). The one clear gain is
+  the long conversation, $0.891 against $1.073, and faster; the switches were chosen after seeing that case, so this is not
+  independent proof. Slightly worse: the bug fix takes about 1 s longer, the permission probe costs $0.159 against $0.136.
+  These sums do not compare with those of 1.1.0 above, which come from other runs.
+- **1.3.0** (included, not enabled: no benefit proven): 1.2.0 with flexible effort and models. An order of the board starts at most one model
+  below the one its effort allows, and climbs to it when the ship says she is stuck or a second full review still has findings.
+  In its trial of 12 runs, the feature job was finished in 0 of 3 runs with it on, against 3 of 3 with it off.
+
+1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
+
+```sh
+ADMIRALTY_LADDER=1 ./lan.sh     # or in front of ./target/release/admiralty
+```
+
+`./lan.sh` turns five cost switches on, the ones 1.2.0 is benchmarked with; `=0` turns one off (`ADMIRALTY_CACHE_5M=0 ./lan.sh`).
+Started directly, `./target/release/admiralty` has every switch off unless you set it.
+The five were measured together: no gain is proven for any single one. No run had a real pause, so
+`ADMIRALTY_COMPACT_AT_EXPIRY` and the five-minute cache are untested there. If anything looks odd, turn off
+`ADMIRALTY_COMPACT_AT_EXPIRY` first.
+Every switch is described in [docs/efficiency-switches.md](docs/efficiency-switches.md).
 
 ## Commands
 
@@ -145,6 +205,7 @@ Standing orders are markdown files (`commands/`):
 | `/recon <question>` | a side question to a read-only Haiku process; nobody is interrupted |
 | `/council <question>` | two carriers answer separately, the flagship confronts them |
 | `/debrief` | done, decided, left open; stored as the operation's brief |
+| `/night-watch [what]` | the ships work on to the end without you: they decide themselves, wait out the usage limits, report once; the plan shows in the side panel |
 
 Add your own in `~/.config/admiralty/commands/<name>.md` (or `ADMIRALTY_COMMANDS`); the same name replaces a
 built-in one. Header fields: `description`, `usage` (starts with `<` when an argument is required), `to` (flagship, a
@@ -205,6 +266,7 @@ A desktop hotkey can open the window, e.g. on Hyprland: `bind = SUPER, A, exec, 
   the daemon; `src/fleet.rs` executes them.
 - `src/context.rs` gives a ship joining an operation the situation (brief, open orders, who does what, last
   messages) instead of the whole history.
+- `src/elsewhere.rs` adds what is new in the other operations, and keeps the declared runs.
 - `src/review.rs` runs the review passes, `src/pause.rs` the pause, `src/shells.rs` finds running shells,
   `src/tokens.rs` counts tokens and `src/files.rs` handles sent files.
 - State lives in SQLite; the UI is a single `ui/index.html` served from disk.

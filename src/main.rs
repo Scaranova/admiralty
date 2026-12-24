@@ -7,20 +7,31 @@
 #![recursion_limit = "256"]
 
 mod agent;
+mod attention;
+mod chatter;
 mod commands;
+mod compaction;
 mod context;
 mod db;
+mod decisions;
+mod elsewhere;
 mod files;
+mod night_watch;
 mod fleet;
 mod guard;
 mod knowledge;
+mod ladder;
 mod models;
+mod named;
 mod proof;
 mod hub;
 mod pause;
 mod review;
+mod risk;
 mod shells;
+mod switches;
 mod tokens;
+mod verdict;
 mod window;
 
 use axum::extract::ws::{Message as WsMsg, WebSocket, WebSocketUpgrade};
@@ -32,7 +43,7 @@ use db::{Db, Ship};
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicI64;
 use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
@@ -47,33 +58,50 @@ pub struct App {
     pub states: std::sync::Mutex<HashMap<Key, (String, String)>>,
     pub worktrees: std::sync::Mutex<HashMap<Key, String>>,
     pub locks: Mutex<HashMap<String, (String, i64)>>,
-    /// Permission requests held: (answer and reason, operation, ship, tool, supervisor who answers, None = the Admiral).
-    pub pending: Mutex<HashMap<i64, (oneshot::Sender<(bool, String)>, i64, i64, String, Option<i64>)>>,
-    pub chatter: Mutex<HashMap<i64, u32>>,
+    /// Permission requests held: (answer and reason, operation, ship, tool, supervisor who answers, None = the Admiral,
+    /// the request as she was given it).
+    pub pending: Mutex<HashMap<i64, (oneshot::Sender<(bool, String)>, i64, i64, String, Option<i64>, String)>>,
+    /// Operations already told that their budget is spent, since the last order of the Admiral.
+    pub budget_warned: Mutex<HashSet<i64>>,
+    /// Ship-to-ship messages per operation since its last progress (see chatter.rs).
+    pub idle_talk: std::sync::Mutex<HashMap<i64, u32>>,
     /// Ships whose question the Admiral has not answered yet.
     pub asked: std::sync::Mutex<std::collections::HashSet<Key>>,
     /// Operations whose flagship awaits the Admiral's answer to a plan: no ship can be engaged there.
     pub held: std::sync::Mutex<std::collections::HashSet<i64>>,
     pub next_id: AtomicI64,
-    pub last_text: std::sync::Mutex<(i64, String)>,
+    pub last_text: std::sync::Mutex<(i64, String, bool)>,
     /// Who last gave each ship an order in each operation.
     pub reply_to: std::sync::Mutex<HashMap<Key, String>>,
+    /// Ships whose current turn answers a message that wants no report; `reply_to` holds again for the next one.
+    pub unreported: std::sync::Mutex<HashSet<Key>>,
     /// Ships in the middle of a turn, and what reached them meanwhile (sender, line): handed over together when
     /// the turn ends, instead of being slipped into it, where the newer message overshadowed the older one.
     pub busy: std::sync::Mutex<std::collections::HashSet<Key>>,
     pub inbox: std::sync::Mutex<HashMap<Key, Vec<(String, String)>>>,
-    /// The current turn: its last text, and the ships it already messaged.
-    pub turn: std::sync::Mutex<HashMap<Key, (String, std::collections::HashSet<String>)>>,
+    /// Questions whose wake-up is in her process, and not yet seen to be read (decisions.rs), each with the lines that
+    /// Claude Code still has to answer itself in front of it.
+    pub unread: std::sync::Mutex<HashMap<Key, Vec<(i64, usize)>>>,
+    /// Wake-ups that died with a process of hers: the question, and whether it is still to be sent again.
+    pub lost: std::sync::Mutex<HashMap<i64, bool>>,
+    /// Held while /resume hands the lines of a pause back.
+    pub resuming: tokio::sync::Mutex<()>,
+    /// The current turn: its last text, the ships it already messaged, and the orders that climbed in it with their authors,
+    /// who get no report of it.
+    pub turn: std::sync::Mutex<HashMap<Key, (String, std::collections::HashSet<String>, HashMap<i64, String>)>>,
     pub costs: std::sync::Mutex<HashMap<Key, f64>>,
     /// Spent by the one-shot officers of each operation (reviews, recon, council).
     pub one_shot_costs: std::sync::Mutex<HashMap<i64, f64>>,
-    /// Last commit an escort reviewed, per working ship.
-    pub reviewed: Mutex<HashMap<Key, String>>,
     pub pids: std::sync::Mutex<HashMap<Key, u32>>,
     /// Messages a one-shot officer wrote in a ship's name: the ship's own session does not know them.
     pub asides: std::sync::Mutex<std::collections::HashSet<i64>>,
     /// Per ship and operation: (context tokens at the first turn, at the last turn).
     pub context: std::sync::Mutex<HashMap<Key, (u64, u64)>>,
+    /// The same for the rules of compaction.rs, and what each compaction under way was judged by.
+    pub meters: std::sync::Mutex<HashMap<Key, compaction::Meter>>,
+    pub compacting: std::sync::Mutex<HashMap<Key, (&'static str, compaction::Reading)>>,
+    /// Each ship's last compaction in the database, until her next call shows what it left.
+    pub compaction_rows: std::sync::Mutex<HashMap<Key, i64>>,
     /// The Admiral's plan usage, as the last claude process reported it: {info, at}.
     pub usage: std::sync::Mutex<Value>,
     /// Set while the fleet is paused, and kept in the database.
@@ -85,16 +113,31 @@ pub struct App {
     pub tokens: std::sync::Mutex<tokens::Tokens>,
     /// Where the files handed to the Admiral are kept, beside the database.
     pub files: std::path::PathBuf,
-    /// The model each ship's session runs on now, the one asked for her next order, and the sessions
-    /// whose next turn is the answer to a /model line.
+    /// The model each ship's session runs on now, the one asked for her next order.
     pub models: std::sync::Mutex<HashMap<Key, String>>,
     /// The thread each ship's current turn belongs to (see `post`).
     pub threads: std::sync::Mutex<HashMap<Key, i64>>,
-    pub wanted: std::sync::Mutex<HashMap<Key, String>>,
-    pub switching: std::sync::Mutex<HashMap<Key, u32>>,
-    /// The effort (--effort) wanted for a ship's next turn, and the one her session runs at.
-    pub wanted_think: std::sync::Mutex<HashMap<Key, String>>,
+    pub wanted: std::sync::Mutex<HashMap<Key, Vec<agent::Wanted>>>,
+    /// The model and the effort of the last order she got as a message, off the board, when its author gave them.
+    pub given: std::sync::Mutex<HashMap<Key, (Option<String>, Option<String>)>>,
+    /// Lines Claude Code answers with a result of its own, not a turn of hers, in the order they were sent.
+    pub own_answers: std::sync::Mutex<HashMap<Key, std::collections::VecDeque<agent::Own>>>,
+    /// Ships whose order was marked done since their last turn ended.
+    pub order_ended: std::sync::Mutex<HashSet<Key>>,
+    /// Permission requests put to a supervisor in her current turn, for a text verdict.
+    pub to_judge: std::sync::Mutex<HashMap<Key, Vec<verdict::Asked>>>,
+    /// Compacted since her last message.
+    pub compacted: std::sync::Mutex<HashSet<Key>>,
+    /// What each ship was last told of the other operations (see elsewhere.rs).
+    pub told: std::sync::Mutex<HashMap<Key, elsewhere::Told>>,
+    /// The effort (--effort) set_effort gave a ship, true while no order has asked for another since.
+    pub set_efforts: std::sync::Mutex<HashMap<Key, (String, bool)>>,
+    /// The effort her session runs at.
     pub thinks: std::sync::Mutex<HashMap<Key, String>>,
+    /// The ladder (ladder.rs), kept in memory only. Orders (operation, order) that climbed to their ceiling, until they
+    /// are done; and how many full reviews of each had findings.
+    pub climbed: std::sync::Mutex<HashSet<(i64, i64)>>,
+    pub review_fails: std::sync::Mutex<HashMap<(i64, i64), u32>>,
     /// Required on /api/hub: only the hub processes of this daemon's ships know it.
     pub hub_key: String,
     pub home: String,
@@ -174,28 +217,44 @@ impl App {
             + self.one_shot_costs.lock().unwrap().get(&op).copied().unwrap_or(0.0)
     }
 
-    /// Ship-to-ship traffic guard: a message count per Admiral order and an optional budget.
+    /// The operation moved forward: the ships' talk is counted afresh.
+    pub fn progress(&self, op: i64) { self.idle_talk.lock().unwrap().remove(&op); }
+
+    /// Counts a ship-to-ship message; returns the reminder to add to it, if one is due.
+    async fn count_talk(&self, op: i64) -> String {
+        let n = { let mut t = self.idle_talk.lock().unwrap(); let n = t.entry(op).or_default(); *n += 1; *n };
+        if chatter::tell_admiral(n) {
+            let shown = self.post(op, "system", "text", &format!("💬 {n} messages between ships without a finished order or a committed step. They were reminded to wrap up and go on; have a look if you think they are looping.")).await;
+            if shown { notify("The fleet talks a lot", &format!("{n} messages without visible progress. Nothing is stopped.")); }
+        }
+        chatter::nudge(n).unwrap_or_default()
+    }
+
+    /// Ship-to-ship traffic guard: the optional budget of an operation. The number of messages is not limited.
     pub async fn allow_chatter(&self, op: i64) -> bool {
         let budget: f64 = std::env::var("ADMIRALTY_OP_BUDGET_USD").ok().and_then(|v| v.parse().ok()).unwrap_or(f64::MAX);
-        let n = { let mut c = self.chatter.lock().await; let n = c.entry(op).or_default(); *n += 1; *n };
-        let ok = n <= fleet::CHATTER_LIMIT && self.op_cost(op) < budget;
-        if !ok && n == fleet::CHATTER_LIMIT + 1 {
-            self.post(op, "system", "text", "⛔ Message or budget limit reached: the fleet awaits the Admiral's orders.").await;
+        let ok = self.op_cost(op) < budget;
+        if !ok && self.budget_warned.lock().await.insert(op) {
+            self.post(op, "system", "text", "⛔ Budget limit reached: the fleet awaits the Admiral's orders.").await;
         }
         ok
     }
 
-    pub async fn post(&self, op: i64, author: &str, kind: &str, body: &str) {
+    /// Posts a message. True when its desktop notification may go out: a night watch holds back what does not call the Admiral.
+    pub async fn post(&self, op: i64, author: &str, kind: &str, body: &str) -> bool {
         // Order board lines: the page's board follows.
         if author == "system" && ["📋", "✅", "▶ Order", "🔁"].iter().any(|p| body.starts_with(p)) { self.emit(json!({"kind": "tasks", "op": op})); }
         // A ship's message joins the thread of her current order; the first one of a turn the Admiral
         // started opens a thread. Questions and permission requests stay out: they wait for the Admiral.
         let ship = author.parse::<i64>().ok().filter(|_| !["question", "permission"].contains(&kind));
         let thread = ship.and_then(|s| self.threads.lock().unwrap().get(&(s, op)).copied()).unwrap_or(0);
+        let mut may_notify = true;
         if let Ok(m) = self.db.lock().await.add_message(op, author, kind, body, now(), thread) {
             if let (Some(s), 0, "text") = (ship, thread, kind) { self.threads.lock().unwrap().insert((s, op), m.id); }
+            may_notify = m.calls != Some(false);
             self.emit(json!({"kind": "message", "message": m}));
         }
+        may_notify
     }
 
     /// A line of the daemon's about something a ship did: in her thread, if she is in one.
@@ -235,7 +294,8 @@ pub fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str)
             app.post(op, "system", "text", &format!("@{caller} calls in @{} ({}) as reinforcement.", to.name, to.class.to_lowercase())).await;
         }
         // A newcomer gets the situation instead of the whole history; the others, what was said since their last message.
-        let text = context::for_delivery(&app, &to, &o, joined, &from, &text).await? + &text;
+        let mut text = agent::with_context(&context::for_delivery(&app, &to, &o, joined, &from, &text).await?, &from, &text);
+        if from != "Admiral" { text += &app.count_talk(op).await; }
         agent::send(app, to, op, &from, &text).await
     })
 }
@@ -258,7 +318,7 @@ async fn snapshot(State(app): S) -> R {
     let briefs: HashMap<String, String> = db.operations().map_err(err)?.into_iter()
         .filter_map(|o| db.brief(o.id).ok().filter(|b| !b.is_empty()).map(|b| (o.id.to_string(), b))).collect();
     Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?, "briefs": briefs,
-                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "thinks": app.thinks.lock().unwrap().iter().map(|((s, o), t)| json!({"ship": s, "op": o, "think": t})).collect::<Vec<_>>(), "models": app.models.lock().unwrap().iter().map(|((s, o), m)| json!({"ship": s, "op": o, "model": m})).collect::<Vec<_>>(), "shells": app.running(), "tokens": app.tokens_snapshot()})))
+                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "night_watch_plan": night_watch::snapshot(&db), "thinks": app.thinks.lock().unwrap().iter().map(|((s, o), t)| json!({"ship": s, "op": o, "think": t})).collect::<Vec<_>>(), "models": app.models.lock().unwrap().iter().map(|((s, o), m)| json!({"ship": s, "op": o, "model": m})).collect::<Vec<_>>(), "shells": app.running(), "tokens": app.tokens_snapshot()})))
 }
 
 /// Asks the plan usage with the cheapest possible call (Haiku, one word, no tools, no MCP).
@@ -271,6 +331,7 @@ pub async fn probe_usage(app: Arc<App>) {
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         if let Ok(v) = serde_json::from_str::<Value>(line) {
             if v["type"] == "rate_limit_event" { app.set_usage(v["rate_limit_info"].clone()); }
+            if v["type"] == "result" { app.record(0, 0, "usage", false, &v).await; }
         }
     }
 }
@@ -334,7 +395,7 @@ pub async fn new_channel(app: &Arc<App>, workdir: Option<String>, dm: Option<i64
             None => ships.iter().find(|s| Some(s.name.to_lowercase()) == wanted)
                 .or_else(|| ships.iter().find(|s| s.role == "flagship")).unwrap_or(&ships[0]).clone(),
         };
-        let given = name.filter(|n| !n.trim().is_empty());
+        let given = name.map(|n| elsewhere::name(&n)).filter(|n| !n.is_empty());
         let (kind, name) = if dm.is_some() { ("dm", flag.name.to_lowercase()) }
                            else { ("op", given.clone().unwrap_or_else(|| "new-operation".into())) };
         let id = db.create_operation(&name, kind, flag.id, &workdir)?;
@@ -346,7 +407,7 @@ pub async fn new_channel(app: &Arc<App>, workdir: Option<String>, dm: Option<i64
         app.post(id, "system", "text", &format!("{} hoists her flag: she commands the operation.", flagship.name)).await;
         let (a, text) = (app.clone(), title.to_string());
         if !named { tokio::spawn(async move {
-            if let Some(n) = agent::name_operation(&text).await {
+            if let Some(n) = agent::name_operation(&a, id, &text).await {
                 let _ = a.db.lock().await.rename_operation(id, &n);
                 a.emit(json!({"kind": "operations"}));
             }
@@ -378,24 +439,57 @@ pub async fn order_from(app: Arc<App>, op: i64, text: String, from: &str) -> Res
 pub async fn give_order(app: Arc<App>, op: i64, shown: &str, sent: &str, from: &str, to: Option<i64>)
     -> Result<(), (axum::http::StatusCode, String)> {
     if from == "Admiral" {
-        app.chatter.lock().await.remove(&op);
+        app.budget_warned.lock().await.remove(&op);
+        app.progress(op);
         app.held.lock().unwrap().remove(&op);
     }
     let author = if from == "Admiral" { "admiral".to_string() } else {
         app.db.lock().await.ships().map_err(err)?.into_iter().find(|s| s.name == from).map(|s| s.id.to_string()).unwrap_or("system".into())
     };
     if !shown.is_empty() { app.post(op, &author, "text", shown).await; }
+    let mut not_called = vec![];
+    // What the flagship is told when she gets a message only because someone named in it was not called.
+    let mut copy: Option<(i64, String)> = None;
     let targets: Vec<Ship> = {
         let db = app.db.lock().await;
         let o = db.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
         let ships = db.ships().map_err(err)?;
         let lower = shown.to_lowercase();
         // On a direct line the @ calls nobody: the line is the Admiral's and one ship's.
-        let named: Vec<Ship> = if let Some(t) = to { ships.iter().filter(|s| s.id == t).cloned().collect() } else if o.kind == "dm" { vec![] } else {
+        let only_called = switches::on(switches::NAMED_NO_START).then(|| {
+            let names: Vec<String> = ships.iter().map(|s| s.name.clone()).collect();
+            let called = named::called(shown, &names, from == "Admiral");
+            if to.is_none() && o.kind != "dm" { not_called = named::all(shown, &names).into_iter().filter(|n| !called.contains(n)).collect(); }
+            called
+        });
+        let named: Vec<Ship> = if let Some(t) = to { ships.iter().filter(|s| s.id == t).cloned().collect() } else if o.kind == "dm" { vec![] } else if let Some(c) = &only_called {
+            ships.iter().filter(|s| c.contains(&s.name.to_lowercase())).cloned().collect() } else {
             ships.iter().filter(|s| lower.contains(&format!("@{}", s.name.to_lowercase()))).cloned().collect() };
-        if named.is_empty() { vec![ships.iter().find(|s| s.id == o.flagship).unwrap().clone()] } else { named }
+        let mut targets = named;
+        let flag = ships.iter().find(|s| s.id == o.flagship).unwrap();
+        if targets.is_empty() { targets = vec![flag.clone()]; }
+        // Someone named got no order: "Have @Mutsu build it. @Atago reviews it" must not leave the build to nobody.
+        not_called.retain(|n| !targets.iter().any(|t| t.name.to_lowercase() == *n));
+        if !not_called.is_empty() && !targets.iter().any(|t| t.id == flag.id) {
+            not_called.retain(|n| flag.name.to_lowercase() != *n);
+            let list = |v: Vec<&str>| v.iter().map(|n| format!("@{n}")).collect::<Vec<_>>().join(", ");
+            let got = list(targets.iter().map(|t| t.name.as_str()).collect());
+            let rest = list(ships.iter().filter(|s| not_called.contains(&s.name.to_lowercase())).map(|s| s.name.as_str()).collect());
+            let rest = if rest.is_empty() { rest } else { format!(" Named but not called: {rest}.") };
+            copy = Some((flag.id, format!("\n\n[Also sent to {got}.{rest} You have it as flagship: see to what nobody else has, repeat nothing of theirs.]")));
+            targets.push(flag.clone());
+        }
+        targets
     };
-    for t in targets { deliver(app.clone(), t, op, from, sent).await.map_err(err)?; }
+    if !not_called.is_empty() && from == "Admiral" {
+        let names: Vec<String> = app.db.lock().await.ships().map_err(err)?.into_iter().filter(|s| not_called.contains(&s.name.to_lowercase())).map(|s| s.name).collect();
+        app.post(op, "system", "text", &format!("💤 Named, not called: {}. Begin a line with @Name to call a ship.", names.join(", "))).await;
+    }
+    for t in targets {
+        let sent = match &copy { Some((id, note)) if *id == t.id => format!("{sent}{note}"), _ => sent.to_string() };
+        let sent = if from == "Admiral" { decisions::answered(&app, &t, op, &sent).await } else { sent };
+        deliver(app.clone(), t, op, from, &sent).await.map_err(err)?;
+    }
     Ok(())
 }
 
@@ -417,6 +511,7 @@ pub async fn remove_operation(app: &App, op: i64) -> anyhow::Result<()> {
     stop_ships(app, op).await?;
     app.forget_files(op).await;
     app.db.lock().await.delete_operation(op)?;
+    ladder::forget(app, op);
     app.worktrees.lock().unwrap().retain(|k, _| k.1 != op);
     app.emit(json!({"kind": "operations"}));
     Ok(())
@@ -424,6 +519,7 @@ pub async fn remove_operation(app: &App, op: i64) -> anyhow::Result<()> {
 
 pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
     app.forget_paused(op, None).await;
+    decisions::close(app, op, None).await;
     let ships = app.db.lock().await.session_ships(op)?;
     let running: Vec<i64> = app.procs.lock().await.keys().filter(|k| k.1 == op).map(|k| k.0).collect();
     for s in ships.into_iter().chain(running) {
@@ -431,10 +527,16 @@ pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
         if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
         app.procs.lock().await.remove(&(s, op));
         app.inbox.lock().unwrap().remove(&(s, op));  // stopped on purpose: nothing waits for her
+        app.wanted.lock().unwrap().remove(&(s, op));
+        app.given.lock().unwrap().remove(&(s, op));
+        app.meters.lock().unwrap().remove(&(s, op));
+        app.told.lock().unwrap().remove(&(s, op));
         app.states.lock().unwrap().remove(&(s, op));
         app.asked.lock().unwrap().remove(&(s, op));
         app.costs.lock().unwrap().remove(&(s, op));
     }
+    app.drop_requests(op, None).await;
+    app.attention_changed();
     Ok(())
 }
 
@@ -448,7 +550,9 @@ pub async fn clear_operation(app: &App, op: i64) -> anyhow::Result<()> {
     stop_ships(app, op).await?;
     app.forget_files(op).await;
     app.db.lock().await.clear_operation(op)?;
-    app.chatter.lock().await.remove(&op);
+    ladder::forget(app, op);
+    app.budget_warned.lock().await.remove(&op);
+    app.progress(op);
     app.held.lock().unwrap().remove(&op);
     app.post(op, "system", "text", "🧹 Log cleared: the ships start this operation afresh.").await;
     app.emit(json!({"kind": "reload", "op": op}));
@@ -471,7 +575,7 @@ pub async fn compact_operation(app: &Arc<App>, op: i64) -> anyhow::Result<bool> 
     if ships.is_empty() { return Ok(false); }
     let names: Vec<String> = ships.iter().map(|s| s.name.clone()).collect();
     app.post(op, "system", "text", &format!("🗜 Compacting the context of {}.", names.join(", "))).await;
-    for s in ships { agent::command(app.clone(), s, op, "/compact").await?; }
+    for s in ships { agent::compact(app, &s, op, "asked").await?; }
     Ok(true)
 }
 
@@ -482,10 +586,18 @@ async fn recall(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
 
 pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     app.forget_paused(op, Some(ship)).await;
+    decisions::close(&app, op, Some(ship)).await;
     let pid = app.pids.lock().unwrap().remove(&(ship, op));
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
     app.inbox.lock().unwrap().remove(&(ship, op));  // stopped on purpose: nothing waits for her
+    app.wanted.lock().unwrap().remove(&(ship, op));
+    app.given.lock().unwrap().remove(&(ship, op));
+    app.drop_requests(op, Some(ship)).await;
+    // No process whose end would say it: her question outlived a pause.
+    if pid.is_none() && app.states.lock().unwrap().contains_key(&(ship, op)) { app.state(ship, op, "docked", ""); }
+    app.answered((ship, op));  // nor does she wait for the Admiral any more
+    app.told.lock().unwrap().remove(&(ship, op));  // she may not have read it
     let name = app.db.lock().await.ship(ship).map_err(err)?.map(|s| s.name).unwrap_or_default();
     app.post(op, "system", "text", &format!("⚓ {name} recalled to port by {by}.")).await;
     Ok(Json(json!({"ok": pid.is_some()})))
@@ -501,15 +613,54 @@ async fn ws(State(app): S, up: WebSocketUpgrade) -> impl IntoResponse {
     })
 }
 
-async fn serve() -> anyhow::Result<()> {
-    let home = std::env::var("ADMIRALTY_WORKDIR").unwrap_or_else(|_| std::env::var("HOME").unwrap());
-    let data = std::env::var("ADMIRALTY_DB").unwrap_or_else(|_| {
-        let d = format!("{}/.local/share/admiralty", std::env::var("HOME").unwrap());
-        let _ = std::fs::create_dir_all(&d);
-        format!("{d}/admiralty.db")
-    });
-    let ui = std::env::var("ADMIRALTY_UI").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/ui").into());
-    let db = Db::open(&data)?;
+/// The office asks for a model of the Admiral's own for every ship: none is the usual answer, not an error
+/// for the browser to report.
+async fn absent_model(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    use axum::{http::StatusCode, response::IntoResponse};
+    let path = req.uri().path();
+    let model = path.starts_with("/models/") && path.ends_with(".glb");
+    let response = next.run(req).await;
+    if model && response.status() == StatusCode::NOT_FOUND { StatusCode::NO_CONTENT.into_response() } else { response }
+}
+
+/// Only our own pages may frame ours: another site must not lay its own over the permission buttons.
+fn no_framing<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> {
+    use axum::http::{header, HeaderValue};
+    use tower_http::set_header::SetResponseHeaderLayer;
+    router
+        // Appended: a picture served with its own sandbox policy keeps it, and the browser applies both.
+        .layer(SetResponseHeaderLayer::appending(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("frame-ancestors 'self'")))
+        .layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn a_missing_model_is_empty_not_an_error() {
+        let router: Router = Router::new().layer(axum::middleware::from_fn(absent_model));
+        let status = |path: &str| router.clone().oneshot(axum::http::Request::get(path).body(axum::body::Body::empty()).unwrap());
+        assert_eq!(status("/models/yamato.glb").await.unwrap().status(), 204);
+        assert_eq!(status("/office/missing.js").await.unwrap().status(), 404);
+    }
+
+    #[tokio::test]
+    async fn framing_policy_keeps_the_handlers_own_policy() {
+        use axum::http::header::{CONTENT_SECURITY_POLICY as CSP, X_FRAME_OPTIONS};
+        let sandbox = "default-src 'none'; sandbox";
+        let router: Router = no_framing(Router::new().route("/", get(move || async move { ([(CSP, sandbox)], "picture") })));
+        let r = router.oneshot(axum::http::Request::new(axum::body::Body::empty())).await.unwrap();
+        let csp: Vec<_> = r.headers().get_all(CSP).iter().collect();
+        assert_eq!(csp, [sandbox, "frame-ancestors 'self'"]);
+        assert_eq!(r.headers()[X_FRAME_OPTIONS], "SAMEORIGIN");
+    }
+}
+
+/// The daemon's state over the database at `data`.
+fn open_app(data: &str, home: String) -> anyhow::Result<Arc<App>> {
+    let db = Db::open(data)?;
     // Requests left unanswered by an earlier run: their ships are gone, their buttons must not answer new ones.
     db.expire_permissions()?;
     let paused = db.pause()?.and_then(|b| serde_json::from_str(&b).map_err(|e| eprintln!("the saved pause cannot be read: {e}")).ok());
@@ -517,15 +668,40 @@ async fn serve() -> anyhow::Result<()> {
     let app = Arc::new(App {
         paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
-        pending: Mutex::default(), chatter: Mutex::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), busy: Default::default(), inbox: Default::default(), turn: Default::default(),
-        costs: Default::default(), one_shot_costs: Default::default(), reviewed: Mutex::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), switching: Default::default(), wanted_think: Default::default(), thinks: Default::default(), home,
+        pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), unread: Default::default(), lost: Default::default(), resuming: Default::default(), turn: Default::default(),
+        costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), climbed: Default::default(), review_fails: Default::default(), home,
     });
+    Ok(app)
+}
+
+async fn serve() -> anyhow::Result<()> {
+    // First of all: when another daemon runs, stop here, before the database it works on is touched.
+    let listener = tokio::net::TcpListener::bind(addr()).await?;
+    let home = std::env::var("ADMIRALTY_WORKDIR").unwrap_or_else(|_| std::env::var("HOME").unwrap());
+    let data = std::env::var("ADMIRALTY_DB").unwrap_or_else(|_| {
+        let d = format!("{}/.local/share/admiralty", std::env::var("HOME").unwrap());
+        let _ = std::fs::create_dir_all(&d);
+        format!("{d}/admiralty.db")
+    });
+    let ui = std::env::var("ADMIRALTY_UI").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/ui").into());
+    let app = open_app(&data, home)?;
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
+    // Questions asked before a restart still wait for him.
+    let questions = app.db.lock().await.questions()?;
+    // Who had ordered the work: her report after deciding goes there.
+    for q in questions.iter().filter(|q| !q.reply_to.is_empty()) { app.reply_to.lock().unwrap().insert((q.ship, q.op), q.reply_to.clone()); }
+    let (unread, open): (Vec<_>, Vec<_>) = questions.into_iter().partition(|q| q.sent);
+    for q in open {
+        app.asked.lock().unwrap().insert((q.ship, q.op));
+        app.state(q.ship, q.op, "waiting", "question to the Admiral");
+    }
+    tokio::spawn(decisions::watch(app.clone(), unread));
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))
         .route("/api/usage/refresh", post(refresh_usage))
+        .route("/api/attention", get(attention::attention))
         .route("/api/commands", get(command_list))
         .route("/api/operations", post(new_operation))
         .route("/api/operations/{id}/messages", get(messages).post(say))
@@ -540,6 +716,7 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations/{id}/pins", get(fleet::pins))
         .route("/api/operations/{id}/pins/{msg}", post(fleet::admiral_pin))
         .route("/api/operations/{id}/compact", post(compact))
+        .route("/api/night-watch-plan/dismiss", post(night_watch::dismiss))
         .route("/api/files/{id}", get(files::download))
         .route("/api/hub/{tool}", post(fleet::hub))
         .route("/ws", get(ws))
@@ -548,10 +725,11 @@ async fn serve() -> anyhow::Result<()> {
             .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
                 axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store")))
             .service(ServeDir::new(ui)))
-        .layer(axum::middleware::from_fn_with_state(app.clone(), guard::guard))
-        .with_state(app);
+        .layer(axum::middleware::from_fn(absent_model))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), guard::guard));
+    let router = no_framing(router).with_state(app);
     println!("Admiralty listening on {} (local: http://{})", addr(), local_addr());
-    axum::serve(tokio::net::TcpListener::bind(addr()).await?, router).await?;
+    axum::serve(listener, router).await?;
     Ok(())
 }
 

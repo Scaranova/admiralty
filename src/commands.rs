@@ -6,10 +6,11 @@ use crate::{agent, context, App};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-const BUILTIN: [(&str, &str); 6] = [
+const BUILTIN: [(&str, &str); 7] = [
     ("sortie", include_str!("../commands/sortie.md")), ("plan", include_str!("../commands/plan.md")),
     ("bug", include_str!("../commands/bug.md")), ("recon", include_str!("../commands/recon.md")),
     ("council", include_str!("../commands/council.md")), ("debrief", include_str!("../commands/debrief.md")),
+    ("night-watch", include_str!("../commands/night-watch.md")),
 ];
 
 const DIRECT: [(&str, &str, &str); 10] = [
@@ -135,10 +136,11 @@ fn help(which: &str) -> String {
 async fn status(app: &App) -> anyhow::Result<String> {
     let db = app.db.lock().await;
     let (ships, states) = (db.ships()?, app.states.lock().unwrap().clone());
+    let runs = crate::elsewhere::run_lines(&db, 0)?;
     let mut s = vec![];
     for o in db.operations()?.into_iter().filter(|o| o.status != "done") {
         let here: Vec<_> = ships.iter().filter_map(|x| states.get(&(x.id, o.id)).map(|st| (x, st))).collect();
-        if o.kind == "dm" && here.iter().all(|(_, st)| matches!(st.0.as_str(), "standby" | "docked")) && !ships.iter().any(|x| app.shells_line(x.id, o.id).is_some()) { continue; }
+        if o.kind == "dm" && here.iter().all(|(_, st)| matches!(st.0.as_str(), "standby" | "docked")) && !ships.iter().any(|x| app.shells_line(x.id, o.id).is_some()) && !runs.iter().any(|r| r.0 == o.id) { continue; }
         let open = db.tasks(o.id)?.iter().filter(|t| t["status"] != "done").count();
         s.push(format!("**{}**{}", if o.kind == "dm" { format!("Direct line {}", o.name) } else { format!("#{}", o.name) },
                        if open > 0 { format!(" · {open} open order{}", if open > 1 { "s" } else { "" }) } else { String::new() }));
@@ -148,6 +150,7 @@ async fn status(app: &App) -> anyhow::Result<String> {
             s.push(format!("- @{}: {st}{}", x.name, if detail.is_empty() { String::new() } else { format!(" · {detail}") }));
         }
         for x in &ships { if let Some(l) = app.shells_line(x.id, o.id) { s.push(format!("- @{}: {l}", x.name)); } }
+        s.extend(runs.iter().filter(|r| r.0 == o.id).map(|r| r.1.clone()));
     }
     let plan = format!("{}**Plan usage**: {}", if app.paused_at().is_some() { "⏸ **Fleet paused**: `/resume` takes up the work.\n" } else { "" }, app.usage_line());
     Ok(if s.is_empty() { format!("No operation under way.\n\n{plan}") } else { format!("{}\n\n{plan}", s.join("\n")) })
@@ -265,8 +268,13 @@ async fn order(app: Arc<App>, t: Template, args: &str, channel: Option<Operation
                 Some(if o.kind == "dm" { o.flagship } else { s.id })
             }
         };
+        // Before she can read the order, whose first act is to write the plan.
+        if t.name == "night-watch" { crate::night_watch::begin(&app, to.unwrap_or(o.flagship), id).await?; }
         crate::give_order(app.clone(), id, &typed, &sent, "Admiral", to).await.map_err(|e| anyhow::anyhow!(e.1))?;
-        if t.hold { app.held.lock().unwrap().insert(id); }
+        if t.hold {
+            app.held.lock().unwrap().insert(id);
+            app.db.lock().await.await_go(id)?;
+        }
     }
     Ok(json!({"ok": true, "id": id}))
 }
@@ -298,7 +306,7 @@ async fn recon(app: Arc<App>, o: Operation, dir: String, prompt: String) {
     show(&app, scout, o.id, "docked", "").await;
     match answer {
         Ok(a) => app.post_aside(o.id, scout.id, &a).await,
-        Err(e) => app.post(o.id, "system", "text", &format!("The recon failed: {e}")).await,
+        Err(e) => { app.post(o.id, "system", "text", &format!("The recon failed: {e}")).await; }
     }
 }
 
@@ -314,7 +322,7 @@ async fn council(app: Arc<App>, o: Operation, question: String, prompt: String) 
         show(app, s, o.id, "docked", "").await;
         match &r {
             Ok(a) => app.post_aside(o.id, s.id, a).await,
-            Err(e) => app.post(o.id, "system", "text", &format!("@{} gave no opinion: {e}", s.name)).await,
+            Err(e) => { app.post(o.id, "system", "text", &format!("@{} gave no opinion: {e}", s.name)).await; }
         }
         r.ok().map(|a| format!("## {}\n{a}", s.name))
     }});

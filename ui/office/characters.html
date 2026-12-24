@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fleet characters</title>
+<style>
+  body{margin:0;background:#c9d6df;font:13px system-ui,sans-serif;overflow:hidden}
+  canvas{display:block}
+  #bar{position:fixed;top:8px;left:8px;display:flex;flex-wrap:wrap;gap:4px;right:8px}
+  button{font:inherit;padding:4px 9px}
+  button.on{background:#1f3a5f;color:#fff}
+  .name{position:fixed;transform:translateX(-50%);font-weight:600;pointer-events:none}
+  #stats{position:fixed;left:8px;bottom:8px}
+</style>
+<script type="importmap">{"imports":{"three":"/office/vendor/three.module.js","three/addons/":"/office/vendor/addons/"}}</script>
+<div id="bar"></div>
+<div id="stats"></div>
+<script type="module">
+// Test page: all characters side by side. ?a=<activity|walk>&view=<yaw in degrees>&only=<name>
+import * as THREE from 'three';
+import { createCharacter, ACTIVITIES, DESIGNS } from './characters.js';
+
+const q = new URLSearchParams(location.search);
+const names = q.get('only') ? q.get('only').split(',') : [...Object.keys(DESIGNS), 'newcomer'];
+const yaw = (Number(q.get('view') ?? 25) * Math.PI) / 180;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#c9d6df');
+scene.add(new THREE.HemisphereLight('#ffffff', '#6b7580', 2.2));
+const sun = new THREE.DirectionalLight('#ffffff', 1.6);
+sun.position.set(3, 5, 4);
+scene.add(sun);
+const camera = new THREE.OrthographicCamera();
+
+const cast = await Promise.all(names.map(async (n, i) => {
+  const c = await createCharacter({ id: i, name: n[0].toUpperCase() + n.slice(1), role: 'destroyer', color: '#c2477a' });
+  scene.add(c.object3d);
+  const label = document.createElement('div');
+  label.className = 'name';
+  label.textContent = n;
+  document.body.append(label);
+  return { c, label };
+}));
+
+function layout() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(w, h);
+  const cols = Math.min(cast.length, w > h ? 6 : 3), rows = Math.ceil(cast.length / cols);
+  const cw = 1.5, rh = 2.7;
+  const width = Math.max(cols * cw, (rows * rh * w) / h), height = (width * h) / w;
+  Object.assign(camera, { left: -width / 2, right: width / 2, top: height / 2, bottom: -height / 2 });
+  camera.position.set(0, 4, 10);
+  camera.lookAt(0, 0, 0);
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+  cast.forEach(({ c, label }, i) => {
+    const x = ((i % cols) - (cols - 1) / 2) * cw;
+    const y = ((rows - 1) / 2 - Math.floor(i / cols)) * rh - 1.05;
+    c.object3d.position.set(x, y, 0);
+    c.object3d.rotation.y = yaw;
+    const p = new THREE.Vector3(x, y - 0.1, 0).project(camera);
+    label.style.left = `${((p.x + 1) / 2) * w}px`;
+    label.style.top = `${((1 - p.y) / 2) * h}px`;
+  });
+}
+addEventListener('resize', layout);
+layout();
+
+const bar = document.getElementById('bar');
+function show(a) {
+  for (const { c } of cast) { c.setWalking(a === 'walk'); if (a !== 'walk') c.setActivity(a); }
+  for (const b of bar.children) b.classList.toggle('on', b.textContent === a);
+}
+for (const a of [...ACTIVITIES, 'walk']) {
+  const b = document.createElement('button');
+  b.textContent = a;
+  b.onclick = () => show(a);
+  bar.append(b);
+}
+show(q.get('a') || 'idle');
+
+let last = performance.now();
+renderer.setAnimationLoop(now => {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (document.hidden) return;
+  for (const { c } of cast) c.update(dt);
+  renderer.render(scene, camera);
+  const { calls, triangles } = renderer.info.render;
+  document.getElementById('stats').textContent = `${cast.length} characters: ${calls} draw calls, ${triangles} triangles`;
+  document.title = `calls=${calls} tris=${triangles}`;
+});
+window.fleetStats = () => cast.map(({ c }, i) => {
+  let tris = 0, meshes = 0;
+  c.object3d.traverse(o => { if (o.isMesh) { meshes++; tris += o.geometry.attributes.position.count / 3; } });
+  return { name: names[i], drawCalls: meshes, triangles: tris };
+});
+</script>
+</html>

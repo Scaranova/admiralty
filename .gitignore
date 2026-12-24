@@ -3,3 +3,4 @@ target/
 *.db-*
 ui/icons/classes/
 ui/portraits/
+ui/models/
