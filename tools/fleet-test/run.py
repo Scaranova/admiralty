@@ -489,6 +489,27 @@ def a_grant_with_a_note_leaves_the_daemon_answering(f):
     assert f.entries("Nagato", "answer")[-1] == {"ok": True}
 
 
+def an_order_posted_after_its_prerequisites_starts_at_once(f):
+    order = lambda title, who, after: f.tell("Nagato", "post_task", {"title": title, "assignee": who, "after": after})["id"]
+    of = lambda id: next(t for t in f.api(f"operations/{f.op}/tasks") if t["id"] == id)
+    handed = lambda title: [t for t in f.got("Yamato") if f"for you: {title}" in t or f"are done): {title}" in t]
+    a, b = order("lay the keel", "Mutsu", []), order("fit the engine", "Mutsu", [])
+    f.tell("Mutsu", "complete_task", {"id": a})
+    late = order("paint the hull", "Yamato", [a])
+    half = order("raise the flag", "Yamato", [a, b])
+    assert of(late)["status"] == "open" and of(half)["status"] == "waiting", (of(late), of(half))
+    f.until(lambda: handed("paint the hull"))
+    f.idle()
+    assert not handed("raise the flag")
+    f.tell("Mutsu", "complete_task", {"id": b})
+    f.until(lambda: handed("raise the flag"))
+    f.idle()
+    assert len(handed("paint the hull")) == len(handed("raise the flag")) == 1, f.got("Yamato")
+    # Several at once, one of them after an order that is done.
+    ids = f.tell("Nagato", "post_tasks", {"tasks": [{"title": "load the coal", "assignee": "Yamato", "after": [a, b]}, {"title": "sail", "assignee": "Yamato", "after": [half]}]})["ids"]
+    assert [of(i)["status"] for i in ids] == ["open", "waiting"]
+
+
 def always_does_not_cover_what_is_risky(f):
     """Her supervisor's "always" for Bash, then the same rm: it is asked for again. The flagship's own goes to the Admiral."""
     f.order("@Mutsu go", ["approve", RM])
@@ -1640,6 +1661,7 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (a_loose_verdict_does_not, {**ON, "FAKE_VERDICTS": '["I would GRANT {id}", "REFUSE {id}: no need"]'}),
          (a_reminder_after_a_compaction_repeats_the_request, {**ON, "FAKE_JUDGE_CONTEXT": "50000", "FAKE_VERDICTS": '["hm", "REFUSE {id}: no need"]'}),
          (always_does_not_cover_what_is_risky, {}),
+         (an_order_posted_after_its_prerequisites_starts_at_once, {}),
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (a_grant_with_a_note_leaves_the_daemon_answering, {}), (a_grant_with_a_note_leaves_the_daemon_answering, ON),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),

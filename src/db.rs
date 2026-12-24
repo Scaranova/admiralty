@@ -743,6 +743,19 @@ mod tests {
     }
 
     #[test]
+    fn an_order_waits_only_for_what_is_not_done() {
+        let db = Db::open(":memory:").unwrap();
+        let add = |op: i64, after: &str| db.add_task(op, "t", "", "Mutsu", "Nagato", after, "", "").unwrap();
+        let status = |id: i64| db.tasks(1).unwrap().into_iter().find(|t| t["id"] == id).unwrap()["status"].as_str().unwrap().to_string();
+        let (a, b, elsewhere) = (add(1, ""), add(1, ""), add(2, ""));
+        db.complete_task(1, a, "").unwrap();
+        db.complete_task(2, elsewhere, "").unwrap();
+        assert_eq!([add(1, "1"), add(1, "1,1"), add(1, "1,2"), add(1, "2"), add(1, "99"), add(1, "3")].map(status), ["open", "open", "waiting", "waiting", "waiting", "waiting"]);
+        db.complete_task(1, b, "").unwrap();
+        assert_eq!(status(add(1, "1,2")), "open");
+    }
+
+    #[test]
     fn an_order_number_is_never_given_twice() {
         let db = Db::open(":memory:").unwrap();
         let add = |op: i64| db.add_task(op, "t", "", "Mutsu", "Nagato", "", "", "").unwrap();
