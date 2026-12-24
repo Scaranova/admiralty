@@ -1,0 +1,52 @@
+[
+ {
+  "file": "docs/formats/tsv.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`tsvfmt.py`)."
+ },
+ {
+  "file": "docs/formats/jsonl.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`jsonlfmt.py`)."
+ },
+ {
+  "file": "docs/formats/ini.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`inifmt.py`)."
+ },
+ {
+  "file": "docs/formats/xml.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`xmlfmt.py`)."
+ },
+ {
+  "file": "docs/formats/fixed.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`fixedfmt.py`)."
+ },
+ {
+  "file": "docs/formats/markdown.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`markdownfmt.py`)."
+ },
+ {
+  "file": "docs/formats/edi.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`edifmt.py`)."
+ },
+ {
+  "file": "docs/formats/cards.md",
+  "old": "Status: planned.",
+  "new": "Status: available (`cardsfmt.py`)."
+ },
+ {
+  "file": "stockroom/formats/fixedfmt.py",
+  "old": "SKU, NAME, PRICE, THRESHOLD = 16, 40, 10, 6\n",
+  "new": "EXTENSION = \".fix\"\nSKU, NAME, PRICE, THRESHOLD = 16, 40, 10, 6\n"
+ },
+ {
+  "file": "stockroom/formats/markdownfmt.py",
+  "old": "HEADER = \"| SKU | Name | Price | Tags | Threshold |\"\n",
+  "new": "EXTENSION = \".md\"\nHEADER = \"| SKU | Name | Price | Tags | Threshold |\"\n"
+ }
+]

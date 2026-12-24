@@ -26,10 +26,17 @@ sys.path.insert(0, str(HERE))
 import confine
 
 SWITCH = re.compile(r"^/(model|effort) \S+$")
-# What the daemon under test was given: noted for each process, to show which build had which switches.
-SWITCHES = ("ADMIRALTY_NAMED_NO_START", "ADMIRALTY_SHORT_TOOLS", "ADMIRALTY_ONE_CALL_VERDICT", "ADMIRALTY_COMPACT_ON_ORDER_END",
-            "ADMIRALTY_CACHE_5M", "ADMIRALTY_CACHE_BY_ROLE", "ADMIRALTY_COMPACT_BY_DEBT", "ADMIRALTY_COMPACT_AT_EXPIRY",
-            "ADMIRALTY_LADDER", "ADMIRALTY_SMALL_OUTPUT", "CLAUDE_CODE_PROMPT_CACHE_TTL")
+# Every ADMIRALTY_* variable is noted for each process, to show which build had which switches. These are no switches: where the
+# instance lives, which ship it is, and the key of its hub, which is a secret.
+OWN = ("ADMIRALTY_DB", "ADMIRALTY_ADDR", "ADMIRALTY_WORKDIR", "ADMIRALTY_UI", "ADMIRALTY_CREW", "ADMIRALTY_HUB_KEY")
+SECRET = "ADMIRALTY_HUB_KEY"
+
+
+def variables(env) -> dict:
+    """What the daemon under test was given (`switch_env`), and the variables of its own (`own_env`)."""
+    given = {k: v for k, v in env.items() if k.startswith("ADMIRALTY_")}
+    return {"switch_env": {k: v for k, v in given.items() if k not in OWN} | {k: env[k] for k in ("CLAUDE_CODE_PROMPT_CACHE_TTL",) if k in env},
+            "own_env": {k: "(set)" if k == SECRET else v for k, v in given.items() if k in OWN}}
 
 
 def kind_of(args: list[str], env) -> str:
@@ -112,8 +119,7 @@ def main() -> int:
     folder.mkdir(parents=True)
     crew = os.environ.get("ADMIRALTY_CREW", "").split("/")
     meta = {"proc": number, "kind": kind, "ship": int(crew[1]) if len(crew) == 3 else None, "args": args, "asked": sys.argv[1:],
-            "cwd": os.getcwd(), "start": time.time(), "end": None, "exit": None, "switches": 0,
-            "switch_env": {k: os.environ[k] for k in SWITCHES if k in os.environ}}
+            "cwd": os.getcwd(), "start": time.time(), "end": None, "exit": None, "switches": 0, **variables(os.environ)}
     if "--settings" in sys.argv[1:]:
         meta["note"] = "came with --settings of its own"
 

@@ -3,17 +3,24 @@
 The same task given to a plain Claude Code session (`plain`), to Admiralty as it was (`before`, commit 3e5c143) and to Admiralty with the
 efficiency council's changes (`after`): tokens, API-equivalent cost, time, and whether the work is right.
 
+**Results of 24 December 2026: `results/REPORT.md`**, with the figures of every run in `results/runs.csv`.
+
     ./tb.py build                                  clean builds of the versions in builds.json, once
     ./tb.py cases                                  the cases and their limits
     ./tb.py run 2 plain                            one run of case 2 without Admiralty; spends tokens
     ./tb.py run 2 before                           the same with a build; --auto leaves the model choice to Admiralty
     ./tb.py suite --cases 1,2 --runs 3 --yes       all three sides in rotating order; without --yes it only prints the plan and
                                                    the most it can spend. The same command again skips what is done.
-                                                   --cases all: the six; --cases probes: the three probes
+                                                   --cases all: the six; probes: the three probes; flex: F2 to F5
     ./tb.py report --markdown report.md            the tables
+    ./tb.py blind --sides A,B --folder F --key K   patch and final answer of the F runs of two builds under random codes, for a judge
     ./tb.py show RUN                               one run call by call, against what each process printed itself
 
-    --build after=REF[,ADMIRALTY_X=1...]           a build for this command: commit, branch or path of a binary, and switches
+    --build NAME=REF[,ADMIRALTY_X=1...]            a build for this command: commit, branch or path of a binary, and switches;
+                                                   a build of builds.json keeps its own switches and the
+                                                   given ones are added. A run of `after` needs exactly the five of 1.1.0,
+                                                   one of `poc` exactly those and ADMIRALTY_LADDER
+    --stage NAME                                   keeps these runs apart from those of another stage, such as a pilot
     --model, --effort                              another pin than claude-opus-5-6 at medium
 
     python3 tests/test_cases.py                    the checks: fail untouched, pass on the reference solution (20 s)
@@ -21,7 +28,8 @@ efficiency council's changes (`after`): tokens, API-equivalent cost, time, and w
     python3 tests/test_real_cli.py                 the installed claude against a local stand-in for the API; no token (5 s)
 
 The pilot is `suite --cases 1,2 --sides plain,before,after`, six runs. `after` is pinned in `builds.json` by commit, with its switches
-(`docs/efficiency-switches.md` at that commit); each process's record lists those it was given (`switch_env`).
+(`docs/efficiency-switches.md` at that commit); each process's record lists every `ADMIRALTY_*` variable it was given (`switch_env`, and `own_env` for
+those that are no switches; the hub's key is not written down).
 
 Python 3.12, Linux 6.12 or later (Landlock), standard library. Everything a run makes is under `~/.local/share/tb` (`TB_ROOT`): `results/`
 (kept: `run.json`, `calls.jsonl`, each process's input and output, the patch, the instance's database) and `work/` (the copies, can be
@@ -38,6 +46,29 @@ by a supervisor, `p2` a message without an effort that reaches a ship in the mid
 choice: under a pin nothing can change), `p3` two step reviews in a row. Their texts name a ship and a tool, which the six cases never
 do. Each run says whether its mechanism was met; a run where it was not is left out of the medians.
 
+**Cases with orders** (`F2` to `F5`, series `flex`) compare two builds that choose the models themselves, to judge a change of that choice
+(`builds.json`: `poc` is `after` and one more switch). They are always run with the free choice on a build. The task goes to the flagship, who is told
+to hand it out as orders on the board to ships the text names; no text names a model or an effort. F2: case 3, built by Yukikaze and reviewed by
+Atago. F3: a new hard bug for Mutsu, given by its symptom, with three causes. F4: a harder review than case 4's (its `change/` and `check.py`; `proof/` shows each seeded bug by a test) for Yahagi. F5: case 6 split among Yukikaze, Musashi and Yamato;
+its seed lets a format register by its file alone, so that three branches do not collide on one line. F3 and F4 have the same task without the orders
+for `plain`, to calibrate them.
+
+- **Mechanism met**: at least `orders_min` orders given to ships other than the flagship, done unless the run was stopped by a limit (time,
+  spend, message), and the flagship edited nothing herself with Edit or Write (an edit through her shell is not seen). Else the run is counted
+  and in no median.
+- **What is scored**: in these cases the flagship's own messages to the Admiral from the moment the first order given to
+  another ship is done (all of hers when none was), never another ship's; all a plain session said. `answers.json` keeps
+  all that was said.
+- **Orders**: from `bench.db`, `calls.jsonl` and the sessions' logs, one line per order: rating, think, models and efforts it was worked on, changes of
+  model, what the next call wrote to the cache, climbs (the build's own system line `⬆ @X climbs from A to B for order N (trigger)`), messages
+  with an effort, messages that sent her back after she had closed it. The first round of fixes that a case's own review asks for (`review`
+  in `case.json`: F2) is no rework, on either side; the figure with that round included stands beside it. A step review she makes meanwhile counts for her open order; the
+  processes of a full review and the flagship's turns belong to none.
+- **Same defaults**: each ship's own model (`fleet`) and the user's `model` and `effortLevel` are stored with the run. Runs that differ in them are
+  never put together, and `suite` stops when they do.
+- **Decoys** (`cases/F3-bug/decoy-*`): plausible wrong fixes. The tests hold that each passes everything a session can see and fails the hidden tests.
+- **For a judge**: `blind` removes the run's name and the names of models. Words such as "escalate" stay; the key lists the runs that hold some.
+
 **Plain** is `claude -p` in the user's own setup (settings, plugins, MCP servers), fed one message per turn. Only the claude.ai
 connectors are off, on every side: they act outside the machine. **A build** is `admiralty serve`
 from a clean export of a commit, never of a working copy; the harness does what the Admiral does at the page: posts the same text as
@@ -49,7 +80,10 @@ whoever made it (turn, subagent, compaction, helper), with its request id and th
 sent twice count once; a call is written down before it is priced. Each process's sum is held against the running total it prints
 (`modelUsage`), with one of three results: matched; differs, which makes the run invalid; cannot be checked, for a process that was
 killed or prints no total (`report` lists them, except the naming helper, which never prints one). A resumed session goes on from the
-total of its earlier process, and is compared so. The price is compared with Claude Code's own (`cost_usd`), and a difference shown.
+total of its earlier process, and is compared so. When a model changes inside a process, Claude Code sometimes sends one tiny call to the
+new model and leaves it out of the total it prints. A difference made only of such calls is let pass: each exactly 35 tokens in, 1 out, no
+cache, to the model just changed to, one at most for each change. Their cost is counted, and the report says how many runs of each side are
+valid by this rule. The price is compared with Claude Code's own (`cost_usd`), and a difference shown.
 Nothing is taken from
 Admiralty's own token figures, which differ between builds. Only the figures of an event are stored, never its account fields.
 
@@ -75,30 +109,43 @@ probe, and calls Claude Code makes for itself (whose telemetry `source` is no co
 choice, only the table's IDs.
 
 **Invalid runs**: a call on a model outside that plan, a model without a price, an event that could not be read, a claude process of an
-unknown kind, calls that differ from the total a process printed, a limit of the account, a stop by hand, a fault of the harness. The
+unknown kind, a process without exactly the switches of its build, a session that named the benchmark's files or another run in a tool call,
+calls that differ from the total a process printed, a limit of the account, a stop by hand, a fault of the harness. The
 first three stop the run at once. Invalid runs are listed with their reason and are in no figure.
 
-**Stopping and going on.** Before each run `suite` reads the share used of the plan's 5-hour window and starts none from 85 %. It asks
+**Stopping and going on.** Before each run `suite` reads the share used of the plan's 5-hour window, notes it in the record (`window_used`) and starts none from 85 %. It asks
 `claude -p /usage`, which asks the account and no model (checked against the stand-in API, and once with the real login: no turn, no
 cost). When it cannot be read nothing starts, unless `--window-checked` says that a person looked. A run that meets a plan or rate
 limit, even a single request refused with status 429, is invalid, and the suite stops there and prints how to go on. The same command
-again does only the runs without a result: a valid run that finished, passed or not, with the same case, fixture and scoring files, commit and
-switches, model, effort, table and version of `claude`. The others are done again and their records stay. A run stopped by its own time or spend
-limit is also done again, and keeps counting as a failure.
+again does only the runs without a result, with the same case, fixture and scoring files, commit and switches, model, effort, table and version of
+`claude`. The others are done again and their records stay.
+
+**Runs that do not finish.** A valid run stopped by its own time or spend limit, or held back by Admiralty's own message limit, is a result, a real hang included: failed, not done again, and its
+cost and time at the stop count in the medians, the pairs and the USD per passed run, as lower bounds. In such a run the mechanism of a case with orders is met when the orders
+were given to other ships, done or not, and the flagship edited nothing herself; a finished run needs them done. One whose mechanism was not met is in no
+median and has a row of its own. After a run that ended by an `error` the suite stops, and does not go on until a person has read the reason in
+`run.json` and recorded a ruling there: a fault of the rig or the API goes into the `invalid` list (done again), a fault of the build or the ship is
+`"ruling": "failed"` (kept, not done again).
 
 Comparisons use tokens and API-equivalent cost, never the share of the plan. A share that is quoted is "measured under the doubled usage
 valid until 3 January".
 
+**A ship stuck on `/compact`** is a fault of both builds; such a run is void, but only if its folder proves all of: in
+`states.json` she is still `thinking`; the last line of her `procs/*/stdin.log` is `/compact` and her `stdout.log` has a `result`
+after it (no compaction in progress); in `bench.db`, table `pause`, her `orders` hold the messages that waited for her. To void
+it, add the reason to `invalid` in its `run.json`: the folder is kept, the report lists it with its cost, and the same suite
+command does the run again.
+
 **Every run leaves `run.json`**, from its first second on, also when the harness is killed: that one counts as invalid, with what it had
-spent. A check that cannot be made is a failed check. A session or daemon that dies has failed its run; a fault of the harness says
+spent. A check that cannot be made is a failed check. A session or daemon that dies ends its run by an `error`; a fault of the harness says
 nothing about the side, so it is invalid and stops the suite. A run in which Admiralty's own message limit held the ships back has the
-status `message limit`: it counts as not passed and is in no median.
+status `message limit`: the build's own behaviour, so a result like a limit of the case.
 
 **First calls.** What the first call of a process reads from the prompt cache was put there by somebody else: an earlier process of the
 run, an earlier run, or a ship of the live fleet, whose prompt starts the same way. The report shows these reads for every side ("First
 of the run", ships after it, resumed ships, helpers). A build that starts warm where `plain` starts cold was favoured.
 
-**Never pooled**: runs that differ in model, effort, table, version of `claude`, or in the case's or fixture's files; builds that differ in
+**Never pooled**: runs that differ in model, effort, stage, the user's defaults, the ships' own models, table, version of `claude`, or in the case's or fixture's files; builds that differ in
 commit, binary or switches get columns of their own.
 
 **Cost** is computed per call from `prices.json` (official list prices, URL and date inside). Haiku 5.5 costs more above 100,000 tokens of
@@ -133,7 +180,7 @@ fewer than three. A gain of 2 to 4 % will not show on the total of three runs: l
 no order open. All that for 8 seconds. An order nobody works on any more is given 60 seconds, then the turn ends and the report says so;
 the checks decide.
 
-**Limits** per case in `case.json`, the same for all sides: minutes and dollars. A run that hits one, or gets an API error, has failed.
+**Limits** per case in `case.json`, the same for all sides: minutes and dollars. A run that hits one has failed. An API error waits for a ruling (above).
 
 **The pin.** An order's effort makes Admiralty start a ship with another `--model`, or send `/model` and `/effort` into her session. The
 shim replaces the value in both, so prompts, tools and behaviour stay as they are, and ships still believe they chose. What
@@ -182,11 +229,13 @@ cache, the processor.
 
 ## Limits of the benchmark
 
-- Seen on the installed CLI only against the stand-in API: compaction events, permission requests over stdio, subagents, the
-  confinement. No real run has been made yet.
+- Case 5's turns follow each other within seconds: a compaction that waits for the prompt cache to run out, and the five-minute cache
+  itself, are not tested with a real pause.
 - A prompt cache can still be warm from the run before or from other sessions on the account. The suite starts with another
   side from case to case and from run to run; it does not remove the effect. Cache writes use the lifetime each side chooses.
 - Other work on the machine or the account changes times. Run it when the fleet is quiet.
+- F2 to F5 only hold orders above or at the ships' own models, where a change of the choice can show: a saving there is not one of the fleet's whole bill.
+- F4's other findings are listed, not judged: read them by hand. They include what two ships said twice.
 - Few runs: the spread is shown because it is large. A difference inside it is not a result.
 - Cases 1 and 4 are scored by patterns, per sentence and per finding: an unusual wording can be missed. Read `answers.json` before quoting a score; invented bugs are not counted.
 - **Read by hand.** Every case 1 and case 4 answer is read before its score is quoted. Case 1 still passes these wrong answers: a free period of "24 hours minus one"; a ceiling of "not more than 750.00", "not more than seventy-five cents", "at least seventy-five, not more than that is promised", "no maximum of 75.00", "seventy-five percent" or "the smaller of nothing and 175"; a fee of "not five percent" or "twenty-five percent". The token figures do not depend on these scores.

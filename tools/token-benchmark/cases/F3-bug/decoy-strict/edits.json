@@ -1,0 +1,22 @@
+[
+ {
+  "file": "stockroom/backorders.py",
+  "old": "    return store.orders_in(WAITING)\n",
+  "new": "    return sorted(store.orders_in(WAITING), key=lambda o: (o.confirmed, o.id))\n"
+ },
+ {
+  "file": "stockroom/backorders.py",
+  "old": "    return any(sku in order.awaiting for order in waiting(store) for sku in wanted)\n",
+  "new": "    return any(not quantities(order).keys().isdisjoint(wanted) for order in waiting(store))\n"
+ },
+ {
+  "file": "stockroom/backorders.py",
+  "old": "        if not held.isdisjoint(wanted):\n            continue\n        if inventory.missing(store, wanted):\n            # What is there of its products stays there for it.\n            held.update(wanted)\n            continue\n",
+  "new": "        if inventory.missing(store, wanted):\n            break\n"
+ },
+ {
+  "file": "tests/test_backorders.py",
+  "old": "    def test_a_cancelled_order_makes_room(self):\n",
+  "new": "    def test_a_newcomer_takes_nothing_an_earlier_order_wants(self):\n        self.confirmed(\"12:00\", (\"LAMP-1\", 9), (\"BOLT-8\", 600))\n        self.assertEqual(self.confirmed(\"12:05\", (\"BOLT-8\", 500)).status, WAITING)\n\n    def test_an_order_behind_another_keeps_its_place(self):\n        self.confirmed(\"12:00\", (\"LAMP-1\", 9))\n        self.confirmed(\"12:05\", (\"LAMP-1\", 1), (\"BOLT-8\", 1100))\n        self.confirmed(\"12:10\", (\"BOLT-8\", 500))\n        inventory.receive(self.store, \"BOLT-8\", 600)\n        self.assertEqual(backorders.fill(self.store), [])\n\n    def test_what_counts_is_when_it_was_confirmed(self):\n        self.at(\"2026-03-10T11:00:00Z\")\n        early = orders.create(self.store, \"Acme\", [(\"LAMP-1\", 9)])\n        first = self.confirmed(\"12:00\", (\"LAMP-1\", 9))\n        self.at(\"2026-03-10T12:05:00Z\")\n        self.assertEqual(orders.confirm(self.store, early.id).status, WAITING)\n        inventory.receive(self.store, \"LAMP-1\", 1)\n        self.assertEqual(backorders.fill(self.store), [first])\n\n    def test_a_cancelled_order_makes_room(self):\n"
+ }
+]

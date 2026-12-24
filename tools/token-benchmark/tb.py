@@ -5,6 +5,7 @@
     tb.py run CASE SIDE [--auto]    one run (spends tokens); SIDE is `plain` or a build: `before`, `after`
     tb.py suite --cases 1,2 --runs 3 --yes      the same command again goes on where it stopped
     tb.py report [--markdown FILE]  the tables
+    tb.py blind --sides A,B --folder F --key K      the runs of two builds under random codes, for a judge
     tb.py show RUN                  one run call by call, to check it by hand
     tb.py cases                     the cases and their limits
 
@@ -16,11 +17,14 @@ import fcntl
 import hashlib
 import itertools
 import json
+import math
 import os
+import random
 import re
 import shlex
 import shutil
 import signal
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -52,6 +56,10 @@ LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789._ @+~=,#%&$'-"
 DOUBLED = "measured under the doubled usage valid until 3 January"
 SHARED = Path("/tmp")
 KILLED = "the harness was killed, or the run is still under way"
+# Statuses whose result stands (decision.md, "Runs that do not finish" and "Two rulings on stopped runs"): a time, spend or message limit is a
+# failed run, its cost and time at the stop count as lower bounds. An error stands only once ruled failed by hand; any other status is repeated.
+LIMITS = ("time limit", "spend limit", "message limit")
+RESULT = ("finished", *LIMITS)
 OWN_VARIABLES = {"ADMIRALTY_DB", "ADMIRALTY_ADDR", "ADMIRALTY_WORKDIR", "ADMIRALTY_UI"}
 
 
@@ -65,13 +73,41 @@ def builds(options) -> dict[str, dict]:
     for text in options.build or []:
         name, _, rest = text.partition("=")
         ref, *switches = rest.split(",")
-        found[name] = {"ref": ref, "switches": dict(s.split("=", 1) for s in switches)}
+        # A build of builds.json keeps its switches; those named here are added to them, never in place of them.
+        kept = found.get(name, {}).get("switches", {})
+        found[name] = {"ref": ref, "switches": kept | dict(s.split("=", 1) for s in switches)}
     for name, wanted in found.items():
         if name == "plain" or not name.isalnum():
             raise SystemExit(f"a build cannot be called {name!r}")
         if bad := [k for k in wanted["switches"] if not k.startswith("ADMIRALTY_") or k in OWN_VARIABLES]:
             raise SystemExit(f"not a switch of Admiralty's: {', '.join(bad)}")
     return found
+
+
+# 1.1.0 is `after` with exactly these switches; the proof of concept, `poc`, has these and the ladder.
+SWITCHES_110 = dict.fromkeys(("ADMIRALTY_NAMED_NO_START", "ADMIRALTY_SHORT_TOOLS", "ADMIRALTY_ONE_CALL_VERDICT",
+                              "ADMIRALTY_COMPACT_ON_ORDER_END", "ADMIRALTY_CACHE_5M"), "1")
+
+
+# Not a switch: a daemon from 1.2.0 on tells each ship with it whether she is the flagship ("1") or not ("0").
+OWN_MARK = "ADMIRALTY_FLAGSHIP"
+
+# 1.2.0 and 1.3.0 are one commit: `v120` with exactly these switches, `v130` with these and the ladder.
+SWITCHES_120 = dict.fromkeys(("ADMIRALTY_SHORT_TOOLS", "ADMIRALTY_CACHE_5M", "ADMIRALTY_COMPACT_BY_DEBT",
+                              "ADMIRALTY_COMPACT_AT_EXPIRY", "ADMIRALTY_ONE_CALL_VERDICT"), "1")
+
+
+def wrong_set(name: str, switches: dict) -> str:
+    """Why a run of this build may not start with these switches, "" when it may."""
+    if name == "after" and switches != SWITCHES_110:
+        return f"`after` is 1.1.0: its runs need exactly {', '.join(SWITCHES_110)}, each at 1; given: {switches}"
+    needed = SWITCHES_110 | {"ADMIRALTY_LADDER": "1"}
+    if name == "poc" and switches != needed:
+        return f"`poc` is 1.1.0 and the ladder: its runs need exactly {', '.join(needed)}, each at 1; given: {switches}"
+    needed = SWITCHES_120 | ({"ADMIRALTY_LADDER": "1"} if name == "v130" else {})
+    if name in ("v120", "v130") and switches != needed:
+        return f"`{name}` needs exactly {', '.join(needed)}, each at 1; given: {switches}"
+    return ""
 
 
 def commit_of(ref: str) -> str:
@@ -92,7 +128,7 @@ def built(name: str, wanted: dict) -> dict:
     """The build, made if need be: from a clean export of a commit, never from a working copy."""
     ref, switches = wanted["ref"], wanted["switches"]
     if not ref:
-        raise SystemExit(f"builds.json does not say yet what `{name}` is: --build {name}=REF")
+        raise SystemExit(f"builds.json does not say yet what `{name}` is: --build {name}=REF (the switches builds.json gives it stay)")
     if is_binary(ref):
         binary, commit = Path(ref).resolve(), None
         ui = next((p / "ui" for p in binary.parents if (p / "ui/index.html").exists()), None)
@@ -136,10 +172,30 @@ def version_of(claude: str) -> str:
     return subprocess.run([claude, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30).stdout.strip()
 
 
+def users_defaults() -> dict:
+    """The model and the effort the user's own settings give a session that is told neither."""
+    settings = json.loads(SETTINGS.read_text()) if SETTINGS.exists() else {}
+    return {k: settings.get(k) for k in ("model", "effortLevel")}
+
+
 def setting_of(case: dict, auto: bool, options, version: str) -> dict:
     """Runs are put together, compared or skipped as done only when all of this is the same."""
     return {"model": "free choice" if auto else options.model, "effort": "free choice" if auto else options.effort,
-            "models": MODELS, "claude": version, "case": fixture.digest(case), "tmp": "open"}
+            "models": MODELS, "claude": version, "case": fixture.digest(case), "user": users_defaults(), "stage": options.stage, "tmp": "open"}
+
+
+def is_free(case: dict, base: str, auto: bool) -> bool:
+    """Whether Admiralty chooses the models: always in the cases with orders, which are about that choice."""
+    return auto or case.get("auto", False) or (base != "plain" and "orders_min" in case)
+
+
+def refused(case: dict, base: str) -> str:
+    """Why this side cannot do this case, "" when it can."""
+    if base == "plain" and case.get("probe"):
+        return "a probe of Admiralty's own workings: only for builds"
+    if base == "plain" and "orders_min" in case and "plain_turns" not in case:
+        return "about orders between ships: only for builds"
+    return ""
 
 
 def stamps(folder: Path) -> dict[str, int]:
@@ -209,14 +265,16 @@ class Job:
     def __init__(self, case: dict, side: str, auto: bool, options, build: dict | None):
         if not confine.available():
             raise SystemExit("this kernel cannot confine the runs (Landlock 6 or later): not started")
-        self.case, self.side, self.build = case, side, build
+        # A plain session has nobody to give orders to: it is asked for the same work without them.
+        self.case = case if build else case | {"turns": case.get("plain_turns", case["turns"])}
+        self.side, self.build = side, build
         self.pin = None if auto else {"model": options.model, "effort": options.effort}
         self.plan = {"pin": self.pin, "models": MODELS}
         self.quiet = options.quiet
         self.max_minutes, self.max_usd = options.minutes or case["max_minutes"], options.usd or case["max_usd"]
         real = real_claude(options)
         self.setting = setting_of(case, auto, options, version_of(real))
-        self.claude = real
+        self.claude, self.window = real, getattr(options, "window_used", None)
         self.id = f"{datetime.now():%m%d-%H%M%S}-{case['name'].split('-')[0]}-{side}{'-auto' if auto else ''}"
         self.results, self.work, self.config = ROOT / "results" / self.id, ROOT / "work" / self.id, CONFIG
         # Under /tmp, like the temporary folder of any session: Admiralty's rules treat that place apart.
@@ -285,6 +343,18 @@ class Job:
     def metas(self) -> list[dict]:
         return [json.loads(p.read_text()) for p in (self.results / "procs").glob("*/meta.json")]
 
+    def forbidden(self) -> list[str]:
+        others = re.escape(str(ROOT / "work")) + "/(?!" + re.escape(self.id) + ")"
+        return [re.escape(str(HERE)), "token-benchmark", re.escape(str(ROOT / "results")), others]
+
+    def wrong_switches(self) -> str:
+        """Whether every process was given the switches of this build, and no others."""
+        for p in self.metas():
+            given = {k: v for k, v in p["switch_env"].items() if k.startswith("ADMIRALTY_") and k != OWN_MARK}
+            if given != self.build["switches"]:
+                return f"a process ({p['kind']}) had the switches {given}, not those of the build"
+        return ""
+
     def step(self, what: str, call, otherwise):
         """One step of the harness's own after the sessions have ended: its failure is noted and does not lose the others."""
         try:
@@ -300,6 +370,10 @@ class Job:
         invalid += [reason] if status == "interrupted" else []
         invalid += list(dict.fromkeys(self.collector.trouble)) + [f"a model outside the plan: {u}" for u in figures["unplanned"]]
         invalid += [f"the calls received differ from what {p} printed: {'; '.join(d)}" for p, d in figures["differences"].items()]
+        # Nothing keeps a session from reading the disk: one that went to the checks, or to another run, did not do the work.
+        invalid += [f"it looked where no session has business: {s}" for s in self.step("the places read", lambda: measure.strayed(self.results, self.forbidden()), [])]
+        if self.build and (wrong := self.step("the switches", self.wrong_switches, "")):
+            invalid.append(wrong)
         if "other" in figures["kinds"] or "unknown process" in figures["kinds"]:
             invalid.append("a claude process of an unknown kind")
         record = {
@@ -310,7 +384,8 @@ class Job:
             "turns": side.turns, "setting": self.setting,
             "prices": {k: measure.PRICES[k] for k in ("source", "read_on")}, "permissions": side.permissions, "questions": side.replies,
             "notes": side.notes, "api_errors": len(self.collector.errors), "swept": swept,
-            "settings_untouched": settings == digest(SETTINGS), "config_added": sorted(listed(CONFIG) - self.there), **ending, **figures,
+            "series": self.case.get("series"), "orders_min": self.case.get("orders_min") if self.build else None, "window_used": self.window,
+            "fleet": side.fleet, "score": score_of(checks), "settings_untouched": settings == digest(SETTINGS), "config_added": sorted(listed(CONFIG) - self.there), **ending, **figures,
         }
         if self.build:
             record |= {"merges": getattr(side, "merges", []), "uncommitted": getattr(side, "leftovers", []), "orders_left_open": getattr(side, "stalled", 0)}
@@ -354,7 +429,9 @@ class Job:
         if self.step("looking for a limit", self.limited, ""):
             status, reason = "rate limit", self.limit
         self.step("the answers", lambda: (self.results / "answers.json").write_text(json.dumps(answers, indent=1, ensure_ascii=False)), None)
-        checks = self.step("the checks", lambda: fixture.confined_check(self.case, self.repo, self.commit, answers, self.tmp), []) if self.commit else []
+        # Read before the side's finish copies the fleet's database: the checks come first.
+        read = self.step("the final answer", lambda: scored(self.case, side, answers), [])
+        checks = self.step("the checks", lambda: fixture.confined_check(self.case, self.repo, self.commit, read, self.tmp), []) if self.commit else []
         if self.commit:
             self.step("the patch", lambda: (self.results / "result.patch").write_text(self.git("diff", "--no-ext-diff", "--no-textconv", self.commit) + "\n"), None)
         ending = nothing | self.step("the side's own record", side.finish, {})
@@ -363,10 +440,27 @@ class Job:
         return self.record(side, status, reason, settings, answers, checks, swept, ending)
 
 
+def scored(case: dict, side, answers: list[str]) -> list[str]:
+    """What the checks read. In a case with orders the last turn of a fleet is scored on the flagship's own words
+    (flagship_words), never another ship's; a plain session's is all it said. answers.json keeps all of it."""
+    if not answers or "orders_min" not in case or not isinstance(side, sides.Fleet):
+        return answers
+    database = getattr(side, "database", None)
+    words = flagship_words(database.parent) if database and database.exists() else ""
+    return [*answers[:-1], words]
+
+
+def score_of(checks: list[dict]) -> list[int] | None:
+    """How much of the work is right, where a case counts it: [right, of]."""
+    named = next((c for c in checks if c["name"] == "(info) score"), checks[0] if checks else None)
+    found = named and re.fullmatch(r"(\d+)/(\d+)", named["detail"])
+    return [int(found[1]), int(found[2])] if found else None
+
+
 def one(case: dict, side: str, auto: bool, options, build: dict | None) -> dict:
-    if case.get("probe") and not build:
-        raise SystemExit(f"{case['name']} is a probe of Admiralty's own workings: only for builds")
-    auto = auto or case.get("auto", False)
+    if why := refused(case, side):
+        raise SystemExit(f"{case['name']} is {why}")
+    auto = is_free(case, side, auto)
     ROOT.mkdir(parents=True, exist_ok=True)
     with open(ROOT / "lock", "w") as lock:
         try:
@@ -401,7 +495,11 @@ def run(options) -> int:
         known = builds(options)
         if options.side not in known:
             raise SystemExit(f"no such side: plain, {', '.join(known)}")
+        if why := wrong_set(options.side, known[options.side]["switches"]):
+            raise SystemExit(why)
         chosen = built(options.side, known[options.side])
+    ROOT.mkdir(parents=True, exist_ok=True)
+    options.window_used = window(real_claude(options))
     return 0 if one(fixture.cases()[options.case], options.side, options.auto, options, chosen)["passed"] else 1
 
 
@@ -410,11 +508,17 @@ def identity(build: dict | None) -> list | None:
     return build and [build["commit"] or build["sha256"], build["switches"]]
 
 
+def kept(r: dict) -> bool:
+    """Whether a run's result stands: valid, and it finished, was stopped by a limit (time, spend, message), or an error was ruled failed by hand
+    (run.json, "ruling": "failed"). Anything else is in no figure and done again."""
+    return not r["invalid"] and (r["status"] in RESULT or (r["status"] == "error" and r.get("ruling") == "failed"))
+
+
 def remaining(plan: list[dict], runs: list[dict]) -> list[dict]:
-    """The planned runs without their result: a valid run that finished, of the same case, build and setting, stands for
-    one planned run, whether it passed or not. Others are done again; what they left is kept."""
+    """The planned runs without their result: a kept run of the same case, build and setting stands for one planned run,
+    whether it passed or not. Others are done again; what they left is kept."""
     key = lambda case, side, setting, build: json.dumps([case, side, setting, build], sort_keys=True)
-    done = Counter(key(r["case"], r["side"], r["setting"], identity(r["build"])) for r in runs if r["status"] == "finished" and not r["invalid"])
+    done = Counter(key(r["case"], r["side"], r["setting"], identity(r["build"])) for r in runs if kept(r))
     left = []
     for item in plan:
         k = key(item["case"]["name"], item["side"], item["setting"], item["identity"])
@@ -442,24 +546,45 @@ def window(claude: str) -> int | None:
 
 
 def room(options, claude: str) -> str:
-    """Why no run may start now, "" when one may."""
+    """Why no run may start now, "" when one may. Leaves the share it read for the run's record."""
+    options.window_used = None
     if options.window_checked:
         return ""
     used = window(claude)
     if used is None:
         return "the 5-hour window cannot be read: look at /usage by hand, then add --window-checked"
+    options.window_used = used
     print(f"5-hour window: {used} % used ({DOUBLED})", flush=True)
     return f"{used} % of the 5-hour window is used, no run starts from {WINDOW} %" if used >= WINDOW else ""
+
+
+def group_of(case: dict) -> str:
+    return "probes" if case.get("probe") else case.get("series", "all")
+
+
+def other_fleet(record: dict) -> str:
+    """A run whose ships had other models of their own than this one's, among those it would be compared with."""
+    if not record["build"] or record["invalid"]:
+        return ""
+    same = lambda r: {k: v for k, v in r["setting"].items() if k != "case"}
+    return next((r["id"] for r in records() if r["build"] and not r["invalid"] and same(r) == same(record) and r.get("fleet") != record["fleet"]), "")
 
 
 def suite(options) -> int:
     cases, known = fixture.cases(), builds(options)
     keys = [k for c in options.cases.split(",") for k in
-            ([k for k in cases if bool(cases[k].get("probe")) == (c == "probes")] if c in ("all", "probes") else [c])]
+            ([k for k in cases if group_of(cases[k]) == c] if c in ("all", "probes", "flex") else [c])]
     names = options.sides.split(",")
+    # An error is never decided by the suite: a run that ended by one waits for a ruling by hand before anything else is done.
+    if waiting := [r["id"] for r in records() if r["status"] == "error" and not r["invalid"] and r.get("ruling") != "failed"]:
+        raise SystemExit(f"{', '.join(waiting)} ended by an error and waits for a ruling. Read its reason (run.json), then either add the reason "
+                         "to its \"invalid\" list (done again) or set \"ruling\": \"failed\" in its run.json (kept, not done again). Then the same command again.")
     if missing := [k for k in keys if k not in cases] + [n for n in names if n.removesuffix("-auto") not in ("plain", *known) or n == "plain-auto"]:
         raise SystemExit(f"unknown: {', '.join(missing)}")
     bases = {n.removesuffix("-auto") for n in names} - {"plain"}
+    # Before the first run of the suite, not when the turn of the faulty side comes.
+    if wrong := [why for b in sorted(bases) if (why := wrong_set(b, known[b]["switches"]))]:
+        raise SystemExit("\n".join(wrong))
     lacking = sorted(b for b in bases if not known[b]["ref"])
     if options.yes and lacking:
         built(lacking[0], known[lacking[0]])        # says what is missing
@@ -472,13 +597,13 @@ def suite(options) -> int:
     plan = []
     for number in range(options.runs):
         for position, case in enumerate(cases[k] for k in keys):
-            sides_of = [n for n in names if not case.get("probe") or n != "plain"]
+            sides_of = [n for n in names if not refused(case, n.removesuffix("-auto"))]
             # Each side comes first in turn, from case to case and from run to run: none always finds the prompt cache cold,
             # or warmed by another.
             turn = (number + position) % len(sides_of) if sides_of else 0
             for name in sides_of[turn:] + sides_of[:turn]:
                 base = name.removesuffix("-auto")
-                auto = name != base or case.get("auto", False)
+                auto = is_free(case, base, name != base)
                 plan.append({"case": case, "name": name, "side": base, "auto": auto, "identity": what.get(base),
                              "setting": setting_of(case, auto, options, version)})
     left = remaining(plan, records())
@@ -496,6 +621,10 @@ def suite(options) -> int:
             stop = record["limit"] and f"{record['id']} met a limit: {record['limit']}. It is marked invalid and will be done again"
             if not stop and (record["broken"] or record["status"] == "interrupted"):
                 stop = f"{record['id']} says nothing about its side: {record['invalid'][0]}. It will be done again"
+            if not stop and record["status"] == "error" and not record["invalid"]:
+                stop = f"{record['id']} ended by an error: {record['reason']}. It waits for a ruling"
+            if not stop and (other := other_fleet(record)):
+                stop = f"the ships of {record['id']} have other models of their own than in {other}: these runs cannot be compared"
         if stop:
             raise SystemExit(f"Stopped: {stop}.\n{len(left) - number} runs left. To go on (after a limit: once the window resets), the same command again:\n  {shlex.join(sys.argv)}")
     return 0
@@ -553,18 +682,38 @@ def table(head: list[str], rows: list[list[str]], left: int = 1) -> list[str]:
     return ["| " + " | ".join(head) + " |", "|" + "---|" * left + "---:|" * (len(head) - left), *("| " + " | ".join(row) + " |" for row in rows), ""]
 
 
+def handed_over(r: dict) -> bool:
+    """Whether the orders a case asks for went to other ships, the flagship editing nothing herself. A finished run needs them done; one
+    stopped by a limit needs them given: the orders the limit cut off are its failure."""
+    if r["status"] in LIMITS:
+        return r.get("orders_given", 0) >= r["orders_min"] and not r.get("flagship_edits")
+    return bool(r.get("orders_met"))
+
+
+def met(r: dict) -> bool:
+    """Whether what a case is for took place in this run: a probe's mechanism, or the orders between ships."""
+    if r["probe_of"]:
+        return bool(r.get("mechanisms", {}).get(r["probe_of"]))
+    return handed_over(r) if r.get("orders_min") else True
+
+
 def case_tables(title: str, runs: list[dict]) -> list[str]:
     columns: dict = {}
     for r in sorted(runs, key=side_of):
         columns.setdefault(side_of(r), []).append(r)
-    probe = runs[0]["probe_of"]
-    # A probe says something only when what it is for took place.
-    counted = {c: [r for r in rs if r["status"] == "finished" and (not probe or r["mechanisms"].get(probe))] for c, rs in columns.items()}
+    probe, least = runs[0]["probe_of"], max(r.get("orders_min") or 0 for r in runs)
+    # A probe, or a case with orders, says something only when what it is for took place.
+    counted = {c: [r for r in rs if kept(r) and met(r)] for c, rs in columns.items()}
     names = [c[1] for c in columns]
     money = lambda rs: f"{sum(r['total']['usd'] for r in rs) / wins:.3f}" if (wins := sum(r["passed"] for r in rs)) else "-"
     rows = [["Passed", *(f"{sum(r['passed'] for r in rs)}/{len(rs)}" for rs in columns.values())]]
-    if probe:
-        rows.append([f"Mechanism met ({probe})", *(f"{sum(bool(r.get('mechanisms', {}).get(probe)) for r in rs)}/{len(rs)}" for rs in columns.values())])
+    if probe or least:
+        rows.append([f"Mechanism met ({probe or f'{least} orders given to other ships; done unless stopped by a limit'})", *(f"{sum(map(met, rs))}/{len(rs)}" for rs in columns.values())])
+        # A run stopped by a limit before its mechanism is shown here, apart: it is in no median.
+        if any(r["status"] in LIMITS and not met(r) for r in runs):
+            rows.append(["Stopped by a limit without the mechanism (in no median)", *(str(sum(r["status"] in LIMITS and not met(r) for r in rs)) for rs in columns.values())])
+    if most := max((r["score"][1] for r in runs if r.get("score")), default=0):
+        rows.append([f"Score, of {most}", *(spread([r["score"][0] for r in rs if r.get("score")]) for rs in counted.values())])
     rows += [[name, *(spread([value(r) for r in rs], digits) for rs in counted.values())] for name, value, digits, _ in MEASURES]
     rows.append(["USD spent per success", *map(money, columns.values())])
     if probe == "switch":
@@ -582,6 +731,101 @@ def case_tables(title: str, runs: list[dict]) -> list[str]:
                 for key in sorted({k for rs in counted.values() for r in rs for k in r[field]}) for c, rs in counted.items() if rs]
         out += table([what, "Side", "API calls", "Fresh input", "Writes 5 min", "Writes 1 h", "Cache reads", "Output", "USD"], rows, 2) if rows else []
     return out + first_table(counted)
+
+
+def short(model: str) -> str:
+    return model.removeprefix("claude-")
+
+
+def dear(r: dict) -> float:
+    """USD on Opus and Fable."""
+    return sum(t["usd"] for m, t in r["models"].items() if measure.rank(m) >= measure.RANKS.index("opus"))
+
+
+def order_tables(runs: list[dict]) -> list[str]:
+    """What each order was rated, and what it was worked on."""
+    rows = []
+    for r in sorted(runs, key=lambda r: (r["case"], side_of(r), r["id"])):
+        for o in r.get("orders") or []:
+            moves = [f"{short(c['from'])} {'↑' if c['up'] else '↓'} {short(c['to'])}" for c in o["changes"]]
+            rows.append([r["id"], str(o["id"]), f"{o['ship'] or 'nobody'} ({short(o['own'])})", o["effort"] or "none", o["think"] or "-",
+                         ", ".join(f"{short(m)} {t['calls']} calls {t['usd']:.3f}" for m, t in o["models"].items()) or "-",
+                         ", ".join(short(e) for e in o["efforts"]) or "-", ", ".join(moves) or "-",
+                         ", ".join(f"{short(c['from'])} to {short(c['to'])} ({c['trigger']})" for c in o["climbs"]) or "-",
+                         f"{sum(c['written'] for c in o['changes']):,}", f"{sum(c['usd'] for c in o['changes']):.3f}", str(o["raised_by_message"]), str(o["sent_back"]), str(o.get("sent_back_all", o["sent_back"])),
+                         "open" if o["seconds"] is None else f"{o['seconds']:,.0f}", f"{o['total']['usd']:.3f}"])
+    if not rows:
+        return []
+    return ["### Orders", "", "A call belongs to the order its ship had open; the review processes and the flagship's own turns belong to none. `Written` is what the "
+            "call after each change of model wrote to the cache. `By message`: messages with an effort, which take their model at once on every side. "
+            "`Sent back`: messages that gave her more to do after she had closed the order, without the first round of fixes that the case's "
+            "own review asks for; `With it` counts that round too.", "",
+            *table(["Run", "Order", "Ship (own model)", "Effort", "Think", "Worked on", "Thinking", "Changes", "Climbs", "Written", "USD of it", "By message", "Sent back", "With it", "Seconds", "USD"], rows, 9)]
+
+
+def model_table(runs: list[dict]) -> list[str]:
+    """USD by model and side, over all the cases with orders."""
+    columns: dict = {}
+    for r in sorted(runs, key=side_of):
+        columns.setdefault(side_of(r), []).append(r)
+    spent = {c: {m: sum(r["models"].get(m, {"usd": 0})["usd"] for r in rs) for m in {m for r in runs for m in r["models"]}} for c, rs in columns.items()}
+    cell = lambda usd, c: f"{usd:.3f} ({usd / whole * 100:.0f} %)" if (whole := sum(spent[c].values())) else "-"
+    rows = [[m, *(cell(spent[c][m], c) for c in columns)] for m in sorted({m for s in spent.values() for m in s}, key=lambda m: (measure.rank(m), m))]
+    rows.append(["Opus and Fable", *(cell(sum(map(dear, rs)), c) for c, rs in columns.items())])
+    return ["### USD by model, all these runs", "", *table(["Model", *(f"{c[1]}, {len(rs)} runs" for c, rs in columns.items())], rows)]
+
+
+def pairs_of(runs: list[dict]) -> tuple[list, list[tuple[dict, dict]]]:
+    """The two builds, and their runs with a result (`kept`) of each case side by side in the order they were made."""
+    sides_of = sorted({side_of(r) for r in runs if r["build"]})
+    if len(sides_of) != 2:
+        return sides_of, []
+    out = []
+    for key in sorted({(r["case"], r["setting"]["case"]) for r in runs}):
+        a, b = (sorted((r for r in runs if kept(r) and side_of(r) == s and (r["case"], r["setting"]["case"]) == key), key=lambda r: r["id"]) for s in sides_of)
+        out += zip(a, b)
+    return sides_of, out
+
+
+def versus(runs: list[dict]) -> list[str]:
+    """The figures a decision between two builds asks for. A pair counts when both of its runs handed the work out (`handed_over`)."""
+    sides_of, pairs = pairs_of(runs)
+    if not pairs:
+        return []
+    pairs = [(a, b) for a, b in pairs if met(a) and met(b)]
+    names, middle = [s[1] for s in sides_of], statistics.median
+    change = lambda a, b: f"{(b / a - 1) * 100:+.1f} %" if a else "-"
+    rows, sums = [], [[0.0, 0.0], [0.0, 0.0]]
+    for case in sorted({a["case"] for a, _ in pairs}):
+        mine = [(a, b) for a, b in pairs if a["case"] == case]
+        usd, seconds = ([middle([value(pair[n]) for pair in mine]) for n in (0, 1)] for value in (lambda r: r["total"]["usd"], lambda r: r["seconds"]))
+        sums = [[x + y for x, y in zip(old, new)] for old, new in zip(sums, (usd, seconds))]
+        rows.append([case, str(len(mine)), *(f"{u:.3f}" for u in usd), change(*usd), str(sum(b["total"]["usd"] < a["total"]["usd"] for a, b in mine)),
+                     *(f"{s:,.0f}" for s in seconds), change(*seconds)])
+    cheaper = sum(b["total"]["usd"] < a["total"]["usd"] for a, b in pairs)
+    chance = sum(math.comb(len(pairs), k) for k in range(cheaper, len(pairs) + 1)) / 2 ** len(pairs) if pairs else 1.0
+    if rows:
+        rows.append(["sum of the medians", str(len(pairs)), *(f"{u:.3f}" for u in sums[0]), change(*sums[0]), f"{cheaper} (sign test, p = {chance:.3f})",
+                     *(f"{s:,.0f}" for s in sums[1]), change(*sums[1])])
+    facts = []
+    for side in sides_of:
+        rs = [r for r in runs if side_of(r) == side]
+        done, wins = [o for r in rs for o in r.get("orders") or []], sum(r["passed"] for r in rs)
+        whole = sum(r["total"]["usd"] for r in rs)
+        deep = [o for o in done if o["effort"] == "deep"]
+        climbs = Counter(c["trigger"] for o in done for c in o["climbs"])
+        facts.append([f"{wins}/{len(rs)}", f"{sum(map(met, rs))}/{len(rs)}", str(sum(r["status"] == "finished" and not r["passed"] and not r.get("orders_left_open") for r in rs)),
+                      f"{whole / wins:.3f}" if wins else "-", f"{sum(map(dear, rs)) / whole * 100:.1f} %" if whole else "-", str(len(done)),
+                      ", ".join(f"{k} {n}" for k, n in sorted(Counter(o["effort"] or "none" for o in done).items())) or "-",
+                      f"{sum(o['think'] in ('xhigh', 'max') for o in deep)}/{len(deep)}", ", ".join(f"{k} {n}" for k, n in sorted(climbs.items())) or "0",
+                      str(sum(bool(o["climbs"]) for o in done)), str(sum(bool(o["sent_back"]) for o in done)), str(sum(bool(o["climbs"] or o["sent_back"]) for o in done)),
+                      str(sum(bool(o.get("sent_back_all", o["sent_back"])) for o in done)),
+                      str(sum(o["raised_by_message"] for o in done)), f"{sum(c['usd'] for o in done for c in o['changes']):.3f}"])
+    labels = ["Passed", "Mechanism met", "Reported done with failed checks", "USD per passed run", "Share of USD on Opus and Fable", "Orders", "Ratings", "Deep ones with think xhigh or max",
+              "Climbs by trigger", "Orders that climbed", "Orders sent back", "Orders with either", "Orders sent back, the review's first round included", "Messages with an effort", "USD written after changes of model"]
+    return [f"### {names[0]} against {names[1]}", "", "Medians of the pairs of valid runs that finished, with their orders done, or were stopped by a limit (a lower bound), with their orders given; `cheaper` is the second build's.", "",
+            *table(["Case", "Pairs", f"USD {names[0]}", f"USD {names[1]}", "Change", "Cheaper", "Seconds", "Seconds", "Change"], rows),
+            *table(["All valid runs", *names], [[label, *(f[n] for f in facts)] for n, label in enumerate(labels)])]
 
 
 def unusual(r: dict) -> list[str]:
@@ -613,47 +857,74 @@ def first_table(counted: dict) -> list[str]:
 def marks_of(r: dict) -> list[str]:
     marks = [f"{r['status']}: {r['reason']}"] if r["status"] != "finished" else []
     marks += [c["name"] + (f" ({c['detail']})" if c["detail"] else "") for c in r["checks"] if not c["ok"] and not c["name"].startswith("(info)")]
-    marks += [f"{k}: {r[k]}" for k in ("differences", "processes_without_calls", "unsplit_calls", "api_errors", "notes", "uncommitted", "orders_left_open", "refused_writes", "tmp_touched") if r.get(k)]
+    marks += [f"{k}: {r[k]}" for k in ("differences", "test_calls", "processes_without_calls", "unsplit_calls", "api_errors", "notes", "uncommitted", "orders_left_open", "refused_writes", "tmp_touched") if r.get(k)]
     marks += [f"new in /tmp, named by no call: {len(r['tmp_unclaimed'])}"] if r.get("tmp_unclaimed") else []     # no names: they may be of other programs
     marks += [f"{name}: {value}" for name, value in (("not all calls can be checked", unusual(r)), ("price differs", price_differs(r))) if value]
     marks += [f"merge refused: {m['branch']}" for m in r.get("merges", []) if not m["ok"]]
     if r["setting"]["effort"] != "free choice" and (odd := [e for e in r["efforts"] if "haiku" not in e and not e.endswith(f" {r['setting']['effort']}")]):
         marks.append(f"another effort than the pin: {odd}")
+    if r.get("orders_min") and not handed_over(r):
+        count, what = ("orders_given", "given to") if r["status"] in LIMITS else ("orders_handed_out", "done by")
+        marks.append(f"mechanism not met: {r.get(count, 0)} orders {what} other ships of {r['orders_min']}, {r.get('flagship_edits', 0)} edits by the flagship herself")
     if r["config_added"]:       # by this run, or by another session meanwhile
         marks.append(f"new in ~/.claude since the run began: {', '.join(r['config_added'])}")
     return marks + ([] if r["settings_untouched"] else ["~/.claude/settings.json changed during the run"])
 
 
+def group_tables(group: list[dict]) -> list[str]:
+    """The cases of runs that may be compared."""
+    out = []
+    for probes in (False, True):
+        cases: dict = {}
+        for r in group:
+            if bool(r["probe_of"]) == probes:
+                cases.setdefault((r["case"], r["setting"]["case"]), []).append(r)
+        if probes and cases:
+            out += ["**Probes**: made to set off one mechanism, for build against build only; not part of the comparison with a plain session. "
+                    "Only runs where the mechanism was met are in the medians.", ""]
+        for (name, version), rs in sorted(cases.items()):
+            out += case_tables(name + (f" (case version {version})" if sum(n == name for n, _ in cases) > 1 else ""), rs)
+    if ordered := [r for r in group if r.get("orders_min")]:
+        out += versus(ordered) + model_table(ordered)
+    return out + order_tables(group)
+
+
 def tables(runs: list[dict]) -> str:
-    valid = [r for r in runs if not r["invalid"]]
+    valid = [r for r in runs if kept(r)]     # no other run is in any figure
     settings: dict = {}
     for r in valid:
         same = {k: v for k, v in r["setting"].items() if k != "case"}
         settings.setdefault(json.dumps(same, sort_keys=True), []).append(r)
-    out = ["Median (lowest-highest) of the valid runs that finished, passed or not. Runs stopped by a limit or an error count in `Passed` and in "
-           "`USD spent per success`. A change is marked when the runs of the two sides overlap, or are fewer than three.", ""]
+    out = ["Median (lowest-highest) of the valid runs that finished, passed or not. A run stopped by a time, spend or message limit counts as failed, and its cost "
+           "and time at the stop are lower bounds in the medians and in `USD spent per success`. Other stops are in no figure. "
+           "A change is marked when the runs of the two sides overlap, or are fewer than three.", ""]
     for text, group in sorted(settings.items()):
         s = json.loads(text)
-        out += [f"## {s['model']}, effort {s['effort']}, Claude Code {s['claude']}{'' if s.get('tmp') else ', /tmp closed to the runs'}", "",
-                "Aliases and helpers: " + ", ".join(f"{a} = {m}" for a, m in s["models"].items()) + ".", ""]
-        for probes in (False, True):
-            cases: dict = {}
-            for r in group:
-                if bool(r["probe_of"]) == probes:
-                    cases.setdefault((r["case"], r["setting"]["case"]), []).append(r)
-            if probes and cases:
-                out += ["**Probes**: made to set off one mechanism, for build against build only; not part of the comparison with a plain session. "
-                        "Only runs where the mechanism was met are in the medians.", ""]
-            for (name, version), rs in sorted(cases.items()):
-                out += case_tables(name + (f" (case version {version})" if sum(n == name for n, _ in cases) > 1 else ""), rs)
+        user = ", ".join(f"{k} {v or 'not set'}" for k, v in (s.get("user") or {}).items())
+        out += [f"## {s['model']}, effort {s['effort']}, Claude Code {s['claude']}" + (f", stage {s['stage']}" if s.get("stage") else "") + ("" if s.get("tmp") else ", /tmp closed to the runs"), "",
+                "Aliases and helpers: " + ", ".join(f"{a} = {m}" for a, m in s["models"].items()) + "." + (f" The user's own settings: {user}." if user else ""), ""]
+        fleets = sorted({json.dumps(r["fleet"]) for r in group if r.get("fleet")})
+        if len(fleets) > 1:
+            out += ["**The ships do not have the same models of their own in all these runs: those that differ are not compared.**", ""]
+        for fleet in fleets or [None]:
+            if fleet:
+                out += ["Ships: " + ", ".join(f"{n} {short(m)}" for n, m in json.loads(fleet).items()) + ".", ""]
+            out += group_tables([r for r in group if not r.get("fleet") or json.dumps(r["fleet"]) == fleet])
     starts = [r["probe"]["usd"] for r in valid if r["build"]]
     if starts:
         out += [f"Overhead of an instance, not counted above: the plan-usage question at each start, {spread(starts, 5)} USD.", ""]
     if len(versions := Counter(r["harness"] for r in valid)) > 1:
         out += ["The runs come from several versions of the harness: " + ", ".join(f"{v} ({n})" for v, n in sorted(versions.items())) + ".", ""]
+    listed = [r for r in runs if not r["invalid"]]
+    if any(r.get("test_calls") for r in listed):
+        sides_of = sorted({side_of(r) for r in listed})
+        out += ["Runs that are valid by the rule of the test call (Claude Code may leave one tiny call after a change of model out of the total it prints; its cost is counted): "
+                + ", ".join(f"{s[1]} {sum(bool(r.get('test_calls')) for r in mine)} of {len(mine)}" for s in sides_of for mine in [[r for r in listed if side_of(r) == s]]) + ".", ""]
+    if none := [r for r in listed if not kept(r)]:
+        out += ["## Runs without a result, in no figure above", "", *(f"- `{r['id']}` ({r['total']['usd']:.3f} USD): {r['status']}: {r['reason']}" for r in none), ""]
     if bad := [r for r in runs if r["invalid"]]:
         out += ["## Invalid runs, in no figure above", "", *(f"- `{r['id']}` ({r['total']['usd']:.3f} USD): " + "; ".join(r["invalid"]) for r in bad), ""]
-    out += ["## To look at", "", *(f"- `{r['id']}`: " + "; ".join(m) for r in valid if (m := marks_of(r)))]
+    out += ["## To look at", "", *(f"- `{r['id']}`: " + "; ".join(m) for r in listed if (m := marks_of(r)))]
     return "\n".join(out) + "\n"
 
 
@@ -665,6 +936,83 @@ def report(options) -> int:
     if options.markdown:
         Path(options.markdown).write_text(text, encoding="utf-8")
     print(text)
+    return 0
+
+
+def flagship_words(folder: Path) -> str:
+    """What the flagship told the Admiral from the moment the first order given to another ship was done, all she told him
+    when none was. Not her last turn alone: a late report can wake her for one that only says it was noted."""
+    db = sqlite3.connect(f"file:{folder / 'bench.db'}?mode=ro", uri=True)
+    flagship, name = db.execute("SELECT id, name FROM ships ORDER BY id LIMIT 1").fetchone()
+    tasks = db.execute("SELECT id, assignee FROM tasks").fetchall()
+    messages = db.execute("SELECT id, author, kind, body FROM messages ORDER BY id").fetchall()
+    db.close()
+
+    def given_and_done(order: int, assignee: str, body: str) -> bool:
+        by = body.startswith(f"✅ Order {order} done by @")
+        if not by and not body.startswith(f"✅ Order {order} closed"):
+            return False
+        if assignee:
+            return assignee.lstrip("@").lower() != name.lower()
+        return by and not body.startswith(f"✅ Order {order} done by @{name}.")
+
+    done = min((number for number, author, _, body in messages if author == "system"
+                and any(given_and_done(order, assignee or "", body) for order, assignee in tasks)), default=0)
+    return "\n\n".join(body for number, author, kind, body in messages
+                       if number > done and kind == "text" and author == str(flagship) and not body.startswith(("→ @", "📣 ")))
+
+
+def veiled(text: str, r: dict) -> str:
+    """Without what tells the sides apart: the run's name, which holds the side's, and the names of models."""
+    text = re.sub(re.escape(r["id"]), "RUN", text, flags=re.I)
+    return re.sub(r"(?:claude-)?\b(?:haiku|sonnet|opus|fable)\b(?:[- ]\d+(?:[-.]\d+)?\b)?", "MODEL", text, flags=re.I)
+
+
+# Words of a run that could still give its side away: a person looks at these before the judge does.
+TELLING = re.compile(r"escalat\w*|\bclimb\w*|stronger model|\bladder\b", re.I)
+
+
+def blind(options) -> int:
+    """The runs of two builds for a judge who must not know which is which: patch and final answer of each under a random
+    code, and the pairs to compare, each twice, in random order. Which code is which run is written to another file."""
+    folder, key = Path(options.folder).resolve(), Path(options.key).resolve()
+    if folder in key.parents:
+        raise SystemExit("the key must lie outside the folder the judge reads")
+    if folder.exists() or key.exists():
+        raise SystemExit(f"{folder if folder.exists() else key} is there already")
+    runs = [r for r in records() if not r["invalid"] and r["side"] in options.sides.split(",") and r.get("orders_min") and r["setting"]["stage"] == options.stage]
+    kinds = {json.dumps([r["setting"] | {"case": ""}, r["fleet"]], sort_keys=True) for r in runs}
+    sides_of, pairs = pairs_of(runs)
+    if len(kinds) != 1 or not pairs:
+        raise SystemExit(f"runs of two builds in the same setting are needed; found {len(kinds)} settings, {len(pairs)} pairs, builds: {', '.join(s[1] for s in sides_of) or 'none'}")
+    chance = random.SystemRandom()
+    letters, digits = "BCDFGHJKLMNPQRSTVWXZ", "23456789"
+    codes = iter(chance.sample([a + b + c for a in letters for b in digits for c in letters], 2 * len(pairs)))
+    tasks = {case["name"]: "\n\n".join(case["turns"]) for case in fixture.cases().values()}
+    known, once, again = {}, [], []
+    for pair in pairs:
+        both = []
+        for r in pair:
+            code, source = next(codes), ROOT / "results" / r["id"]
+            files = {"patch.diff": veiled((source / "result.patch").read_text(errors="replace"), r), "answer.md": veiled(flagship_words(source), r)}
+            (folder / code).mkdir(parents=True)
+            for name, text in files.items():
+                (folder / code / name).write_text(text, encoding="utf-8")
+            known[code] = {"run": r["id"], "side": r["side"], "case": r["case"], "passed": r["passed"],
+                           "telling_words": sorted({w.lower() for text in files.values() for w in TELLING.findall(text)})}
+            both.append(code)
+        chance.shuffle(both)
+        # The second time the other way round: a judge who only prefers the first place contradicts itself.
+        for where, (first, second) in ((once, both), (again, both[::-1])):
+            where.append({"task": tasks[pair[0]["case"]], "first": first, "second": second})
+    chance.shuffle(once)
+    chance.shuffle(again)
+    (folder / "pairs.json").write_text(json.dumps(once + again, indent=1, ensure_ascii=False), encoding="utf-8")
+    key.parent.mkdir(parents=True, exist_ok=True)
+    key.write_text(json.dumps(known, indent=1), encoding="utf-8")
+    told = sum(bool(k["telling_words"]) for k in known.values())
+    print(f"{len(pairs)} pairs, each to compare twice, in {folder}; the key is {key}"
+          + (f". {told} runs hold words that may tell their side: see telling_words in the key" if told else ""))
     return 0
 
 
@@ -697,7 +1045,8 @@ def show(options) -> int:
 def cases(_) -> int:
     for key, case in fixture.cases().items():
         print(f"{key}  {case['title']}: {len(case['turns'])} turn(s), at most {case['max_minutes']} min and {case['max_usd']} USD"
-              + (f"; probe ({case['probe']}), builds only" if case.get("probe") else ""))
+              + (f"; probe ({case['probe']}), builds only" if case.get("probe") else "")
+              + (f"; at least {case['orders_min']} orders, to {', '.join(case['ships'])}" if "ships" in case else ""))
     return 0
 
 
@@ -705,7 +1054,7 @@ def main() -> int:
     top = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = top.add_subparsers(dest="command", required=True)
     versions = argparse.ArgumentParser(add_help=False)
-    versions.add_argument("--build", action="append", metavar="NAME=REF[,ADMIRALTY_X=1]", help="add or replace a build of builds.json")
+    versions.add_argument("--build", action="append", metavar="NAME=REF[,ADMIRALTY_X=1]", help="a new build, or another ref for one of builds.json, whose switches stay")
     p = commands.add_parser("build", parents=[versions])
     p.add_argument("names", nargs="*")
     p.set_defaults(call=build)
@@ -717,13 +1066,14 @@ def main() -> int:
     spending.add_argument("--usd", type=float, help="spend limit instead of the case's")
     spending.add_argument("--claude", help="another claude to run (the tests' fake one)")
     spending.add_argument("--quiet", type=float, default=QUIET)
+    spending.add_argument("--stage", default="", help="a name for these runs, such as pilot: never put together with those of another stage")
     p = commands.add_parser("run", parents=[spending, versions])
     p.add_argument("case", choices=list(fixture.cases()))
     p.add_argument("side", help="plain, or the name of a build")
     p.add_argument("--auto", action="store_true", help="leave model and effort to Admiralty")
     p.set_defaults(call=run)
     p = commands.add_parser("suite", parents=[spending, versions])
-    p.add_argument("--cases", required=True, help="keys, or `all` (the six), or `probes`")
+    p.add_argument("--cases", required=True, help="keys, or `all` (the six), `probes`, or `flex` (those with orders between ships)")
     p.add_argument("--sides", default="plain,before,after", help="plain and builds; NAME-auto leaves the model choice to it")
     p.add_argument("--runs", type=int, default=1)
     p.add_argument("--yes", action="store_true")
@@ -733,6 +1083,12 @@ def main() -> int:
     p.add_argument("--markdown")
     p.add_argument("--only", help="run ids, comma separated")
     p.set_defaults(call=report)
+    p = commands.add_parser("blind", help="patches and answers of two builds under random codes, for a judge")
+    p.add_argument("--sides", required=True, help="two builds, without -auto")
+    p.add_argument("--stage", default="")
+    p.add_argument("--folder", required=True, help="a new folder, all that the judge may read")
+    p.add_argument("--key", required=True, help="a new file outside it, which the judge never reads")
+    p.set_defaults(call=blind)
     p = commands.add_parser("show")
     p.add_argument("run")
     p.set_defaults(call=show)

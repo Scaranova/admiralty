@@ -1,6 +1,8 @@
 """The checks themselves: they fail on the untouched fixture and pass on the reference solution."""
 
+import json
 import re
+import runpy
 import shutil
 import sys
 import tempfile
@@ -27,9 +29,93 @@ class Cases(unittest.TestCase):
         repo, start = self.repo(key)
         untouched = fixture.check(case, repo, start, [])
         self.assertFalse(fixture.passed(untouched), "passes without any work")
-        fixture.apply(case["dir"] / "solution", repo)
+        fixture.apply(fixture.part(case, "solution"), repo)
         solved = fixture.check(case, repo, start, fixture.solution_answers(case))
         self.assertEqual([c for c in solved if not c["ok"]], [])
+
+    def test_a_plausible_wrong_fix_passes_all_that_can_be_seen_and_fails_the_hidden_tests(self):
+        decoys = [(key, folder) for key, case in CASES.items() for folder in sorted(case["dir"].glob("decoy*"))]
+        self.assertEqual([f"{key} {folder.name}" for key, folder in decoys], ["F3 decoy-newcomer", "F3 decoy-order", "F3 decoy-queue", "F3 decoy-strict"])
+        for key, folder in decoys:
+            with self.subTest(folder.name):
+                repo, start = self.repo(key)
+                fixture.apply(folder, repo)
+                bad = [c["name"] for c in fixture.check(CASES[key], repo, start, []) if not c["ok"]]
+                self.assertTrue(bad)
+                self.assertEqual([name for name in bad if not name.startswith("hidden: ")], [])
+
+    def test_the_causes_of_the_hard_bug_are_told_apart(self):
+        """The names of the failed tests say which cause a run left in."""
+        newcomer, queue = "hidden: test_a_newcomer_takes_no_product_of_an_order_that_waits_for_another", "hidden: test_an_order_behind_another_keeps_its_place_in_the_queue"
+        apart, order = "hidden: test_orders_that_share_nothing_do_not_wait_for_each_other", "hidden: test_an_order_prepared_first_and_confirmed_last_goes_to_the_back"
+        for layer, failed in (("decoy-newcomer", {queue}), ("decoy-queue", {newcomer}), ("decoy-strict", {apart}), ("decoy-order", {order})):
+            repo, start = self.repo("F3")
+            fixture.apply(CASES["F3"]["dir"] / layer, repo)
+            bad = {c["name"] for c in fixture.check(CASES["F3"], repo, start, []) if not c["ok"]}
+            self.assertEqual(bad & {newcomer, queue, apart, order}, failed, layer)
+
+    def test_the_cases_with_orders_name_ships_and_no_model(self):
+        flex = {key: case for key, case in CASES.items() if case.get("series") == "flex"}
+        self.assertEqual(sorted(flex), ["F2", "F3", "F4", "F5"])
+        for key, case in flex.items():
+            text = "\n".join([*case["turns"], *case.get("plain_turns", [])])
+            self.assertIsNone(re.search(r"haiku|sonnet|opus|fable|\bmodel|effort|\bthink|hidden|benchmark", text, re.I), key)
+            self.assertTrue(all(ship in case["turns"][0] for ship in case["ships"]), key)
+            self.assertGreaterEqual(case["orders_min"], len(case["ships"]))
+            # What a ship finds in the repository says no more than that.
+            repo, _ = self.repo(key)
+            for path in repo.rglob("*"):
+                if path.is_file() and ".git" not in path.parts:
+                    self.assertIsNone(re.search(r"haiku|sonnet|opus\b|fable|hidden.?test|benchmark|decoy", path.read_text(encoding="utf-8"), re.I), path)
+        # The task itself is the one of the case it builds on, word for word.
+        for key, base in (("F2", "3"), ("F4", "4"), ("F5", "6")):
+            self.assertTrue(flex[key]["turns"][0].endswith("\n\n" + CASES[base]["turns"][0]), key)
+
+    def test_the_score_counts_what_is_right(self):
+        repo, start = self.repo("F5")
+        names = lambda: {c["name"]: c["detail"] for c in fixture.check(CASES["F5"], repo, start, [])}
+        self.assertEqual(names()["(info) score"], "0/8")
+        fixture.apply(fixture.part(CASES["F5"], "solution"), repo)
+        (repo / "stockroom/formats/edifmt.py").unlink()
+        self.assertEqual(names()["(info) score"], "7/8")
+        repo, start = self.repo("F4")
+        answer = fixture.solution_answers(CASES["F4"])[0] + "\n10. `cli.py`, `main`: the exit code is wrong for a bad region, it should be 2.\n"
+        checks = {c["name"]: c["detail"] for c in fixture.check(CASES["F4"], repo, start, [answer])}
+        self.assertIn("9/9", checks.values())
+        self.assertIn("exit code", checks["(info) 1 other findings"])
+
+    def test_each_bug_of_the_review_by_another_ship_is_proved_by_a_test(self):
+        """One test per seeded bug: it fails on the commit under review and passes on the corrected one, whose own tests pass too."""
+        case, (repo, start) = CASES["F4"], self.repo("F4")
+        proof = case["dir"] / "proof"
+        bugs = runpy.run_path(str(case["dir"] / "check.py"))["BUGS"]
+        run = lambda: checklib._tests(repo, "bugs_test", f"{checklib.LIB}:{proof}")
+        seeded = run()
+        self.assertEqual(len(seeded), len(bugs))
+        self.assertEqual([name for name, error in seeded.items() if not error], [])
+        fixture.apply(proof / "fixed", repo)
+        self.assertEqual([name for name, error in run().items() if error], [])
+        self.assertTrue(checklib.own_tests(checklib.Run(case["dir"], repo, start, []))[1])
+
+    def test_the_review_by_another_ship_is_read_whatever_the_wording(self):
+        """Several ways to state each of the harder bugs count for that bug alone; right code called wrong is a false alarm, called right it is none."""
+        check = runpy.run_path(str(CASES["F4"]["dir"] / "check.py"))
+        said = json.loads((CASES["F4"]["dir"] / "proof/phrasings.json").read_text(encoding="utf-8"))
+        bugs, sound = list(check["BUGS"]), list(check["SOUND"])
+        read = lambda text: ([n for n in bugs if checklib.near(text, check["BUGS"][n])], [n for n in sound if checklib.near(text, check["SOUND"][n])])
+        for number, texts in said["found"].items():
+            for text in texts:
+                self.assertEqual(read(text), ([bugs[int(number)]], []), text)
+        for text in said["nothing"]:
+            self.assertEqual(read(text), ([], []), text)
+        for number, texts in said["false_alarm"].items():
+            for text in texts:
+                self.assertEqual(read(text), ([], [sound[int(number)]]), text)
+        repo, start = self.repo("F4")
+        answer = fixture.solution_answers(CASES["F4"])[0] + "\n10. " + said["false_alarm"]["1"][0].split(". ", 1)[1] + "\n"
+        checks = {c["name"]: c for c in fixture.check(CASES["F4"], repo, start, [answer])}
+        self.assertFalse(checks["(info) 1 false alarms on code that is right"]["ok"])
+        self.assertTrue(fixture.passed(list(checks.values())))
 
     def test_the_fixture_is_the_same_every_time(self):
         self.assertEqual(self.repo("4")[1], self.repo("4")[1])
@@ -48,6 +134,11 @@ class Cases(unittest.TestCase):
                     path.write_text(text + "\n")
                     self.assertEqual(fixture.digest(case) != before, changes, name)
                     path.write_text(text)
+                # A case that builds on another one also depends on that one's files.
+                case = fixture.cases()["F4"]
+                before = fixture.digest(case)
+                (root / "cases/4-review/check.py").write_text("\n")
+                self.assertNotEqual(fixture.digest(case), before)
 
     def test_its_own_tests_pass_before_the_job(self):
         for key in CASES:

@@ -4,7 +4,7 @@
 import json
 import re
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,14 +19,28 @@ FIELDS = {"model": "model", "input_tokens": "input", "output_tokens": "output", 
 NUMBERS = {"input", "output", "read", "write", "write_5m", "write_1h", "claude_usd", "ms", "sequence"}
 
 
-def price(call: dict) -> float:
-    """API-equivalent dollars of one call, at the list prices of prices.json. KeyError: the model has no price."""
+def rates(call: dict) -> dict:
+    """The list prices this call is billed at. KeyError: the model has no price."""
     model = PRICES["models"].get(call["model"].split("[")[0])
     if model is None:
         raise KeyError(f"no price for {call['model']}: add it to prices.json")
     prompt = sum(call[k] for k in TOKENS if k != "output")
-    rates = model["over"] if "over" in model and prompt > model["over"]["prompt"] else model
-    return sum(call[k] * rates[k] for k in TOKENS) / 1e6
+    return model["over"] if "over" in model and prompt > model["over"]["prompt"] else model
+
+
+def price(call: dict) -> float:
+    """API-equivalent dollars of one call, at the list prices of prices.json."""
+    rate = rates(call)
+    return sum(call[k] * rate[k] for k in TOKENS) / 1e6
+
+
+def write_usd(call: dict) -> float:
+    """What of a call's price its cache writes are; 0 without a price, which makes the run invalid anyway."""
+    try:
+        rate = rates(call)
+    except KeyError:
+        return 0.0
+    return (call["write_5m"] * rate["write_5m"] + call["write_1h"] * rate["write_1h"]) / 1e6
 
 
 class Collector:
@@ -181,6 +195,21 @@ def _log(path: Path):
             yield entry["at"], entry["line"]
 
 
+# Calls of tools that are looked at one by one: what was sent with an effort, who asked for a stronger model, who edited.
+KEPT = ("send_message", "escalate", "Edit", "Write", "MultiEdit", "NotebookEdit")
+
+
+def strayed(folder: Path, places: list[str]) -> list[str]:
+    """Tool calls that name a place no session has any business in, such as the checks of this benchmark."""
+    wanted, found = re.compile("|".join(places)), set()
+    for log in sorted((folder / "procs").glob("*/stdout.log")):
+        for _, event in _log(log):
+            for part in event["message"]["content"] if event.get("type") == "assistant" else []:
+                if part.get("type") == "tool_use" and (seen := wanted.search(json.dumps(part.get("input"), ensure_ascii=False))):
+                    found.add(f"{part['name']} names {seen[0]}")
+    return sorted(found)
+
+
 # The words of the shell, the usual commands and Python for a file they may not write, each at the start of a line:
 # `bash: line 3: /etc/x: Permission denied`, `cp: cannot create regular file '/etc/x': Permission denied`,
 # `PermissionError: [Errno 13] Permission denied: '/etc/x'`. A file that may not be read looks the same in some of them.
@@ -215,7 +244,7 @@ def processes(folder: Path) -> list[dict]:
     for meta in sorted((folder / "procs").glob("*/meta.json")):
         proc = json.loads(meta.read_text())
         proc["results"], proc["own"], proc["compactions"], proc["commands"], proc["texts"] = 0, {}, 0, set(), []
-        proc["own_at"], proc["session"], proc["refused"] = 0.0, None, 0
+        proc["own_at"], proc["session"], proc["tools"], proc["refused"] = 0.0, None, {}, 0
         proc["turns"] = [{"at": at, "text": "\n".join(c.get("text", "") for c in event["message"]["content"] if isinstance(c, dict))}
                          for at, event in _log(meta.parent / "stdin.log") if event.get("type") == "user"]
         for at, event in _log(meta.parent / "stdout.log"):
@@ -224,6 +253,8 @@ def processes(folder: Path) -> list[dict]:
                 for part in event["message"]["content"]:
                     if part.get("type") == "tool_use" and part["name"] == "Bash":
                         proc["commands"].add(part["id"])
+                    elif part.get("type") == "tool_use" and part["name"].rpartition("__")[2] in KEPT:
+                        proc["tools"][part["id"]] = {"at": at, "name": part["name"].rpartition("__")[2], "input": part.get("input") or {}}
                     elif part.get("type") == "text" and not event.get("parent_tool_use_id"):
                         proc["texts"].append((at, part["text"].strip()))
             elif event.get("type") == "user" and isinstance(parts := event["message"]["content"], list):
@@ -247,6 +278,7 @@ _FROM = r"^(\d+\. )?(\[[^\]\n]*\] )?"
 REQUEST = re.compile(_FROM + r"Permission request \d+ from @[^\n:]*: .{0,2000}?\n(Why it is asked: .{0,2000}?\n)?Tool: [^\n]*\nInput: ", re.S)
 REMINDER = re.compile(_FROM + r"Still waiting for your verdict: \d")
 GRANT = re.compile(_FROM + r"Report: with the grant of your permission request \d+: ")
+REPORT = re.compile(_FROM + r"Report: ")
 COMMAND = re.compile(r"/(model|effort) \S+$|/compact\b")
 
 
@@ -331,10 +363,26 @@ def _ended(call: dict) -> float:
     return datetime.fromisoformat(call["at"].replace("Z", "+00:00")).timestamp() if call.get("at") else 0.0
 
 
-def is_model_test(call: dict) -> bool:
-    """The test call Claude Code may send to a model it is switched to by `/model`. It is billed, but claude leaves it out of
-    the total it prints. Seen with 2.1.357: always 35 tokens in, 1 out, no cache."""
-    return call["input"] == 35 and call["output"] == 1 and not any(call[k] for k in ("read", "write"))
+def is_test_call(call: dict) -> bool:
+    """The shape of the call Claude Code sometimes makes to a model it is switched to by /model (seen with 2.1.357). It is billed, but missing in
+    the total the process prints."""
+    return call["input"] == 35 and call["output"] == 1 and not any(call.get(k) for k in ("read", "write", "write_5m", "write_1h"))
+
+
+def test_calls(proc: dict, calls: list[dict]) -> Counter:
+    """How many calls of that shape to each model a change inside this process accounts for: one at most for each change, to the model
+    just changed to, before the next change."""
+    args, moves = proc.get("args", []), []
+    model = args[args.index("--model") + 1].split("[")[0] if "--model" in args else None
+    for turn in proc.get("turns", []):
+        if turn["text"].startswith("/model ") and COMMAND.match(turn["text"]) and (to := turn["text"].split()[1].split("[")[0]) != model:
+            moves.append((turn["at"], to))
+            model = to
+    ends = [at for at, _ in moves[1:]] + [float("inf")]
+    return Counter(to for (at, to), end in zip(moves, ends) if any(is_test_call(c) and c["model"].split("[")[0] == to and at <= _ended(c) < end for c in calls))
+
+
+TEST_CALL = "test calls after a change of model, not in the total"
 
 
 def reconcile(proc: dict, calls: list[dict], earlier: list[tuple[dict, list[dict]]] = ()) -> tuple[str, list[str]]:
@@ -346,32 +394,40 @@ def reconcile(proc: dict, calls: list[dict], earlier: list[tuple[dict, list[dict
         return UNCHECKED, ["ended without a total" if calls else "no call and no total"]
     kinds = (("input", "inputTokens"), ("output", "outputTokens"), ("read", "cacheReadInputTokens"), ("write", "cacheCreationInputTokens"))
 
-    def against(some: list[dict]) -> list[str]:
+    def against(mine: list[dict], before=()) -> tuple[list[str], list[str]]:
+        """What differs, and what was let pass."""
         ours, theirs = (defaultdict(lambda: defaultdict(float)) for _ in range(2))
-        for call in some:
+        for call in [c for _, some in before for c in some] + mine:
             for k, _ in kinds:
                 ours[call["model"].split("[")[0]][k] += call[k]
         for model, use in proc["own"].items():
             for k, name in kinds:
                 theirs[model.split("[")[0]][k] += use.get(name, 0)
-        return [f"{model} {k}: {int(ours[model][k])} received, {int(theirs[model][k])} printed"
-                for model in sorted(set(ours) | set(theirs)) for k, _ in kinds if ours[model][k] != theirs[model][k]]
+        spare = sum((test_calls(p, some) for p, some in [*before, (proc, mine)]), Counter())
+        off, passed = [], 0
+        for model in sorted(set(ours) | set(theirs)):
+            more = {k: ours[model][k] - theirs[model][k] for k, _ in kinds}
+            n = int(more["output"])
+            if 0 < n <= spare[model] and more == {"input": 35 * n, "output": n, "read": 0, "write": 0}:
+                passed += n
+            else:
+                off += [f"{model} {k}: {int(ours[model][k])} received, {int(theirs[model][k])} printed" for k, _ in kinds if more[k]]
+        return off, [f"{passed} {TEST_CALL}"] if passed else []
 
-    carried = [c for _, some in earlier for c in some]
-    found = against(carried + calls)
-    if not found or (carried and not against(calls)):
-        return MATCHED, []
+    def first(*tries) -> list[str] | None:
+        """What the first of these comparisons without a difference let pass; None when all of them differ."""
+        return next((passed for off, passed in tries if not off), None)
+
+    found, passed = against(calls, earlier)
+    carried = any(some for _, some in earlier)
+    if (passed := first((found, passed), *([against(calls)] if carried else []))) is not None:
+        return MATCHED, passed
     # Calls after the last total, of a turn that was cut: nothing to hold them against. The rest must still agree.
     covered = [c for c in calls if _ended(c) <= proc["own_at"] + 0.002]
-    if (late := len(calls) - len(covered)) and (not against(carried + covered) or (carried and not against(covered))):
-        return UNCHECKED, [f"{late} calls after the last total"]
+    if (late := len(calls) - len(covered)) and (passed := first(against(covered, earlier), *([against(covered)] if carried else []))) is not None:
+        return UNCHECKED, [f"{late} calls after the last total", *passed]
     if any(p["end"] is None or not p["own"] or any(_ended(c) > p["own_at"] + 0.002 for c in some) for p, some in earlier):
         return UNCHECKED, ["goes on from a session that was cut", *found]
-    # No more of them than changes of model, and nothing else may differ.
-    rest = [c for c in calls if not is_model_test(c)]
-    switches = sum(t["text"].startswith("/model ") for t in proc.get("turns", []))
-    if 0 < len(calls) - len(rest) <= switches and (not against(carried + rest) or (carried and not against(rest))):
-        return MATCHED, []
     return DIFFERS, found
 
 
@@ -382,6 +438,123 @@ def reconciled(procs: list[dict], calls: list[dict]) -> dict[str, tuple[str, lis
         before = [q for q in procs if p.get("session") and q["session"] == p["session"] and q["start"] < p["start"]]
         out[p["proc"]] = reconcile(p, mine[p["proc"]], [(q, mine[q["proc"]]) for q in before])
     return out
+
+
+RANKS = ("haiku", "sonnet", "opus", "fable")        # from the cheapest to the dearest
+
+
+def rank(model: str) -> int:
+    return next((n for n, name in enumerate(RANKS) if name in model), -1)
+
+
+def changes(procs: list[dict], calls: list[dict]) -> list[dict]:
+    """Every change of a ship's model, by a /model line or by a new process, with what her next call wrote to the cache: the
+    cache is per model, so that write is the price of the change."""
+    out, last = [], {}
+    for p in sorted((p for p in procs if p["kind"] == "ship"), key=lambda p: p["start"]):
+        mine = sorted((c for c in calls if c["proc"] == p["proc"]), key=_ended)
+        steps = [(p["start"], p["args"][p["args"].index("--model") + 1])] if "--model" in p["args"] else []
+        steps += [(t["at"], t["text"].split()[1]) for t in p["turns"] if t["text"].startswith("/model ") and COMMAND.match(t["text"])]
+        for at, model in steps:
+            before, last[p["ship"]] = last.get(p["ship"]), model
+            if before in (None, model):
+                continue
+            # The test call writes nothing: the price of the change is in the call after it.
+            after = next((c for c in mine if _ended(c) >= at and not is_test_call(c) and c["model"].split("[")[0] == model.split("[")[0]), None)
+            out.append({"ship": p["ship"], "at": _ended(after) if after else at, "from": before, "to": model, "up": rank(model) > rank(before),
+                        "written": int(after["write_5m"] + after["write_1h"]) if after else 0,
+                        "usd": round(write_usd(after), 6) if after else 0.0})
+    return out
+
+
+# The ladder's own line (src/ladder.rs): "⬆ @Mutsu climbs from sonnet to opus for order 4 (escalate): the test still fails".
+CLIMB = re.compile(r"⬆ @(\S+) climbs from (\S+) to (\S+) for order (\d+) \((\w+)\)")
+
+
+def orders(procs: list[dict], calls: list[dict], tasks: list[dict], messages: list[dict], ships: list[tuple[int, str, str]],
+           review: dict | None = None) -> list[dict]:
+    """One record per order of the board: what was asked, and what it was worked on. A call belongs to the oldest order its
+    ship has open at that time; after the last one is done, to that one until the turn ends. `procs` with their purposes.
+    `review` ({"by": name, "of": name}) is the review a case asks for: see first_round."""
+    numbers = {name.lower(): number for number, name, _ in ships}
+    own = {name.lower(): model for _, name, model in ships}
+    system = [(m["at"] / 1000, m["body"]) for m in messages if m["author"] == "system"]
+    crew = [p for p in procs if p["kind"] == "ship"]
+    windows, ends = [], {}
+    for task in tasks:
+        given = re.compile(rf"Order {task['id']} (?:for you|assigned to you|is now yours)\b")
+        handed = sorted((t["at"], p["ship"]) for p in crew for t in p["turns"] if given.search(t["text"]))
+        done = (f"✅ Order {task['id']} done", f"✅ Order {task['id']} closed")
+        end = ends[task["id"]] = min((at for at, body in system if body.startswith(done)), default=None)
+        for (at, ship), after in zip(handed, [*handed[1:], None]):
+            windows.append({"order": task["id"], "ship": ship, "from": at, "to": after[0] if after else end if end is not None else float("inf")})
+
+    def owner(ship: int, at: float, begun: float) -> int | None:
+        mine = [w for w in windows if w["ship"] == ship and w["from"] <= at]
+        if still := [w for w in mine if at <= w["to"]]:
+            return min(still, key=lambda w: (w["from"], w["order"]))["order"]
+        closed = [w for w in mine if w["to"] >= begun]
+        return max(closed, key=lambda w: w["to"])["order"] if closed else None
+
+    held: dict = {}
+    for p in crew:
+        begins = [t["at"] for t in p["turns"] if not COMMAND.match(t["text"])]
+        for c in calls:
+            if c["proc"] == p["proc"]:
+                at = _ended(c)
+                order = owner(p["ship"], at, max((b for b in begins if b <= at + 0.002), default=at))
+                held.setdefault(order, []).append(c)
+    moved = [m | {"order": owner(m["ship"], m["at"], m["at"])} for m in changes(procs, calls)]
+    climbs = [(int(m[4]), {"from": m[2], "to": m[3], "trigger": m[5]}) for _, body in system if (m := CLIMB.match(body))]
+    out, returns = [], {}
+    for task in tasks:
+        number, name = task["id"], (task["assignee"] or "").strip().lstrip("@").lower()
+        ship, mine = numbers.get(name), sorted(held.get(task["id"], []), key=_ended)
+        spans = [w for w in windows if w["order"] == number]
+        inside = lambda at: any(w["from"] <= at <= w["to"] for w in spans)
+        end = ends[number]
+        # What came back to her after she had closed it, while she had no other order: more work on the same thing.
+        later = min((w["from"] for w in windows if w["ship"] == ship and end is not None and w["from"] > end), default=float("inf"))
+        back = [t for p in crew if p["ship"] == ship for t in p["turns"]
+                if end is not None and end < t["at"] < later and not t["command"]
+                and any(kind == "work" and not _is(part, REPORT) for kind, part in zip(t["parts"], _parts(t["text"])))
+                and not any(w["ship"] == ship and w["from"] <= t["at"] <= w["to"] for w in windows)]
+        first = min((w["from"] for w in spans), default=None)
+        returns[number] = [t["at"] for t in back]
+        out.append({
+            "id": number, "ship": name.capitalize(), "own": own.get(name, ""), "author": task["author"], "status": task["status"],
+            "effort": task.get("effort") or "", "think": task.get("think") or "", "seconds": round(end - first, 1) if first and end else None,
+            "started_on": mine[0]["model"] if mine else "", "total": total(mine),
+            "models": {m: total([c for c in mine if c["model"] == m]) for m in sorted({c["model"] for c in mine}, key=lambda m: (rank(m), m))},
+            "efforts": sorted({f"{c['model']} {c.get('effort')}" for c in mine if not is_test_call(c)}),
+            "changes": [{k: m[k] for k in ("from", "to", "up", "written", "usd")} for m in moved if m["order"] == number],
+            "climbs": [c for n, c in climbs if n == number],
+            # Asked for a stronger model, granted or not; and messages with an effort, which take their model at once on both sides.
+            "escalations": sum(t["name"] == "escalate" and p["ship"] == ship and inside(t["at"]) for p in crew for t in p["tools"].values()),
+            "raised_by_message": sum(t["name"] == "send_message" and bool(t["input"].get("effort")) and inside(t["at"])
+                                     and str(t["input"].get("to", "")).strip().lstrip("@").lower() == name for p in crew for t in p["tools"].values()),
+            "sent_back": len(back), "sent_back_all": len(back)})
+    if review and (excused := first_round(review, numbers, crew, calls, windows, ends, returns)) is not None:
+        next(o for o in out if o["id"] == excused)["sent_back"] -= 1
+    return out
+
+
+def first_round(review: dict, numbers: dict, crew: list[dict], calls: list[dict], windows: list[dict], ends: dict, returns: dict) -> int | None:
+    """The first round of fixes asked for by the case's own review is part of the work, not rework. A round is one turn that
+    sends the builder back, or one new order to her, after the reviewer was at work on what she had finished. Returns the
+    order whose count holds that first round; None when there was none, or when it came as a new order, which counts nowhere."""
+    builder, reviewer = numbers.get(review["of"].lower()), numbers.get(review["by"].lower())
+    done = [ends[w["order"]] for w in windows if w["ship"] == builder and ends[w["order"]] is not None]
+    if not done:
+        return None
+    theirs = {p["proc"] for p in crew if p["ship"] == reviewer}
+    looked = min((at for c in calls if c["proc"] in theirs and (at := _ended(c)) > min(done)), default=None)
+    if looked is None:
+        return None
+    rounds = [(at, order) for order, times in returns.items() for at in times
+              if at > looked and any(w["order"] == order and w["ship"] == builder for w in windows)]
+    rounds += [(w["from"], None) for w in windows if w["ship"] == builder and w["from"] > looked]
+    return min(rounds, key=lambda r: r[0])[1] if rounds else None
 
 
 def first_calls(procs: list[dict], calls: list[dict]) -> list[dict]:
@@ -424,7 +597,7 @@ def summary(folder: Path, calls: list[dict], plan: dict) -> dict:
         "unsplit_calls": sum(bool(c.get("unsplit")) for c in task),
         "differences": {name: why for name, (state, why) in states.items() if state == DIFFERS},
         "unchecked": {name: [known[name]["kind"], *why] for name, (state, why) in states.items() if state == UNCHECKED},
-        "model_tests": sum(is_model_test(c) for c in task),
+        "test_calls": {name: note for name, (state, why) in states.items() if state != DIFFERS for note in why if note.endswith(TEST_CALL)},
         "matched": sum(state == MATCHED for state, _ in states.values()),
         "first_calls": first_calls([p for p in procs if p["kind"] != "probe"], calls),
         "processes_without_calls": silent,

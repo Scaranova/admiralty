@@ -1,0 +1,7 @@
+[
+ {
+  "file": "stockroom/store.py",
+  "old": "data[\"returns\"]]",
+  "new": "data.get(\"returns\", [])]"
+ }
+]

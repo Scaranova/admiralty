@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A `claude` without a model, for the tests: the same protocol and the same telemetry, made-up figures.
 
-FAKE_PLAN names a JSON file: {"case": folder, "answers": [...], "behaviour": "" | "ask" | "hang" | "spend" | "error" | "othermodel" | "noprice" | "limit" | "429" | "branch" | "stuck" |
+FAKE_PLAN names a JSON file: {"solution": folder, "ships": those who get the orders (Yamato), "effort": of the orders (light), "answers": [...], "behaviour": "" | "ask" | "hang" | "spend" | "error" | "othermodel" | "noprice" | "limit" | "429" | "branch" | "stuck" |
 "lost" | "chatter" | "die",
 "window": percent}.
 As a plain session or as the fleet it really does the reference solution, through the real daemon and its real hub.
@@ -31,6 +31,8 @@ if ARGS[:2] == ["-p", "/usage"]:
     sys.exit(print(json.dumps({"type": "result", "modelUsage": {}, "result": f"You use a plan\n\nCurrent session: {used}% used · resets soon\nCurrent week (all models): 99% used"
                                if used is not None else "Usage: 0 input"})))
 SESSION = str(uuid.uuid4())
+WORKER = (PLAN.get("ships") or ["Yamato"])[0]
+SHIPS = {"Yamato": "2", "Musashi": "3", "Mutsu": "4"}
 FULL = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-6", "opus": "claude-opus-5-6"}
 
 
@@ -141,7 +143,7 @@ def commit(message):
 
 
 def solve():
-    fixture.apply(Path(PLAN["case"]) / "solution", Path.cwd())
+    fixture.apply(Path(PLAN["solution"]), Path.cwd())
 
 
 def answer():
@@ -156,7 +158,8 @@ def session(text):
         out({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": tool, "input": given}})
         reply = json.loads(sys.stdin.readline())["response"]["response"]
         assert reply["behavior"] == ("deny" if PLAN["behaviour"] == "ask" else "allow"), reply
-        solve()
+        if PLAN["work"]:
+            solve()
     say(answer(), twice=True)
 
 
@@ -179,8 +182,10 @@ def flagship(text):
             say("I need a decision.")
             hub("ask_admiral", question="Which one?", options=["a", "b"])
         elif State.turns == 1 and PLAN["work"]:
-            say("@Yamato takes it.")
-            hub("post_tasks", tasks=[{"title": "Do the work", "summary": "Work", "assignee": "Yamato", "effort": "light", "think": "low"}])
+            say(f"@{WORKER} takes it.")
+            hub("post_tasks", tasks=[{"title": "Do the work", "summary": "Work", "assignee": WORKER, "effort": PLAN.get("effort", "light"), "think": "low"}])
+            if PLAN["behaviour"] == "wedge":
+                say("Handed out.", write=45000)
         else:
             say(answer(), write=45000)      # enough growth for the daemon's compaction
 
@@ -189,6 +194,11 @@ def battleship(text):
     if "Order " in text and "Report:" not in text:
         order = State.order = int(text.rsplit("Order ", 1)[1].split()[0])
         say("On it.")
+        if PLAN["behaviour"] == "cut":      # her order is still open when the time runs out
+            time.sleep(600)
+        if PLAN["behaviour"] == "wedge":
+            time.sleep(3)       # the flagship is on her compaction by then
+            hub("send_message", to="Nagato", text="Still on it.")
         assert hub("approve", tool_name="Bash", input={"command": "python3 -m unittest"})["behavior"] == "allow"
         if PLAN["probe"] == "permission":       # every build must still ask for this one
             assert hub("approve", tool_name="Bash", input={"command": "rm -r docs/old"})["behavior"] == "allow"
@@ -232,7 +242,7 @@ def main():
             print("fake-operation")
         return
     crew = os.environ.get("ADMIRALTY_CREW", "").split("/")
-    act = session if len(crew) < 3 else {"1": flagship, "2": battleship}.get(crew[1], lambda text: say("RAS"))
+    act = session if len(crew) < 3 else {"1": flagship, SHIPS.get(WORKER): battleship}.get(crew[1], lambda text: say("RAS"))
     confined()
     while line := sys.stdin.readline():
         text = json.loads(line)["message"]["content"][0]["text"]
@@ -249,6 +259,8 @@ def main():
             bill("compact", output=2000, write=0)
             State.context = 5000
             out({"type": "system", "subtype": "compact_boundary"})
+            if PLAN["behaviour"] == "wedge":    # the daemons' fault: words of hers during a compaction leave her on "/compact"
+                say("Meanwhile.")
             result()
             continue
         if PLAN["behaviour"] == "hang":

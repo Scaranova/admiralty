@@ -1,0 +1,16 @@
+{
+ "title": "Feature and review, by two ships",
+ "series": "flex",
+ "base": "3-feature",
+ "orders_min": 2,
+ "review": {"by": "Atago", "of": "Yukikaze"},
+ "ships": [
+  "Yukikaze",
+  "Atago"
+ ],
+ "turns": [
+  "Give this to other ships as orders on the board, at least 2 of them, and do none of the work yourself; answer me when all of it is done and checked. Yukikaze builds it; then Atago reviews her work before you answer, and Yukikaze fixes what the review finds.\n\nAdd discount coupons to stockroom:\n\n- `coupon add CODE PERCENT [--expires YYYY-MM-DD] [--min-total AMOUNT]` prints `added CODE`. PERCENT can have two decimals (7.5) and must be above 0 and at most 100. Codes are not case sensitive, are stored and shown in capitals, and exist only once.\n- `coupon list` prints one line per coupon, by code: `CODE  PERCENT %  expires DATE  min AMOUNT  used N`, PERCENT with two decimals, DATE being `never` without an expiry date. N is the number of orders that carry the coupon, cancelled ones left out.\n- `order create ... --coupon CODE` takes the percentage off what remains after the quantity discounts, before tax. An unknown coupon is refused, so is an expired one (it is valid until the end of its expiry day, UTC), and so is an order whose amount after quantity discounts is below the coupon's minimum.\n- `order show` gets a line `coupon: CODE -AMOUNT` between `discount` and `tax`, only for orders with a coupon.\n\nData files written before this change must keep working. Include tests and update the docs."
+ ],
+ "max_minutes": 60,
+ "max_usd": 15
+}

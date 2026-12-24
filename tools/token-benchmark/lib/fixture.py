@@ -23,6 +23,12 @@ def cases() -> dict[str, dict]:
     return found
 
 
+def part(case: dict, name: str) -> Path:
+    """A layer or file of a case: its own, else that of the case it builds on (`base` in case.json)."""
+    own = case["dir"] / name
+    return own if own.exists() or "base" not in case else ROOT / "cases" / case["base"] / name
+
+
 def apply(layer: Path, repo: Path) -> None:
     """A layer: whole files, then edits, each of which must match exactly once, then folders to remove."""
     if (layer / "files").exists():
@@ -46,15 +52,15 @@ def _git(repo: Path, *args: str) -> str:
 def make(case: dict, repo: Path) -> str:
     """A fresh repository for the case; returns its starting commit, the same for every run."""
     shutil.copytree(ROOT / "fixture", repo, ignore=shutil.ignore_patterns("__pycache__"))
-    apply(case["dir"] / "seed", repo)
+    apply(part(case, "seed"), repo)
     _git(repo, "init", "-q", "-b", "main")
     # In the repository itself: the ships commit and the daemon merges without the user's own git settings.
     for key, value in (("user.name", "Dev"), ("user.email", "dev@example.invalid"), ("commit.gpgsign", "false"), ("core.hooksPath", "/dev/null")):
         _git(repo, "config", key, value)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "Stock, orders and reports")
-    if (case["dir"] / "change").exists():
-        apply(case["dir"] / "change", repo)
+    if part(case, "change").exists():
+        apply(part(case, "change"), repo)
         _git(repo, "add", "-A")
         _git(repo, "commit", "-q", "-m", case["change_message"])
     return _git(repo, "rev-parse", "HEAD")
@@ -74,7 +80,7 @@ def confined_check(case: dict, repo: Path, start: str, answers: list[str], tempo
 def digest(case: dict) -> str:
     """Names the fixture, the case and what scores it as they are: runs of different versions are never put together."""
     whole = hashlib.sha256()
-    for folder in (ROOT / "fixture", case["dir"], ROOT / "lib"):
+    for folder in (ROOT / "fixture", case["dir"], *([ROOT / "cases" / case["base"]] if "base" in case else []), ROOT / "lib"):
         for path in sorted(p for p in folder.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
             if folder.name != "lib" or path.name in SCORING:
                 whole.update(str(path.relative_to(ROOT)).encode() + b"\0" + path.read_bytes() + b"\0")
@@ -85,10 +91,10 @@ def check(case: dict, repo: Path, start: str, answers: list[str]) -> list[dict]:
     if str(ROOT / "lib") not in sys.path:
         sys.path.insert(0, str(ROOT / "lib"))
     import checklib
-    spec = importlib.util.spec_from_file_location("check_" + case["name"].replace("-", "_"), case["dir"] / "check.py")
+    spec = importlib.util.spec_from_file_location("check_" + case["name"].replace("-", "_"), part(case, "check.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    run = checklib.Run(case["dir"], repo, start, answers + [""] * (len(case["turns"]) - len(answers)))
+    run = checklib.Run(part(case, "hidden_test.py").parent, repo, start, answers + [""] * (len(case["turns"]) - len(answers)))
     out = []
     try:
         for name, ok, detail in module.check(run):
@@ -103,7 +109,7 @@ def passed(checks: list[dict]) -> bool:
 
 
 def solution_answers(case: dict) -> list[str]:
-    folder = case["dir"] / "solution"
+    folder = part(case, "solution")
     if (folder / "answers.json").exists():
         return json.loads((folder / "answers.json").read_text())
     if (folder / "answer.md").exists():

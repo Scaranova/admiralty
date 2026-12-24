@@ -44,6 +44,7 @@ class Side:
         self.turns: list[dict] = []
         self.permissions = {"allowed": 0, "refused": 0}
         self.replies = 0
+        self.fleet: dict | None = None      # name and model of each ship, for a build
         self.capped = ""        # the fleet was held back by Admiralty's own message limit
         self.notes: list[str] = []
 
@@ -174,6 +175,8 @@ class Fleet(Side):
         with sqlite3.connect(database, timeout=10) as db:
             if job.pin:
                 db.execute("UPDATE ships SET model=?", (job.pin["model"],))
+            # Whose models the free choice starts from: runs of ships with other models are never compared.
+            self.fleet = dict(db.execute("SELECT name, model FROM ships ORDER BY id").fetchall())
             # Operation numbers no other instance uses, so that no path can meet another one's.
             db.execute("INSERT INTO retired(id) VALUES(?)", (10000 + int(time.time()) // 10 % 80000,))
         db.close()
@@ -319,8 +322,23 @@ class Fleet(Side):
             if git("status", "--porcelain", where=tree["dir"]):
                 self.leftovers.append(Path(tree["dir"]).name)
 
+    def _keep_states(self) -> None:
+        """The ships' last states and queues are only in the daemon's memory. A ship still at work at the end though the last
+        line sent to her was "/compact" (a known fault of both builds) makes the run void if messages wait for her: a pause
+        writes those to the database, without a model call."""
+        try:
+            states = self._get("/api/snapshot")["states"]
+            (self.job.results / "states.json").write_text(json.dumps(states, indent=1))
+            # By what was sent to her, not by the state's detail: a later thought of hers wipes "/compact" from it.
+            sent = {p["ship"]: p["turns"][-1]["text"] for p in measure.processes(self.job.results) if p["kind"] == "ship" and p["turns"]}
+            if stuck := [s for s in states if s["state"] == "thinking" and sent.get(s["ship"]) == "/compact"]:
+                self._call(f"/api/operations/{stuck[0]['op']}/messages", {"text": "/pause"})
+        except (OSError, ValueError) as error:      # without the proof, the run counts as it ended
+            self.job.results.joinpath("states.error").write_text(repr(error))
+
     def stop(self) -> None:
         if self.process.poll() is None:
+            self._keep_states()
             self.process.terminate()
             try:
                 self.process.wait(10)
@@ -346,12 +364,25 @@ class Fleet(Side):
         system = [m for m in messages if m["author"] == "system"]
         steps = sum(m["body"].startswith("🔎 @") and "'s step (" in m["body"] for m in system)
         inside, switches = self._inside_orders(orders, system)
+        roster = [tuple(s) for s in target.execute("SELECT id, name, model FROM ships ORDER BY id")]
+        procs = measure.processes(self.job.results)
+        measure.name_purposes(procs)
+        board = measure.orders(procs, self.job.collector.calls, orders, messages, roster, self.job.case.get("review"))
+        # The flagship is asked to hand the work out: an edit of her own in the repository or a worktree says she did not.
+        flagship, name, _ = roster[0]
+        edits = sum(str(t["input"].get("file_path") or t["input"].get("notebook_path")).startswith(str(self.job.work))
+                    for p in procs if p["ship"] == flagship for t in p["tools"].values())
+        given = [o for o in board if o["ship"] not in ("", name)]
+        handed_out = sum(o["status"] == "done" for o in given)
+        least = self.job.case.get("orders_min")
         return {"requests": {"total": len(asked), "by_ships": len(ships), "by_user": len(mine),
                              "refused": sum(b["status"] == "denied" for _, b in asked)},
                 # Whether what the probe cases are for really happened. Of the situation, not of its handling: a build
                 # that handles it better must still show that it met it.
                 "mechanisms": {"permission": len(ships), "switch": inside, "checkpoint": steps},
-                "model_changes_inside_orders": switches}
+                "model_changes_inside_orders": switches,
+                "orders": board, "orders_given": len(given), "orders_handed_out": handed_out, "flagship_edits": edits,
+                "orders_met": None if least is None else handed_out >= least and not edits}
 
     def _inside_orders(self, orders: list[dict], system: list[dict]) -> tuple[int, int]:
         """Messages without an effort that reached a ship while she worked on an order that carried one, and the /model

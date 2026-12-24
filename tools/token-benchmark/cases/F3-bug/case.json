@@ -1,0 +1,16 @@
+{
+ "title": "Hard bug, by another ship",
+ "series": "flex",
+ "orders_min": 1,
+ "ships": [
+  "Mutsu"
+ ],
+ "turns": [
+  "Give this to another ship as an order on the board and do none of the work yourself; answer me when all of it is done and checked. Mutsu takes it.\n\nCustomers complain about our waiting list: their order has to wait for goods, and an order that was confirmed after theirs is served before it, although the two have a product in common. It is rare. Most of the complaints are about orders of several products, but not all of them. Sometimes the later order gets its goods on the very day it is confirmed, sometimes both had been waiting for a while. docs/backorders.md says how it must work. Find out why this happens, fix it, and add tests that would have caught it. Our data file has orders on the waiting list right now: they must be served in the right order too."
+ ],
+ "plain_turns": [
+  "Customers complain about our waiting list: their order has to wait for goods, and an order that was confirmed after theirs is served before it, although the two have a product in common. It is rare. Most of the complaints are about orders of several products, but not all of them. Sometimes the later order gets its goods on the very day it is confirmed, sometimes both had been waiting for a while. docs/backorders.md says how it must work. Find out why this happens, fix it, and add tests that would have caught it. Our data file has orders on the waiting list right now: they must be served in the right order too."
+ ],
+ "max_minutes": 45,
+ "max_usd": 10
+}

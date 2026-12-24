@@ -1,0 +1,16 @@
+{
+ "title": "Large job, split among three ships",
+ "series": "flex",
+ "base": "6-large",
+ "orders_min": 3,
+ "ships": [
+  "Yukikaze",
+  "Musashi",
+  "Yamato"
+ ],
+ "turns": [
+  "Give this to other ships as orders on the board, at least 3 of them, and do none of the work yourself; answer me when all of it is done and checked. Yukikaze takes tsv, jsonl and ini, Musashi xml, markdown and fixed, Yamato edi and cards; each commits her own formats.\n\ndocs/formats describes nine file formats for products, but only CSV exists. Implement the eight others (tsv, jsonl, ini, xml, fixed, markdown, edi, cards) exactly as their documents say. Each is a module in stockroom/formats, registered under its name and its extension, with a thorough test file of its own that covers the round trip, the exact output and every error the document lists. `product import` and `product export` must work with all of them. Update the status line of each document when its format is done. Standard library only."
+ ],
+ "max_minutes": 120,
+ "max_usd": 35
+}
