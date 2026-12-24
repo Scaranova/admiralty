@@ -126,7 +126,8 @@ async fn release_waiting(app: &Arc<App>, op: i64) {
         let ready = t["after"].as_str().unwrap_or("").split(',').filter(|x| !x.is_empty()).all(|x| done.iter().any(|d| d == x));
         if !ready { continue; }
         let id = t["id"].as_i64().unwrap_or(0);
-        let _ = app.db.lock().await.set_task_status(op, id, "open");
+        // Another call may have released it since the board was read.
+        if !app.db.lock().await.release_task(op, id).unwrap_or(false) { continue; }
         let title = t["title"].as_str().unwrap_or("");
         let head = headline(t["summary"].as_str().unwrap_or(""), title);
         app.post(op, "system", "text", &format!("▶ Order {id} released: {head}")).await;
@@ -642,6 +643,9 @@ async fn risk_of(app: &App, me: &crate::db::Ship, o: &crate::db::Operation, tool
     let Some(command) = input["command"].as_str() else {
         dirs.extend(out);
         let edits = !["Read", "Grep", "Glob"].contains(&tool);
+        // Which files a search opens may stand in its pattern instead; !… leaves them out.
+        let picks = input[if tool == "Glob" { "pattern" } else { "glob" }].as_str().filter(|p| !p.starts_with('!'));
+        if let Some(p) = picks.and_then(crate::risk::secret) { return Some(format!("touches {p}")); }
         return ["file_path", "notebook_path", "path"].iter().filter_map(|k| input[*k].as_str()).find_map(|p| crate::risk::file_risk(p, edits, &dirs, &cwd));
     };
     let asks = crate::risk::risk(command, &dirs, &cwd);
@@ -668,7 +672,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     let why = risk_of(&app, &me, &o, tool, &b["input"]).await;
     let standing = tool == "Bash" || me.role == "flagship" || app.db.lock().await.approved(op, me.id, tool).unwrap_or(false);
     let hers = || async { [worktrees_dir(&o.workdir).await, output_folder(&app, op)].into_iter().flatten().any(|d| file_in(&me.permission_mode, tool, &b["input"], &d)) };
-    if standing && why.is_none() || hers().await { return Ok(Json(json!({"allow": true}))); }
+    if why.is_none() && (standing || hers().await) { return Ok(Json(json!({"allow": true}))); }
     let why = why.map(|w| format!("Why it is asked: {w}\n")).unwrap_or_default();
     let sup = if o.kind == "dm" || me.role == "flagship" { None } else { supervisor(&app, &me, &o).await };
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

@@ -478,7 +478,7 @@ impl Db {
 
     /// A waiting order becomes open; false when it was not waiting (any more).
     pub fn release_task(&self, op: i64, id: i64) -> Result<bool> {
-        self.0.execute("UPDATE tasks SET status='open' WHERE id=? AND op=?", params![id, op]).map(|n| n > 0).map_err(Into::into)
+        self.0.execute("UPDATE tasks SET status='open' WHERE id=? AND op=? AND status='waiting'", params![id, op]).map(|n| n > 0).map_err(Into::into)
     }
 
     pub fn brief(&self, op: i64) -> Result<String> {

@@ -211,12 +211,17 @@ pub fn file_risk(path: &str, edits: bool, dirs: &[String], cwd: &str) -> Option<
         Some(p) => std::path::Path::new(&std::env::var("HOME").unwrap_or_default()).join(p),
         None => std::path::Path::new(cwd).join(path),
     };
-    let real = real(&path);
-    let names: Vec<String> = [Some(&path), real.as_ref()].into_iter().flatten().map(|p| p.to_string_lossy().into_owned()).collect();
+    // A .. behind a link leads elsewhere for the system than for a program that shortens the path first: both are looked at.
+    let short = std::path::PathBuf::from(resolve(&path.to_string_lossy()));
+    let (Some(there), Some(shortened)) = (path.canonicalize().ok().or_else(|| real(&path)), real(&short)) else {
+        return Some(format!("cannot tell where {} leads", path.display()));
+    };
+    let reals = [there, shortened];
+    let names: Vec<String> = [&path, &short].into_iter().chain(&reals).map(|p| p.to_string_lossy().into_owned()).collect();
     if let Some(p) = names.iter().find_map(|n| secret(n)) { return Some(format!("touches {p}")); }
     if !edits { return None; }
     if let Some(p) = SETTINGS.iter().find(|p| names.iter().any(|n| mentions(&n.to_lowercase(), p))) { return Some(format!("may change {p}")); }
-    let inside = real.is_some_and(|real| dirs.iter().map(String::as_str).chain(["/tmp"]).filter_map(|d| std::path::Path::new(d).canonicalize().ok())
+    let inside = reals.iter().all(|real| dirs.iter().map(String::as_str).chain(["/tmp"]).filter_map(|d| std::path::Path::new(d).canonicalize().ok())
         .any(|d| real.strip_prefix(d).is_ok_and(|rest| !rest.components().any(|c| OBEYED.iter().any(|o| c.as_os_str().eq_ignore_ascii_case(o))))));
     (!inside).then(|| format!("writes to {}", path.display()))
 }

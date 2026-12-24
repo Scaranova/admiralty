@@ -326,7 +326,8 @@ A desktop hotkey can open the window, e.g. on Hyprland: `bind = SUPER, A, exec, 
 - Sent files are copies kept beside the database until the operation is cleared or deleted.
 - `send_file` refuses secrets (by name, and private keys by content), hidden files, Admiralty's own data, and whatever
   lies outside the operation's folder, the fleet's worktrees, the output folder and `/tmp`, links followed. It does not
-  look inside archives.
+  look inside archives, and does not recognise a copy: a ship who copies the database, or another operation's file, into
+  one of these folders under another name can send it.
 
 ## How it works
 

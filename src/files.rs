@@ -149,7 +149,8 @@ const KEY_STORES: &[&str] = &[".p12", ".pfx", ".jks", ".kdbx", "credentials.json
 
 /// Why this file is not handed out. The page has no login, so a secret is refused, whoever asks. Of the rest, a ship sends what
 /// she reads without asking: her folder (`base`), the operation's, the fleet's worktrees, the output folder and /tmp, hidden
-/// files apart. A copy she makes in one of these passed the risk rule. `from`: as she named it; `real`: where that leads.
+/// files apart. A copy she makes in one of these is not told from her own work (the risk rule asks for a copy of a secret, not
+/// for one of the database). `from`: as she named it; `real`: where that leads.
 /// By name, and by the first lines for a private key: it does not look into an archive.
 async fn kept_back(app: &App, op: i64, base: &str, from: &std::path::Path, real: &std::path::Path) -> anyhow::Result<Option<String>> {
     for p in [from, real] {
@@ -158,8 +159,8 @@ async fn kept_back(app: &App, op: i64, base: &str, from: &std::path::Path, real:
         if let Some(k) = crate::risk::secret(&p).or(store.copied()) { return Ok(Some(format!("it is a secret ({k}), which is never handed out"))); }
     }
     // Other operations' files, and the direct lines.
-    if let Some(data) = tokio::fs::canonicalize(&app.files).await.ok().as_ref().and_then(|f| f.parent()) {
-        let database = real.parent() == Some(data) && real.file_name().is_some_and(|n| n.to_string_lossy().contains(".db"));
+    if let Some(data) = app.files.parent().map(|p| if p.as_os_str().is_empty() { std::path::Path::new(".") } else { p }).and_then(|p| p.canonicalize().ok()) {
+        let database = real.parent() == Some(&data) && real.file_name().is_some_and(|n| n.to_string_lossy().contains(".db"));
         if database || real.starts_with(data.join("files")) { return Ok(Some("it belongs to Admiralty itself".into())); }
     }
     let workdir = app.db.lock().await.operation(op)?.map(|o| o.workdir).unwrap_or_default();
@@ -169,12 +170,15 @@ async fn kept_back(app: &App, op: i64, base: &str, from: &std::path::Path, real:
     Ok(Some("it is hidden, or outside your working folders. If the Admiral needs it, copy it into this operation's output folder under a plain name, and send that".into()))
 }
 
-/// A private key in text form, at the top of the file.
+/// A private key in text form, at the top of the file: on a line of its own, indented or not, or as a quoted value (JSON).
 async fn holds_key(file: &mut tokio::fs::File) -> std::io::Result<bool> {
     let mut top = Vec::new();
     (&mut *file).take(16_384).read_to_end(&mut top).await?;
     file.rewind().await?;
-    Ok(String::from_utf8_lossy(&top).lines().any(|l| l.starts_with("-----BEGIN ") && l.contains("PRIVATE KEY")))
+    Ok(String::from_utf8_lossy(&top).lines().any(|l| l.match_indices("-----BEGIN ").any(|(i, begin)| {
+        let (before, label) = (l[..i].trim_end(), l[i + begin.len()..].split('-').next().unwrap_or(""));
+        (before.is_empty() || l[..i].ends_with(['"', '\''])) && label.contains("PRIVATE KEY")
+    })))
 }
 
 /// RFC 6266: a plain fallback, and the exact name percent-encoded.
