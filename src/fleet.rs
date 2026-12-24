@@ -643,7 +643,9 @@ async fn answer_permission(app: Arc<App>, me: crate::db::Ship, b: Value) -> R {
     // asking ship reads once her turn ends. Recalled or stopped meanwhile, she is not started again for it.
     let waits = app.procs.lock().await.get(&(ship, op)).is_some_and(|tx| !tx.is_closed());
     if let Some(note) = grant_note(id, allow, s(&b, "reason")).filter(|_| waits) {
-        if let Some(asker) = app.db.lock().await.ship(ship).map_err(err)? {
+        // On a line of its own: in the `if let` the lock would be held for the whole block, and deliver takes it too.
+        let asker = app.db.lock().await.ship(ship).map_err(err)?;
+        if let Some(asker) = asker {
             let _ = crate::deliver(app.clone(), asker, op, &me.name, &note).await;
         }
     }
