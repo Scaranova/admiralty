@@ -25,3 +25,9 @@ the medians say. Three runs per side cannot prove an equal success rate.
 
 **What it does not do.** It is kept in its own table and never added to the six cases. It changes no default: the ladder stays off
 whatever comes out. F2 and F4 are tasks that Sonnet passes, so they do not test a ship that starts too low and has to climb.
+
+**Changed after the first pair (F2, one run per side), before the other ten runs.** The harness marked both runs void because each ship's
+process carries `ADMIRALTY_FLAGSHIP`, which the daemon sets itself since 1.2.0 and which is no switch. The check now ignores it. Both runs
+are kept with that one reason removed; the records as first written are beside them (`run.as-recorded.json`). The table also says in how
+many runs all orders were done: the first ladder-on run passed every check of the code with its review and fix orders never started, so
+its cost and time are not those of the whole job.

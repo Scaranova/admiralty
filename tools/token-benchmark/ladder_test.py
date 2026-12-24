@@ -49,14 +49,16 @@ def main() -> int:
         print(f"{on[0]['id']}: {len(low)} of {len(on[0]['orders'])} orders started on a lower rung")
         return 0 if low else 1
     for case in sorted({r["case"] for r in runs}):
-        print(f"\n### {case}\n\n| Side | Passed | USD | Seconds | Orders started lower | Climbs | Orders sent back |\n|---|---|---|---|---|---|---|")
+        print(f"\n### {case}\n\n| Side | Checks passed | All orders done | USD | Seconds | Orders started lower | Climbs | Orders sent back |\n|---|---|---|---|---|---|---|---|")
         cost, time = {}, {}
         for side, name in SIDES.items():
             mine = [r for r in runs if r["case"] == case and r["side"] == side]
             orders = [o for r in mine for o in r["orders"]]
             cost[side], time[side] = [r["total"]["usd"] for r in mine], [r["seconds"] for r in mine]
-            print(f"| {name} | {sum(r['passed'] for r in mine)}/{len(mine)} | {spread(cost[side], '.3f')} | {spread(time[side], '.0f')} | "
+            print(f"| {name} | {sum(r['passed'] for r in mine)}/{len(mine)} | {sum(bool(r['orders_met']) for r in mine)}/{len(mine)} | {spread(cost[side], '.3f')} | {spread(time[side], '.0f')} | "
                   f"{sum(map(lower, orders))}/{len(orders)} | {sum(len(o['climbs']) for o in orders)} | {sum(bool(o['sent_back']) for o in orders)} |")
+        if short := [r["id"] for r in runs if r["case"] == case and not r["orders_met"]]:
+            print(f"\nNot comparable in cost and time as they stand: {', '.join(short)} ended with orders open, so part of the work was not done.")
         print(f"\nLadder on against off: cost {apart(cost['v120'], cost['v130'])}; time {apart(time['v120'], time['v130'])}.")
     print("\nEach run:")
     for r in runs:
