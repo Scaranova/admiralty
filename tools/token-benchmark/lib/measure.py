@@ -4,7 +4,7 @@
 import json
 import re
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -363,6 +363,28 @@ def _ended(call: dict) -> float:
     return datetime.fromisoformat(call["at"].replace("Z", "+00:00")).timestamp() if call.get("at") else 0.0
 
 
+def is_test_call(call: dict) -> bool:
+    """The shape of the call Claude Code sometimes makes to a model it is switched to by /model (seen with 2.1.357). It is billed, but missing in
+    the total the process prints."""
+    return call["input"] == 35 and call["output"] == 1 and not any(call.get(k) for k in ("read", "write", "write_5m", "write_1h"))
+
+
+def test_calls(proc: dict, calls: list[dict]) -> Counter:
+    """How many calls of that shape to each model a change inside this process accounts for: one at most for each change, to the model
+    just changed to, before the next change."""
+    args, moves = proc.get("args", []), []
+    model = args[args.index("--model") + 1].split("[")[0] if "--model" in args else None
+    for turn in proc.get("turns", []):
+        if turn["text"].startswith("/model ") and COMMAND.match(turn["text"]) and (to := turn["text"].split()[1].split("[")[0]) != model:
+            moves.append((turn["at"], to))
+            model = to
+    ends = [at for at, _ in moves[1:]] + [float("inf")]
+    return Counter(to for (at, to), end in zip(moves, ends) if any(is_test_call(c) and c["model"].split("[")[0] == to and at <= _ended(c) < end for c in calls))
+
+
+TEST_CALL = "test calls after a change of model, not in the total"
+
+
 def reconcile(proc: dict, calls: list[dict], earlier: list[tuple[dict, list[dict]]] = ()) -> tuple[str, list[str]]:
     """The calls we received for a process against the total it printed itself: the state, and why it is not `matched`.
     `earlier`: the processes that had the same session before, with their calls. A resumed session goes on from their total."""
@@ -372,25 +394,38 @@ def reconcile(proc: dict, calls: list[dict], earlier: list[tuple[dict, list[dict
         return UNCHECKED, ["ended without a total" if calls else "no call and no total"]
     kinds = (("input", "inputTokens"), ("output", "outputTokens"), ("read", "cacheReadInputTokens"), ("write", "cacheCreationInputTokens"))
 
-    def against(some: list[dict]) -> list[str]:
+    def against(mine: list[dict], before=()) -> tuple[list[str], list[str]]:
+        """What differs, and what was let pass."""
         ours, theirs = (defaultdict(lambda: defaultdict(float)) for _ in range(2))
-        for call in some:
+        for call in [c for _, some in before for c in some] + mine:
             for k, _ in kinds:
                 ours[call["model"].split("[")[0]][k] += call[k]
         for model, use in proc["own"].items():
             for k, name in kinds:
                 theirs[model.split("[")[0]][k] += use.get(name, 0)
-        return [f"{model} {k}: {int(ours[model][k])} received, {int(theirs[model][k])} printed"
-                for model in sorted(set(ours) | set(theirs)) for k, _ in kinds if ours[model][k] != theirs[model][k]]
+        spare = sum((test_calls(p, some) for p, some in [*before, (proc, mine)]), Counter())
+        off, passed = [], 0
+        for model in sorted(set(ours) | set(theirs)):
+            more = {k: ours[model][k] - theirs[model][k] for k, _ in kinds}
+            n = int(more["output"])
+            if 0 < n <= spare[model] and more == {"input": 35 * n, "output": n, "read": 0, "write": 0}:
+                passed += n
+            else:
+                off += [f"{model} {k}: {int(ours[model][k])} received, {int(theirs[model][k])} printed" for k, _ in kinds if more[k]]
+        return off, [f"{passed} {TEST_CALL}"] if passed else []
 
-    carried = [c for _, some in earlier for c in some]
-    found = against(carried + calls)
-    if not found or (carried and not against(calls)):
-        return MATCHED, []
+    def first(*tries) -> list[str] | None:
+        """What the first of these comparisons without a difference let pass; None when all of them differ."""
+        return next((passed for off, passed in tries if not off), None)
+
+    found, passed = against(calls, earlier)
+    carried = any(some for _, some in earlier)
+    if (passed := first((found, passed), *([against(calls)] if carried else []))) is not None:
+        return MATCHED, passed
     # Calls after the last total, of a turn that was cut: nothing to hold them against. The rest must still agree.
     covered = [c for c in calls if _ended(c) <= proc["own_at"] + 0.002]
-    if (late := len(calls) - len(covered)) and (not against(carried + covered) or (carried and not against(covered))):
-        return UNCHECKED, [f"{late} calls after the last total"]
+    if (late := len(calls) - len(covered)) and (passed := first(against(covered, earlier), *([against(covered)] if carried else []))) is not None:
+        return UNCHECKED, [f"{late} calls after the last total", *passed]
     if any(p["end"] is None or not p["own"] or any(_ended(c) > p["own_at"] + 0.002 for c in some) for p, some in earlier):
         return UNCHECKED, ["goes on from a session that was cut", *found]
     return DIFFERS, found
@@ -424,7 +459,8 @@ def changes(procs: list[dict], calls: list[dict]) -> list[dict]:
             before, last[p["ship"]] = last.get(p["ship"]), model
             if before in (None, model):
                 continue
-            after = next((c for c in mine if _ended(c) >= at and c["model"].split("[")[0] == model.split("[")[0]), None)
+            # The test call writes nothing: the price of the change is in the call after it.
+            after = next((c for c in mine if _ended(c) >= at and not is_test_call(c) and c["model"].split("[")[0] == model.split("[")[0]), None)
             out.append({"ship": p["ship"], "at": _ended(after) if after else at, "from": before, "to": model, "up": rank(model) > rank(before),
                         "written": int(after["write_5m"] + after["write_1h"]) if after else 0,
                         "usd": round(write_usd(after), 6) if after else 0.0})
@@ -490,7 +526,7 @@ def orders(procs: list[dict], calls: list[dict], tasks: list[dict], messages: li
             "effort": task.get("effort") or "", "think": task.get("think") or "", "seconds": round(end - first, 1) if first and end else None,
             "started_on": mine[0]["model"] if mine else "", "total": total(mine),
             "models": {m: total([c for c in mine if c["model"] == m]) for m in sorted({c["model"] for c in mine}, key=lambda m: (rank(m), m))},
-            "efforts": sorted({f"{c['model']} {c.get('effort')}" for c in mine}),
+            "efforts": sorted({f"{c['model']} {c.get('effort')}" for c in mine if not is_test_call(c)}),
             "changes": [{k: m[k] for k in ("from", "to", "up", "written", "usd")} for m in moved if m["order"] == number],
             "climbs": [c for n, c in climbs if n == number],
             # Asked for a stronger model, granted or not; and messages with an effort, which take their model at once on both sides.
@@ -561,6 +597,7 @@ def summary(folder: Path, calls: list[dict], plan: dict) -> dict:
         "unsplit_calls": sum(bool(c.get("unsplit")) for c in task),
         "differences": {name: why for name, (state, why) in states.items() if state == DIFFERS},
         "unchecked": {name: [known[name]["kind"], *why] for name, (state, why) in states.items() if state == UNCHECKED},
+        "test_calls": {name: note for name, (state, why) in states.items() if state != DIFFERS for note in why if note.endswith(TEST_CALL)},
         "matched": sum(state == MATCHED for state, _ in states.values()),
         "first_calls": first_calls([p for p in procs if p["kind"] != "probe"], calls),
         "processes_without_calls": silent,

@@ -570,6 +570,14 @@ class Tables(unittest.TestCase):
         text = tb.tables([*self.campaign(), self.ordered("after", 2.0, 4), self.ordered("poc", 5.0, 4) | {"orders_met": False}])
         self.assertIn("| sum of the medians | 3 |", text)
 
+    def test_the_runs_valid_by_the_rule_of_the_test_call_are_counted_for_each_side(self):
+        self.assertNotIn("test call", tb.tables(self.campaign()))
+        runs = self.campaign()
+        runs[1]["test_calls"] = {"p": "1 test calls"}
+        text = tb.tables([*runs, self.ordered("poc", 9.0, 4, invalid=["bad"], test_calls={"p": "1 test calls"})])
+        self.assertRegex(text, r"rule of the test call .*: after abc 0 of 3, poc abc 1 of 3\.")
+        self.assertIn("test_calls: ", text)
+
     def test_runs_of_ships_with_other_models_are_not_compared(self):
         self.assertNotIn("are not compared", tb.tables(self.campaign()))
         text = tb.tables([*self.campaign(), self.ordered("poc", 99.0, 4) | {"fleet": {"Nagato": "opus", "Mutsu": "opus"}}])
@@ -634,8 +642,8 @@ class Counting(unittest.TestCase):
     def followed(self, turns, calls, tasks, system, tools=(), model="claude-sonnet-5-6", reviewer=(), review=None):
         """measure.orders on a made-up session of Mutsu's; times in seconds."""
         stamp = lambda s: f"1970-01-01T00:{s // 60:02}:{s % 60:02}Z"
-        calls = [dict.fromkeys(measure.TOKENS, 0) | {"proc": "m", "at": stamp(at), "model": name, "effort": "high", "write_5m": written, "output": 1000, "source": "sdk"}
-                 for at, name, written in calls]
+        calls = [dict.fromkeys(measure.TOKENS, 0) | {"proc": "m", "at": stamp(at), "model": name, "effort": "high", "write_5m": written, "output": 1000, "source": "sdk", **dict(*more)}
+                 for at, name, written, *more in calls]
         for call in calls:
             call["usd"] = measure.price(call)
         mutsu = {"proc": "m", "kind": "ship", "ship": 4, "start": 0.0, "args": ["--model", model], "texts": [], "turns": [{"at": at, "text": text} for at, text in turns], "tools": {}}
@@ -824,6 +832,40 @@ class Counting(unittest.TestCase):
         before = [(self.proc(4), [at(2, 4, 5)])]
         self.assertEqual(state(self.proc(), [at(8, 3)], before), "matched")
         self.assertEqual(state(self.proc(), [at(8, 2)], before), "differs")
+
+    def test_a_test_call_after_a_change_of_model_is_let_pass_and_nothing_else(self):
+        opus, sonnet = "claude-opus-5-6", "claude-sonnet-5-6"
+        at = lambda second, output, input, model=opus, **more: {"model": model, "input": input, "output": output, "read": 0, "write": 0, "at": f"1970-01-01T00:00:{second:02}Z"} | more
+        to = lambda second, model=opus: {"at": float(second), "text": f"/model {model}"}
+        work, test = at(6, 7, 5), at(5, 1, 35)
+        changed = self.proc(args=["--model", sonnet], turns=[to(4)])
+        self.assertEqual(measure.reconcile(changed, [test, work]), ("matched", [f"1 {measure.TEST_CALL}"]))
+        self.assertEqual(measure.reconcile(self.proc(args=["--model", sonnet], turns=[to(1), to(2, sonnet), to(4)]), [at(1, 1, 35), test, work]), ("matched", [f"2 {measure.TEST_CALL}"]))
+        for what, proc, calls in (
+                ("a second one for the same change", changed, [test, test, work]),
+                ("36 tokens in", changed, [at(5, 1, 36), work]),
+                ("2 out", changed, [at(5, 2, 35), work]),
+                ("with cache", changed, [test | {"read": 10}, work]),
+                ("another model", changed, [at(5, 1, 35, sonnet), work]),
+                ("the model of the change before", self.proc(args=["--model", sonnet], turns=[to(2), to(4, sonnet)]), [test, work]),
+                ("before the change", changed, [at(3, 1, 35), work]),
+                ("no change", self.proc(args=["--model", sonnet]), [test, work]),
+                ("a /model line to the model it had", self.proc(args=["--model", opus], turns=[to(4)]), [test, work]),
+                ("something else differs too", changed, [test, at(6, 6, 5)])):
+            self.assertEqual(measure.reconcile(proc, calls)[0], "differs", what)
+        # One that is in the total is no difference.
+        whole = {opus: {"inputTokens": 40, "outputTokens": 8, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}}
+        self.assertEqual(measure.reconcile(changed | {"own": whole}, [test, work]), ("matched", []))
+        # The turn was cut later, or the session went on in another process: the total still lacks it.
+        self.assertEqual(measure.reconcile(changed, [test, work, at(12, 9, 0)]), ("cannot be checked", ["1 calls after the last total", f"1 {measure.TEST_CALL}"]))
+        self.assertEqual(measure.reconcile(self.proc(args=["--model", opus]), [at(8, 3, 0)], [(changed | {"own": self.proc(4)["own"]}, [test, at(6, 4, 5)])])[0], "matched")
+
+    def test_the_price_of_a_change_of_model_is_in_the_call_after_the_test_call(self):
+        turns = [(10, "/model claude-opus-5-6"), (10, "[Nagato] Order 4 for you: add it")]
+        calls = [(5, "claude-sonnet-5-6", 0), (11, "claude-opus-5-6", 0, {"input": 35, "output": 1, "effort": None}), (13, "claude-opus-5-6", 22604)]
+        order, = self.followed(turns, calls, [{"id": 4}], [(30, "✅ Order 4 done by @Mutsu. ok")])
+        self.assertEqual([c["written"] for c in order["changes"]], [22604])
+        self.assertEqual((order["efforts"], order["total"]["calls"]), (["claude-opus-5-6 high"], 2))      # its cost stays counted
 
     def test_distinct_calls_are_not_taken_for_one(self):
         with tempfile.TemporaryDirectory() as folder:

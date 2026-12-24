@@ -846,7 +846,7 @@ def first_table(counted: dict) -> list[str]:
 def marks_of(r: dict) -> list[str]:
     marks = [f"{r['status']}: {r['reason']}"] if r["status"] != "finished" else []
     marks += [c["name"] + (f" ({c['detail']})" if c["detail"] else "") for c in r["checks"] if not c["ok"] and not c["name"].startswith("(info)")]
-    marks += [f"{k}: {r[k]}" for k in ("differences", "processes_without_calls", "unsplit_calls", "api_errors", "notes", "uncommitted", "orders_left_open", "refused_writes", "tmp_touched") if r.get(k)]
+    marks += [f"{k}: {r[k]}" for k in ("differences", "test_calls", "processes_without_calls", "unsplit_calls", "api_errors", "notes", "uncommitted", "orders_left_open", "refused_writes", "tmp_touched") if r.get(k)]
     marks += [f"new in /tmp, named by no call: {len(r['tmp_unclaimed'])}"] if r.get("tmp_unclaimed") else []     # no names: they may be of other programs
     marks += [f"{name}: {value}" for name, value in (("not all calls can be checked", unusual(r)), ("price differs", price_differs(r))) if value]
     marks += [f"merge refused: {m['branch']}" for m in r.get("merges", []) if not m["ok"]]
@@ -905,6 +905,10 @@ def tables(runs: list[dict]) -> str:
     if len(versions := Counter(r["harness"] for r in valid)) > 1:
         out += ["The runs come from several versions of the harness: " + ", ".join(f"{v} ({n})" for v, n in sorted(versions.items())) + ".", ""]
     listed = [r for r in runs if not r["invalid"]]
+    if any(r.get("test_calls") for r in listed):
+        sides_of = sorted({side_of(r) for r in listed})
+        out += ["Runs that are valid by the rule of the test call (Claude Code may leave one tiny call after a change of model out of the total it prints; its cost is counted): "
+                + ", ".join(f"{s[1]} {sum(bool(r.get('test_calls')) for r in mine)} of {len(mine)}" for s in sides_of for mine in [[r for r in listed if side_of(r) == s]]) + ".", ""]
     if none := [r for r in listed if not kept(r)]:
         out += ["## Runs without a result, in no figure above", "", *(f"- `{r['id']}` ({r['total']['usd']:.3f} USD): {r['status']}: {r['reason']}" for r in none), ""]
     if bad := [r for r in runs if r["invalid"]]:

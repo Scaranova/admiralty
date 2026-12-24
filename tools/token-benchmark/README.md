@@ -78,7 +78,10 @@ whoever made it (turn, subagent, compaction, helper), with its request id and th
 sent twice count once; a call is written down before it is priced. Each process's sum is held against the running total it prints
 (`modelUsage`), with one of three results: matched; differs, which makes the run invalid; cannot be checked, for a process that was
 killed or prints no total (`report` lists them, except the naming helper, which never prints one). A resumed session goes on from the
-total of its earlier process, and is compared so. The price is compared with Claude Code's own (`cost_usd`), and a difference shown.
+total of its earlier process, and is compared so. When a model changes inside a process, Claude Code sometimes sends one tiny call to the
+new model and leaves it out of the total it prints. A difference made only of such calls is let pass: each exactly 35 tokens in, 1 out, no
+cache, to the model just changed to, one at most for each change. Their cost is counted, and the report says how many runs of each side are
+valid by this rule. The price is compared with Claude Code's own (`cost_usd`), and a difference shown.
 Nothing is taken from
 Admiralty's own token figures, which differ between builds. Only the figures of an event are stored, never its account fields.
 
