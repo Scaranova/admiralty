@@ -719,6 +719,23 @@ fn still_open(tasks: &[Value], ship: &Ship, from: &str) -> Option<(String, bool)
     Some((format!("(Order {} of @{} is still open on the board{wait}. If it is finished: complete_task with its id.)", ids.join(", "), ship.name), waited))
 }
 
+/// A ship's report to the flagship while that ship has an open order: one line, so that board and plan are not left
+/// behind. Nothing for any other message; nothing is closed here.
+pub fn close_hint(db: &crate::db::Db, o: &crate::db::Operation, to: &Ship, from: &str, text: &str) -> String {
+    if to.id != o.flagship || to.name == from || !text.starts_with("Report:") || text.starts_with("Report: with the grant") { return String::new(); }
+    let Some(sender) = db.ships().ok().and_then(|v| v.into_iter().find(|s| s.name == from)) else { return String::new() };
+    let tasks = db.tasks(o.id).unwrap_or_default();
+    let ids: Vec<String> = open_orders(&tasks, &sender).into_iter().map(|t| t["id"].to_string()).collect();
+    if ids.is_empty() { return String::new(); }
+    let plan = crate::night_watch::running(db, to.id, o.id);
+    // Her report already says the order is open (still_open): only the plan is left to say.
+    if text.contains("is still open on the board") {
+        return plan.map(|n| format!("\n(Once accepted, update its step in night watch plan {n} too.)")).unwrap_or_default();
+    }
+    let step = plan.map(|n| format!(" and update its step in night watch plan {n}")).unwrap_or_default();
+    format!("\n(Order {} of @{from} still open: if you accept this report, complete_task{step}.)", ids.join(", "))
+}
+
 /// Takes the oldest line still to be answered by Claude Code itself.
 fn own_answer(app: &App, key: (i64, i64)) -> Option<Own> {
     let own = app.own_answers.lock().unwrap().get_mut(&key)?.pop_front()?;
@@ -940,6 +957,28 @@ mod tests {
         tasks.push(task(5, "Atago", "waiting", "Nagato", "12"));
         assert!(super::still_open(&tasks, &ship, "Nagato").unwrap().1);
         assert!(super::still_open(&tasks, &ship, "Musashi").is_none());
+    }
+
+    #[test]
+    fn a_report_to_the_flagship_reminds_her_of_the_open_order() {
+        let db = crate::db::Db::open(":memory:").unwrap();
+        let ships = db.ships().unwrap();
+        let flag = ships.iter().find(|s| s.role == "flagship").unwrap();
+        let other = ships.iter().find(|s| s.role == "battleship").unwrap();
+        let op = db.create_operation("x", "op", flag.id, "/tmp").unwrap();
+        let o = db.operation(op).unwrap().unwrap();
+        let hint = |to, text: &str| super::close_hint(&db, &o, to, &other.name, text);
+        assert_eq!(hint(flag, "Report: done"), "");
+        let id = db.add_task(op, "t", "", &other.name, &flag.name, "", "", "").unwrap();
+        db.set_task_status(op, id, "open").unwrap();
+        let line = hint(flag, "Report: done");
+        assert!(line.contains(&format!("Order {id} of @{}", other.name)) && line.contains("complete_task") && !line.contains("plan"), "{line}");
+        assert_eq!(hint(flag, "Look at this"), "");
+        assert_eq!(hint(flag, "Report: with the grant of your permission request 7: yes"), "");
+        assert_eq!(hint(flag, "Report: done\n(Order 1 is still open on the board.)"), "");
+        assert_eq!(hint(other, "Report: done"), "");
+        db.complete_task(op, id, "ok").unwrap();
+        assert_eq!(hint(flag, "Report: done"), "");
     }
 
     #[test]

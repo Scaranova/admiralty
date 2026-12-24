@@ -83,6 +83,14 @@ fn last(db: &Db) -> anyhow::Result<Option<Plan>> {
     Ok(db.last_night_watch_plan()?.and_then(|(n, b)| parse(n, &b)))
 }
 
+/// The plan of hers whose steps still move and concern this operation: its number.
+pub fn running(db: &Db, ship: i64, op: i64) -> Option<i64> {
+    all(db).unwrap_or_default().into_iter().rev()
+        .find(|p| p.ship == ship && !p.ended && !p.back && (p.op == op || p.steps.iter().any(|s| s.op == op))
+              && p.steps.iter().any(|s| !matches!(s.state.as_str(), "done" | "left out")))
+        .map(|p| p.n)
+}
+
 /// For the page: every open plan and the newest closed ones, the oldest first.
 pub fn snapshot(db: &Db) -> Value {
     let mut closed = 0;

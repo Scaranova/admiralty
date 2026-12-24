@@ -297,8 +297,10 @@ pub fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str)
         if !joined {
             app.post(op, "system", "text", &format!("@{caller} calls in @{} ({}) as reinforcement.", to.name, to.class.to_lowercase())).await;
         }
+        let raw = text.clone();
         // A newcomer gets the situation instead of the whole history; the others, what was said since their last message.
         let mut text = agent::with_context(&context::for_delivery(&app, &to, &o, joined, &from, &text).await?, &from, &text);
+        text += &agent::close_hint(&*app.db.lock().await, &o, &to, &from, &raw);
         if from != "Admiral" { text += &app.count_talk(op).await; }
         agent::send(app, to, op, &from, &text).await
     })
