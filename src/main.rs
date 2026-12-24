@@ -306,6 +306,27 @@ pub fn err(e: impl std::fmt::Display) -> (axum::http::StatusCode, String) {
     (axum::http::StatusCode::BAD_REQUEST, e.to_string())
 }
 
+/// The running program's own name for itself, shown at the foot of the sidebar and by /status. The page is read from disk
+/// and can be newer than the program, so it never writes a version of its own.
+pub fn version() -> String {
+    label(env!("CARGO_PKG_VERSION"), option_env!("ADMIRALTY_COMMIT"), switches::on(switches::LADDER))
+}
+
+fn label(version: &str, commit: Option<&str>, ladder: bool) -> String {
+    let commit = commit.map(|c| format!(" · {c}")).unwrap_or_default();
+    format!("Admiralty {version}{commit}{}", if ladder { " · flexible effort on" } else { "" })
+}
+
+#[cfg(test)]
+mod version_tests {
+    #[test]
+    fn the_label_names_the_version_the_commit_if_known_and_flexible_effort() {
+        assert_eq!(super::label("1.2.1", Some("5d38e34"), false), "Admiralty 1.2.1 · 5d38e34");
+        assert_eq!(super::label("1.2.1", Some("5d38e34+"), true), "Admiralty 1.2.1 · 5d38e34+ · flexible effort on");
+        assert_eq!(super::label("1.2.1", None, false), "Admiralty 1.2.1");
+    }
+}
+
 async fn snapshot(State(app): S) -> R {
     let db = app.db.lock().await;
     let states: Vec<Value> = app.states.lock().unwrap().iter()
@@ -318,7 +339,7 @@ async fn snapshot(State(app): S) -> R {
     let briefs: HashMap<String, String> = db.operations().map_err(err)?.into_iter()
         .filter_map(|o| db.brief(o.id).ok().filter(|b| !b.is_empty()).map(|b| (o.id.to_string(), b))).collect();
     Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?, "briefs": briefs,
-                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "night_watch_plan": night_watch::snapshot(&db), "thinks": app.thinks.lock().unwrap().iter().map(|((s, o), t)| json!({"ship": s, "op": o, "think": t})).collect::<Vec<_>>(), "models": app.models.lock().unwrap().iter().map(|((s, o), m)| json!({"ship": s, "op": o, "model": m})).collect::<Vec<_>>(), "shells": app.running(), "tokens": app.tokens_snapshot()})))
+                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "night_watch_plan": night_watch::snapshot(&db), "thinks": app.thinks.lock().unwrap().iter().map(|((s, o), t)| json!({"ship": s, "op": o, "think": t})).collect::<Vec<_>>(), "models": app.models.lock().unwrap().iter().map(|((s, o), m)| json!({"ship": s, "op": o, "model": m})).collect::<Vec<_>>(), "shells": app.running(), "tokens": app.tokens_snapshot(), "version": version()})))
 }
 
 /// Asks the plan usage with the cheapest possible call (Haiku, one word, no tools, no MCP).

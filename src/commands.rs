@@ -153,6 +153,7 @@ async fn status(app: &App) -> anyhow::Result<String> {
         s.extend(runs.iter().filter(|r| r.0 == o.id).map(|r| r.1.clone()));
     }
     let plan = format!("{}**Plan usage**: {}", if app.paused_at().is_some() { "⏸ **Fleet paused**: `/resume` takes up the work.\n" } else { "" }, app.usage_line());
+    let plan = format!("{plan}\n{}", crate::version());
     Ok(if s.is_empty() { format!("No operation under way.\n\n{plan}") } else { format!("{}\n\n{plan}", s.join("\n")) })
 }
 

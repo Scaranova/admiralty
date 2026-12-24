@@ -148,7 +148,9 @@ Type your first order on the home page: an operation is created and the flagship
 
 ## Versions
 
-The program itself shows no version number: these names stand for commits.
+The program shows its version and the commit it was built from at the foot of the left sidebar and in `/status` (a `+`
+after the commit: the tree had uncommitted changes). To raise the version, change `version` in `Cargo.toml` and build.
+Before 1.2.1 the program showed none: these names stand for commits.
 
 - **1.0.0** (`c7d8764`, tag `before-1.2.0`): the chat, the fleet and its order board, reviews, permissions judged by risk.
 - **1.1.0** (`3a60295`): tokens, cost and time of every turn in the database, a stricter risk rule, fixes to permission
@@ -166,6 +168,9 @@ The program itself shows no version number: these names stand for commits.
 - **1.3.0** (included, not enabled: no benefit proven): 1.2.0 with flexible effort and models. An order of the board starts at most one model
   below the one its effort allows, and climbs to it when the ship says she is stuck or a second full review still has findings.
   In its trial of 12 runs, the feature job was finished in 0 of 3 runs with it on, against 3 of 3 with it off.
+
+- **1.2.1**: a "Back to chat" button and idle ships in the isometric office, a flagship who only manages (she gives out
+  all work, so your next message does not wait), and the version shown.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 
