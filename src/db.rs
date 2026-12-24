@@ -430,8 +430,11 @@ impl Db {
         Ok(())
     }
 
+    /// It waits while one of the orders in `after` (their numbers, with commas) is not done in this operation.
     pub fn add_task(&self, op: i64, title: &str, summary: &str, assignee: &str, author: &str, after: &str, effort: &str, think: &str) -> Result<i64> {
-        let status = if after.is_empty() { "open" } else { "waiting" };
+        let done = |id: &str| self.0.query_row("SELECT 1 FROM tasks WHERE id=? AND op=? AND status='done'", params![id.parse::<i64>().unwrap_or(0), op], |_| Ok(())).optional();
+        let mut status = "open";
+        for id in after.split(',').filter(|x| !x.is_empty()) { if done(id)?.is_none() { status = "waiting"; } }
         self.0.execute("INSERT INTO tasks(id,op,title,assignee,status,note,author,after,effort,summary,think)
              VALUES(1+max((SELECT COALESCE(max(id),0) FROM tasks),(SELECT COALESCE(max(id),0) FROM retired_orders)),?,?,?,?,'',?,?,?,?,?)",
                        params![op, title, assignee, status, author, after, effort, summary, think])?;

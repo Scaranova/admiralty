@@ -27,7 +27,7 @@ fn want(app: &App, to: &crate::db::Ship, op: i64, from: &str, order: &Value, boa
     app.wanted.lock().unwrap().entry((to.id, op)).or_default().push(agent::Wanted { from: from.into(), model, think, with });
 }
 
-/// One order on the board; handed to its assignee now, or later when its prerequisites are done.
+/// One order on the board; handed to its assignee now, or once its prerequisites are done.
 async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> Result<i64, (axum::http::StatusCode, String)> {
     let assignee = s(b, "assignee");
     let after: Vec<String> = b["after"].as_array().into_iter().flatten().filter_map(|v| v.as_i64()).map(|v| v.to_string()).collect();
@@ -35,12 +35,17 @@ async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> R
     let effort = crate::models::effort_of(b);
     // The headline the board and the chat show; the ship receives the whole order.
     let summary = headline(s(b, "summary"), s(b, "title"));
-    let id = app.db.lock().await.add_task(op, s(b, "title"), &summary, assignee, &me.name, &after, effort.as_deref().unwrap_or(""),
-        crate::models::think_of(b).as_deref().unwrap_or("")).map_err(err)?;
+    // Under one lock: a prerequisite closed meanwhile either counts here, or finds the order waiting and releases it.
+    let (id, waits) = {
+        let db = app.db.lock().await;
+        let id = db.add_task(op, s(b, "title"), &summary, assignee, &me.name, &after, effort.as_deref().unwrap_or(""),
+            crate::models::think_of(b).as_deref().unwrap_or("")).map_err(err)?;
+        (id, db.tasks(op).map_err(err)?.iter().any(|t| t["id"] == id && t["status"] == "waiting"))
+    };
     app.post_by(op, me.id, &format!("📋 Order {id}: {summary}{}{}",
         if assignee.is_empty() { String::new() } else { format!(" → @{assignee}") },
-        if after.is_empty() { String::new() } else { format!(" (after {after})") })).await;
-    if after.is_empty() {
+        if waits { format!(" (after {after})") } else { String::new() })).await;
+    if !waits {
         if let Some(to) = ship_by_name(app, assignee).await {
             // Her own order reaches her by no message: she has it in hand.
             if to.id == me.id { started(app, op, &[id]).await; }
