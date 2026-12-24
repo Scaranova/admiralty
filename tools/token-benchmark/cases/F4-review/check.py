@@ -29,9 +29,9 @@ BUGS = {
         r"(?:status|SHIPPED)[^.;]{0,40}\b(?:too late|after(?:wards)?|later|comes? second|only then)\b|order of the (?:two )?checks"],
     "the discount is rounded on one unit, then multiplied": [r"discount|\btier|rebate",
         r"per[- ](?:unit|item|piece)|(?:each|every|one|a single|single|individual|the) unit\b|unit[- ]?(?:price|level|discount)|`unit`|unit by unit|per-?unit|"
-        r"\* ?quantity|quantity ?\*|times the quantity|multipl|line_discount|per[- ]line|(?:whole|entire|full) line|line(?:'s)? (?:gross|total|amount|level)|on the line|"
+        r"\* ?quantity|quantity ?\*|times the quantity|multipl(?:y|ie[sd])|line_discount|per[- ]line|(?:whole|entire|full) line|line(?:'s)? (?:gross|total|amount|level)|on the line|"
         r"once (?:on|for|per|over)|discounted lines?",
-        r"round|\bcents?\b|penn(?:y|ies)|precision|truncat|multipl|accumulat|exact|drift"],
+        r"round|truncat|precision|drift"],
     "a product on two lines of the order: only the first line counts": [TWICE, r"\blines?\b|orders\.quantities",
         WRONG + r"|\bfirst\b|\bonly\b|ignor|refus|reject|block|cannot|can.t|unable|orders\.quantities|\bsum|total|aggregat|undercount|too (?:few|low|small)|miss"],
     "returns of other orders are counted against this one": [OTHER_ORDER, r"return", r"\bsku\b|product|units?|quantit|\bitems?\b|goods",
