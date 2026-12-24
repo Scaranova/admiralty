@@ -15,6 +15,16 @@ For whoever works on Admiralty next. Remove an entry in the commit that fixes it
   what to do when she commits directly on that branch. Add a test in `tools/fleet-test/`.
 - **Status:** postponed by the Admiral on 24 December 2026. Expect more reviews, so more cost, once it works.
 
+### The benchmark tool does not notice dropped connections
+
+- **Seen:** in the plain run of case L2 (`1224-164154-L2-plain`, 24 December 2026) the network failed from 16:42 to 16:46.
+  Claude Code tried again 13 times (ECONNRESET, EAI_AGAIN), but the record says `api_errors: 0` and the run counts as valid.
+  Its time is worthless, and a call that was cut but billed is in the cost.
+- **Cause:** `tools/token-benchmark` counts the errors that reach its collector. The repeated attempts stand only in the
+  session's transcript, as system lines with `"subtype":"api_error"`.
+- **To fix:** count those lines after each run, store the number, and leave such a run's time out of the medians.
+- **Until then:** search the transcripts for `"subtype":"api_error"` before you quote a time.
+
 ### Merge does not see a branch named in an order
 
 - **Seen:** work committed on a branch the flagship named herself is not found by the Merge button.
