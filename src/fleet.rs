@@ -536,27 +536,51 @@ fn folder_of(root: &std::path::Path, op: i64) -> Option<String> {
     Some(dir.to_string_lossy().into_owned())
 }
 
-/// A link made in this command could lead a later write of the same command out of the output folder.
-fn links(command: &str) -> bool {
-    command.contains("symlink") || command.contains(".link(") || command.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "ln")
+/// Why a shell command may not count `out` as the ship's own folder, though it writes nowhere else: the text of a command does
+/// not show where a link leads.
+fn barred(command: &str, out: &str) -> Option<String> {
+    if links(command) { return Some("it writes to the output folder and may put a link there in the same command: apart, each would run unasked".into()); }
+    leads_out(out).map(|w| format!("it writes to the output folder, and {w}; until that is gone, every shell write there is asked for"))
 }
 
-/// A link below `dir` leads out of it, a file there has a second name that may stand elsewhere, or there is too much in it to look: its shell writes are then asked for, since the
-/// text of a command does not show where a link leads.
-fn leads_out(dir: &str) -> bool {
-    let Ok(top) = std::path::Path::new(dir).canonicalize() else { return true };
+/// A link made in this command, or copied or unpacked with more to follow, could lead a later write of the same command
+/// out of the output folder.
+fn links(command: &str) -> bool {
+    let named = |c: char| c.is_alphanumeric() || c == '_';
+    let calls = command.match_indices('(').any(|(i, _)| command[..i].rsplit(|c| !named(c)).next().unwrap_or("").to_lowercase().contains("link"));
+    if calls || command.contains("symlink") || command.split(|c| !named(c)).any(|w| w == "ln") { return true; }
+    let parts: Vec<&str> = command.split([';', '&', '|', '\n']).collect();
+    parts.iter().enumerate().any(|(i, part)| {
+        let words: Vec<&str> = part.split(|c: char| c.is_whitespace() || "'\"`()".contains(c)).filter(|w| !w.is_empty()).map(|w| w.rsplit('/').next().unwrap_or(w)).collect();
+        let copies = words.iter().position(|w| *w == "cp").is_some_and(|at| words[at..].iter().any(|w| match w.strip_prefix("--") {
+            Some(long) => ["l", "s", "a", "r", "no-d", "p"].iter().any(|x| long.starts_with(x)),
+            None => w.starts_with('-') && w.contains(['s', 'l', 'a', 'd', 'P', 'R', 'r']),
+        }));
+        let unpacks = words.iter().any(|w| ["tar", "bsdtar", "unzip", "7z", "cpio", "rsync", "clone"].contains(w) || ["extractall", "unpack_archive", "copytree"].iter().any(|x| w.ends_with(x)));
+        words.first() == Some(&"link") || (copies || unpacks) && parts[i + 1..].iter().any(|p| !p.trim().is_empty())
+    })
+}
+
+/// What below `dir` could lead a write out of it: a link, or a file with a second name that may stand elsewhere. Or there is
+/// too much in it to look. A link to a file only root may write (the python of a virtual environment) leads nowhere.
+fn leads_out(dir: &str) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let unread = |p: &std::path::Path| Some(format!("{} cannot be read", p.display()));
+    let Ok(top) = std::path::Path::new(dir).canonicalize() else { return unread(std::path::Path::new(dir)) };
+    let harmless = |p: &std::path::Path| p.starts_with(&top) || p.metadata().is_ok_and(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0);
     let (mut folders, mut seen) = (vec![top.clone()], 0);
     while let Some(f) = folders.pop() {
-        let Ok(list) = std::fs::read_dir(&f) else { return true };
+        let Ok(list) = std::fs::read_dir(&f) else { return unread(&f) };
         for e in list.flatten() {
             seen += 1;
-            let Ok(kind) = e.file_type() else { return true };
-            if seen > 20_000 || kind.is_symlink() && !e.path().canonicalize().is_ok_and(|p| p.starts_with(&top)) { return true; }
-            if kind.is_dir() { folders.push(e.path()); }
-            else if e.metadata().is_ok_and(|m| std::os::unix::fs::MetadataExt::nlink(&m) > 1) { return true; }
+            if seen > 20_000 { return Some("it holds more than 20,000 files, too many to look through for links".into()); }
+            let Ok(m) = e.metadata() else { return unread(&e.path()) };
+            if m.is_symlink() && !e.path().canonicalize().is_ok_and(|p| harmless(&p)) { return Some(format!("{} is a link that leads out of it", e.path().display())); }
+            if m.is_dir() { folders.push(e.path()); }
+            else if m.nlink() > 1 { return Some(format!("{} is a hard link, the same file as one that may stand elsewhere (git clone --no-hardlinks makes none)", e.path().display())); }
         }
     }
-    false
+    None
 }
 
 /// A file tool at work in the fleet's worktrees or an operation's output folder (`dir`): reading, and editing for a ship who accepts edits. Links are
@@ -591,10 +615,18 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     let mut why = String::new();
     if s(&b, "tool_name") == "Bash" {
         let command = s(&b["input"], "command");
-        let out = output_folder(&app, op).filter(|d| !links(command) && !leads_out(d));
-        let dirs: Vec<String> = [Some(o.workdir.clone()), worktrees_dir(&o.workdir).await, out].into_iter().flatten().collect();
+        let mut dirs: Vec<String> = [Some(o.workdir.clone()), worktrees_dir(&o.workdir).await].into_iter().flatten().collect();
         let cwd = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or_else(|| o.workdir.clone());
-        match crate::risk::risk(command, &dirs, &cwd) {
+        let mut asks = crate::risk::risk(command, &dirs, &cwd);
+        if let (Some(_), Some(out)) = (&asks, output_folder(&app, op)) {
+            dirs.push(out.clone());
+            // Looked through only when the folder is what matters.
+            if crate::risk::risk(command, &dirs, &cwd).is_none() {
+                let c = command.to_string();
+                asks = tokio::task::spawn_blocking(move || barred(&c, &out)).await.unwrap_or(asks);
+            }
+        }
+        match asks {
             None => return Ok(Json(json!({"allow": true}))),
             Some(w) => why = format!("Why it is asked: {w}\n"),
         }
@@ -787,7 +819,7 @@ mod tests {
 
         // The shell: the same folder, and nothing beside it.
         let asks = |c: &str| {
-            let dirs: Vec<String> = [Some("/work/repo".to_string()), Some(out.clone()).filter(|d| !links(c) && !leads_out(d))].into_iter().flatten().collect();
+            let dirs: Vec<String> = [Some("/work/repo".to_string()), Some(out.clone()).filter(|d| barred(c, d).is_none())].into_iter().flatten().collect();
             crate::risk::risk(c, &dirs, "/work/repo").is_some()
         };
         // /tmp is free anyway: judged as if the folder stood elsewhere.
@@ -800,19 +832,26 @@ mod tests {
                   format!("rm -rf {o}/a"), format!("cat ~/.ssh/config > {o}/x")] { assert!(far(&c, o), "{c}"); }
 
         // Links: made in the same command, there from before, and one that stays inside.
-        for c in ["ln -s /home/u out/l; echo x > out/l/a", "python3 -c 'os.symlink(a, b)'"] { assert!(links(c), "{c}"); }
-        assert!(!links("echo 'a link to the vuln' > only.md; grep x_ln y"), "not as a word of a text");
+        for c in ["ln -s /home/u out/l; echo x > out/l/a", "python3 -c 'os.symlink(a, b)'", "node -e 'fs.linkSync(a, b)'", "python3 -c 'p.hardlink_to(q)'", "cd out; link /home/u/f f; echo x > f",
+                  "cp -s /home/u/f out/l && echo x > out/l", "/bin/cp -rl a out/l; echo x > out/l", "cp a out/l --symbolic-link\necho x > out/l", "ls | xargs cp -s -t out; echo x > out/l",
+                  "cp -a a out && echo x > out/a/l", "tar xf a.tar -C out && echo x > out/l", "git clone a out/a; echo x > out/a/l", "python3 -c 'tarfile.open(a).extractall(b)'; echo x > out/l"] { assert!(links(c), "{c}"); }
+        for c in ["echo 'a link to the vuln' > only.md; grep x_ln y", "cp a.md out/a-list.md && echo x > out/b", "cp -r a out/a", "tar xf a.tar -C out", "cp -f a out/a; echo x > out/b"] { assert!(!links(c), "{c}"); }
         std::os::unix::fs::symlink(format!("{out}/new"), format!("{out}/inside")).unwrap();
-        assert!(leads_out(&out), "it leads nowhere yet");
+        assert!(leads_out(&out).is_some(), "it leads nowhere yet");
         std::fs::create_dir_all(format!("{out}/new")).unwrap();
-        assert!(!leads_out(&out) && !asks(&format!("echo x > {out}/r.md")));
+        assert!(leads_out(&out).is_none() && !asks(&format!("echo x > {out}/r.md")));
         std::fs::write(base.join("theirs"), "").unwrap();
         std::fs::hard_link(base.join("theirs"), format!("{out}/new/theirs")).unwrap();
-        assert!(leads_out(&out), "a file that also stands elsewhere");
+        assert!(leads_out(&out).is_some(), "a file that also stands elsewhere");
         std::fs::remove_file(format!("{out}/new/theirs")).unwrap();
-        assert!(!leads_out(&out));
+        std::os::unix::fs::symlink("/bin/sh", format!("{out}/new/python")).unwrap();
+        assert_eq!(leads_out(&out), None, "only root writes there");
+        std::os::unix::fs::symlink("/", format!("{out}/new/root")).unwrap();
+        assert!(barred(&format!("echo x > {out}/r.md"), &out).unwrap().contains("new/root is a link"));
+        std::fs::remove_file(format!("{out}/new/root")).unwrap();
+        assert!(leads_out(&out).is_none());
         std::os::unix::fs::symlink(&private, format!("{out}/new/way")).unwrap();
-        assert!(leads_out(&out) && !writes(format!("{out}/new/way/x")));
+        assert!(leads_out(&out).is_some() && !writes(format!("{out}/new/way/x")));
         std::os::unix::fs::symlink(&private, root.join("op9")).unwrap();
         assert_eq!(folder_of(&root, 9), None);
         std::os::unix::fs::symlink(&private, base.join("linked")).unwrap();

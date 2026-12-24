@@ -687,7 +687,7 @@ fn behind_compactions(app: &App, key: (i64, i64), sent: bool) -> usize {
 /// report, and whether other orders wait for it. Small models forget complete_task, and those would wait for ever.
 async fn left_open(app: &App, ship: &Ship, op: i64, from: &str) -> Option<(String, bool)> {
     let key = (ship.id, op);
-    if app.asked.lock().unwrap().contains(&key) || app.inbox.lock().unwrap().contains_key(&key) || app.shells_line(ship.id, op).is_some() { return None; }
+    if app.asked.lock().unwrap().contains(&key) || app.in_review.lock().unwrap().contains(&key) || app.inbox.lock().unwrap().contains_key(&key) || app.shells_line(ship.id, op).is_some() { return None; }
     let tasks = app.db.lock().await.tasks(op).ok()?;
     still_open(&tasks, ship, from)
 }

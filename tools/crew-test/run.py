@@ -10,7 +10,7 @@ import concurrent.futures, glob, http.client, json, os, re, shutil, signal, sock
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFINE = os.path.join(HERE, "../token-benchmark/lib/confine.py")
 SWITCHES = dict.fromkeys(("ADMIRALTY_SHORT_TOOLS", "ADMIRALTY_ONE_CALL_VERDICT", "ADMIRALTY_CACHE_5M", "ADMIRALTY_COMPACT_BY_DEBT", "ADMIRALTY_COMPACT_AT_EXPIRY"), "1")
-LIMIT, SETTLED = 420, 6     # seconds: a run at most; the flagship at rest with orders given
+LIMIT, SETTLED = 180, 6     # seconds: a run at most (she then works alone, or beside her crew); the flagship at rest with orders given
 
 SHIM = """#!/usr/bin/python3 -I
 import os, sys
@@ -75,12 +75,13 @@ def run(out, side, binary, key, number):
             given = sql(f"SELECT 1 FROM tasks WHERE op={op}") or sql(f"SELECT 1 FROM messages WHERE op={op} AND author='1' AND body LIKE '→ @%'")
             chosen = chosen or (time.time() - begun if given else None)
             rest = (rest or time.time()) if state.get(1) in ("standby", "waiting") else None
+            if chosen and time.time() - begun - chosen > 60: break      # chosen, and she works on herself
             if rest and time.time() - rest > (SETTLED if given else 4 * SETTLED): break
         tasks = [dict(zip(("id", "assignee", "effort", "think", "after", "status", "summary"), t)) for t in sql(f"SELECT id,assignee,effort,think,after,status,summary FROM tasks WHERE op={op}")]
         asked = [b[:200] for (b,) in sql(f"SELECT body FROM messages WHERE op={op} AND kind='question'")]
         sent = [b[:200] for (b,) in sql(f"SELECT body FROM messages WHERE op={op} AND author='1' AND body LIKE '→ @%'")]
         crew = sorted({t["assignee"].strip("@") for t in tasks} | {b[3:].split(":")[0] for b in sent})
-        spent = sql(f"SELECT COALESCE(SUM(usd),0), COALESCE(SUM(calls),0), COALESCE(SUM(input+cache_write+cache_read+output),0) FROM spending WHERE op={op}")[0]
+        spent = (0, 0, 0) if not sql("SELECT 1 FROM sqlite_master WHERE name='spending'") else sql(f"SELECT COALESCE(SUM(usd),0), COALESCE(SUM(calls),0), COALESCE(SUM(input+cache_write+cache_read+output),0) FROM spending WHERE op={op}")[0]
         row = {"order": key, "side": side, "run": os.path.basename(top), "ships": len(crew), "crew": crew,
                "at_once": len({t["assignee"] for t in tasks if t["status"] == "open"} or crew),
                "models": {s["name"]: s["model"] for s in names.values() if s["name"] in crew}, "tasks": tasks, "sent": sent, "asked": asked,

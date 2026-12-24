@@ -125,8 +125,10 @@ pub async fn request_review(app: Arc<App>, me: Ship, op: i64, summary: &str, tes
     let intent = format!("{}\nTests she ran: {tests}", intent(&app, &me, op, summary).await);
     app.post(op, "system", "text", &format!("🔎 Full review of @{} ({}): @{} runs four passes, @{} tries to disprove the findings.",
         me.name, c.stat, finder.name, judge.name)).await;
+    app.in_review.lock().unwrap().insert((me.id, op));
     tokio::spawn(async move {
         let outcome = full_review(&app, &me, &finder, &judge, &c, &intent).await;
+        app.in_review.lock().unwrap().remove(&(me.id, op));
         for s in [&finder, &judge] { app.state(s.id, op, "standby", ""); }
         // The operation may have been deleted meanwhile.
         if app.db.lock().await.operation(op).ok().flatten().is_none() { return; }

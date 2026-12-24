@@ -274,6 +274,21 @@ def a_report_with_the_order_still_open_says_so(f):
     assert "still open" not in f.got("Nagato")[-1], f.got("Nagato")[-1]
 
 
+def nobody_is_told_to_close_an_order_in_review(f):
+    """@Mutsu ends her turn while her full review runs: her order goes on, and the giver hears of it only afterwards."""
+    f.order("@Mutsu join")
+    f.idle()
+    f.commit("a", f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu")
+    review = [["request_review", {"summary": "all", "tests": "none"}], ["say", "In review."]]
+    f.tell("Nagato", "post_task", {"title": "build it\nDO: " + json.dumps(review), "assignee": "Mutsu"}, idle=False)
+    f.until(lambda: [t for t in f.got("Nagato") if "In review." in t])
+    assert not [t for t in f.got("Mutsu") if "full review of your branch" in t], "the review ended too early for this test"
+    assert "still open" not in f.got("Nagato")[-1], f.got("Nagato")[-1]
+    f.until(lambda: [t for t in f.got("Mutsu") if "full review of your branch" in t])
+    f.idle()
+    assert "is still open on the board" in f.got("Nagato")[-1], f.got("Nagato")[-1]
+
+
 def the_output_folder_needs_no_permission(f):
     out = f"{f.dir}/output/op{f.op}"
     f.order("@Atago hello")
@@ -1310,7 +1325,7 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (a_grant_with_a_note_leaves_the_daemon_answering, {}), (a_grant_with_a_note_leaves_the_daemon_answering, ON),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_report_with_the_order_still_open_says_so, {}), (the_output_folder_needs_no_permission, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_report_with_the_order_still_open_says_so, {}), (nobody_is_told_to_close_an_order_in_review, {"FAKE_OFFICER_S": "2"}), (the_output_folder_needs_no_permission, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 LADDER = {"ADMIRALTY_LADDER": "1"}
 FAULTS = {"FAKE_OFFICER_SAYS": "1. high start:1 broken"}
