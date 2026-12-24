@@ -524,7 +524,42 @@ pub fn grant_note(id: i64, allow: bool, reason: &str) -> Option<String> {
     (allow && !r.is_empty()).then(|| format!("Report: with the grant of your permission request {id}: {r}"))
 }
 
-/// A file tool at work in the fleet's worktrees (`dir`): reading, and editing for a ship who accepts edits. Links are
+/// Where an operation keeps what does not belong in its repository. Its ships write there without asking, so Admiralty alone
+/// says where it is: next to its database, never a folder a ship names, nor a link put in its place.
+pub fn output_folder(app: &App, op: i64) -> Option<String> { folder_of(&app.files.with_file_name("output"), op) }
+
+fn folder_of(root: &std::path::Path, op: i64) -> Option<String> {
+    let dir = root.join(format!("op{op}"));
+    // The last two only: above them stands what the Admiral chose. Looked at first: create_dir_all goes through a link.
+    if root.is_symlink() || dir.is_symlink() { return None; }
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.to_string_lossy().into_owned())
+}
+
+/// A link made in this command could lead a later write of the same command out of the output folder.
+fn links(command: &str) -> bool {
+    command.contains("symlink") || command.contains(".link(") || command.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "ln")
+}
+
+/// A link below `dir` leads out of it, a file there has a second name that may stand elsewhere, or there is too much in it to look: its shell writes are then asked for, since the
+/// text of a command does not show where a link leads.
+fn leads_out(dir: &str) -> bool {
+    let Ok(top) = std::path::Path::new(dir).canonicalize() else { return true };
+    let (mut folders, mut seen) = (vec![top.clone()], 0);
+    while let Some(f) = folders.pop() {
+        let Ok(list) = std::fs::read_dir(&f) else { return true };
+        for e in list.flatten() {
+            seen += 1;
+            let Ok(kind) = e.file_type() else { return true };
+            if seen > 20_000 || kind.is_symlink() && !e.path().canonicalize().is_ok_and(|p| p.starts_with(&top)) { return true; }
+            if kind.is_dir() { folders.push(e.path()); }
+            else if e.metadata().is_ok_and(|m| std::os::unix::fs::MetadataExt::nlink(&m) > 1) { return true; }
+        }
+    }
+    false
+}
+
+/// A file tool at work in the fleet's worktrees or an operation's output folder (`dir`): reading, and editing for a ship who accepts edits. Links are
 /// followed. What git or Claude Code would run or obey (.git, .claude, .mcp.json…) is still asked for.
 fn file_in(mode: &str, tool: &str, input: &Value, dir: &str) -> bool {
     let edits = ["Edit", "Write", "NotebookEdit"].contains(&tool);
@@ -555,14 +590,18 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     // Shell commands are the ship's own call, unless they look destructive or reach outside the work.
     let mut why = String::new();
     if s(&b, "tool_name") == "Bash" {
-        let dirs: Vec<String> = [Some(o.workdir.clone()), worktrees_dir(&o.workdir).await].into_iter().flatten().collect();
+        let command = s(&b["input"], "command");
+        let out = output_folder(&app, op).filter(|d| !links(command) && !leads_out(d));
+        let dirs: Vec<String> = [Some(o.workdir.clone()), worktrees_dir(&o.workdir).await, out].into_iter().flatten().collect();
         let cwd = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or_else(|| o.workdir.clone());
-        match crate::risk::risk(s(&b["input"], "command"), &dirs, &cwd) {
+        match crate::risk::risk(command, &dirs, &cwd) {
             None => return Ok(Json(json!({"allow": true}))),
             Some(w) => why = format!("Why it is asked: {w}\n"),
         }
-    } else if let Some(d) = worktrees_dir(&o.workdir).await {
-        if file_in(&me.permission_mode, s(&b, "tool_name"), &b["input"], &d) { return Ok(Json(json!({"allow": true}))); }
+    } else {
+        for d in [worktrees_dir(&o.workdir).await, output_folder(&app, op)].into_iter().flatten() {
+            if file_in(&me.permission_mode, s(&b, "tool_name"), &b["input"], &d) { return Ok(Json(json!({"allow": true}))); }
+        }
     }
     let sup = if o.kind == "dm" { None } else { supervisor(&app, &me, &o).await };
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -732,6 +771,55 @@ pub async fn merge(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_output_folder_has_no_way_out() {
+        let base = std::env::temp_dir().join(format!("admiralty-output-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("private")).unwrap();
+        let (root, private) = (base.join("output"), base.join("private").to_string_lossy().into_owned());
+        let out = folder_of(&root, 8).unwrap();
+        let writes = |path: String| file_in("acceptEdits", "Write", &json!({"file_path": path}), &out);
+        assert!(writes(format!("{out}/report.md")) && writes(format!("{out}/new/deep/x.py")));
+        for p in [format!("{out}/../op9/x"), format!("{out}/a/../../x"), format!("{root}/op9/x", root = root.display()), format!("{out}9/x"),
+                  format!("{private}/x"), format!("{out}/.claude/settings.json")] { assert!(!writes(p.clone()), "{p}"); }
+        assert!(!file_in("default", "Write", &json!({"file_path": format!("{out}/x")}), &out));
+
+        // The shell: the same folder, and nothing beside it.
+        let asks = |c: &str| {
+            let dirs: Vec<String> = [Some("/work/repo".to_string()), Some(out.clone()).filter(|d| !links(c) && !leads_out(d))].into_iter().flatten().collect();
+            crate::risk::risk(c, &dirs, "/work/repo").is_some()
+        };
+        // /tmp is free anyway: judged as if the folder stood elsewhere.
+        let far = |c: &str, o: &str| crate::risk::risk(c, &["/work/repo".into(), o.into()], "/work/repo").is_some();
+        let o = "/home/u/.local/share/admiralty/output/op8";
+        for c in [format!("mkdir -p {o}/scripts && cat > {o}/scripts/a.py <<'E'\nprint(1)\nE"), format!("cd {o} && echo x > r.md && sed -i s/x/y/ r.md"),
+                  format!("cp docs/a.md {o}/a.md")] { assert!(!far(&c, o), "{c}"); assert!(far(&c, "/work/trees"), "{c}"); }
+        for c in [format!("echo x > {o}/../op9/r.md"), format!("cd {o} && echo x > ../r.md"), format!("cd {o}/.. && echo x > r.md"), format!("cp a {o}/../../admiralty.txt"),
+                  format!("echo x > {o}9/r.md"), "mkdir -p /home/u/.local/share/admiralty/audit && echo x > /home/u/.local/share/admiralty/audit/r".into(),
+                  format!("rm -rf {o}/a"), format!("cat ~/.ssh/config > {o}/x")] { assert!(far(&c, o), "{c}"); }
+
+        // Links: made in the same command, there from before, and one that stays inside.
+        for c in ["ln -s /home/u out/l; echo x > out/l/a", "python3 -c 'os.symlink(a, b)'"] { assert!(links(c), "{c}"); }
+        assert!(!links("echo 'a link to the vuln' > only.md; grep x_ln y"), "not as a word of a text");
+        std::os::unix::fs::symlink(format!("{out}/new"), format!("{out}/inside")).unwrap();
+        assert!(leads_out(&out), "it leads nowhere yet");
+        std::fs::create_dir_all(format!("{out}/new")).unwrap();
+        assert!(!leads_out(&out) && !asks(&format!("echo x > {out}/r.md")));
+        std::fs::write(base.join("theirs"), "").unwrap();
+        std::fs::hard_link(base.join("theirs"), format!("{out}/new/theirs")).unwrap();
+        assert!(leads_out(&out), "a file that also stands elsewhere");
+        std::fs::remove_file(format!("{out}/new/theirs")).unwrap();
+        assert!(!leads_out(&out));
+        std::os::unix::fs::symlink(&private, format!("{out}/new/way")).unwrap();
+        assert!(leads_out(&out) && !writes(format!("{out}/new/way/x")));
+        std::os::unix::fs::symlink(&private, root.join("op9")).unwrap();
+        assert_eq!(folder_of(&root, 9), None);
+        std::os::unix::fs::symlink(&private, base.join("linked")).unwrap();
+        assert_eq!(folder_of(&base.join("linked"), 8), None);
+        assert!(std::fs::read_dir(&private).unwrap().next().is_none(), "nothing was made there");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     /// Ship 3's request number 10, addressed to ship 2, in operation 1.
     async fn requested() -> (Arc<App>, oneshot::Receiver<(bool, String)>, i64, Value) {
