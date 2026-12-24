@@ -1,5 +1,6 @@
 //! The operations plan: the few main steps the flagship gives herself when the Admiral uses /night-watch, shown beside his
-//! plan usage. There is one at a time, and none before /night-watch. Its progress is what she says, never a guess.
+//! plan usage. Each /night-watch begins its own, and none is there before the first. Its progress is what she says, never a guess.
+//! Only the last one holds the Admiral's notifications (see `judge`), as when each replaced the one before.
 
 use crate::db::{Db, Ship};
 use crate::{err, App, R, S};
@@ -29,6 +30,18 @@ pub struct Step {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Plan {
+    /// The plan's number, never used twice.
+    #[serde(default)]
+    pub n: i64,
+    /// The name of the channel /night-watch was given in, shown when it has been deleted since.
+    #[serde(default)]
+    pub name: String,
+    /// The Admiral closed its window; he can open it again.
+    #[serde(default)]
+    pub closed: bool,
+    /// He closed it once: its watch holds no call any more, also when the window is opened again.
+    #[serde(default)]
+    pub ended: bool,
     /// The ship /night-watch was given to: only she writes the plan.
     pub ship: i64,
     /// The plan's title, e.g. "Plan for the night"; empty when she gave none.
@@ -52,25 +65,49 @@ pub struct Plan {
     pub back: bool,
 }
 
-fn read(db: &Db) -> anyhow::Result<Option<Plan>> {
-    Ok(db.night_watch_plan()?.and_then(|b| serde_json::from_str(&b).map_err(|e| eprintln!("the saved plan cannot be read: {e}")).ok()))
+/// Closed plans the page lists; all stay in the database.
+const LISTED: usize = 30;
+
+fn parse(n: i64, body: &str) -> Option<Plan> {
+    let p = serde_json::from_str::<Plan>(body).map_err(|e| eprintln!("the saved plan {n} cannot be read: {e}")).ok();
+    p.map(|p| Plan { n, ..p })
 }
 
-/// For the page's snapshot; null when there is none.
-pub fn snapshot(db: &Db) -> Value { json!(read(db).ok().flatten()) }
-
-fn write(app: &App, db: &Db, plan: Option<&Plan>) -> anyhow::Result<()> {
-    db.set_night_watch_plan(plan.map(serde_json::to_string).transpose()?.as_deref())?;
-    app.emit(json!({"kind": "night_watch_plan", "plan": plan}));
-    Ok(())
+/// All the plans, the oldest first.
+fn all(db: &Db) -> anyhow::Result<Vec<Plan>> {
+    Ok(db.night_watch_plans()?.into_iter().filter_map(|(n, b)| parse(n, &b)).collect())
 }
 
-/// The Admiral used /night-watch in `op`: `ship` may write the plan, in place of the last one.
-pub async fn begin(app: &App, ship: i64, op: i64) -> anyhow::Result<()> {
+/// The plan of the last /night-watch: the watch.
+fn last(db: &Db) -> anyhow::Result<Option<Plan>> {
+    Ok(db.last_night_watch_plan()?.and_then(|(n, b)| parse(n, &b)))
+}
+
+/// For the page: every open plan and the newest closed ones, the oldest first.
+pub fn snapshot(db: &Db) -> Value {
+    let mut closed = 0;
+    let mut plans: Vec<_> = all(db).unwrap_or_default().into_iter().rev()
+        .filter(|p| !p.closed || { closed += 1; closed <= LISTED }).collect();
+    plans.reverse();
+    json!(plans)
+}
+
+fn save(db: &Db, plan: &Plan) -> anyhow::Result<()> { Ok(db.set_night_watch_plan(plan.n, &serde_json::to_string(plan)?)?) }
+
+fn tell(app: &App, db: &Db) { app.emit(json!({"kind": "night_watch_plans", "plans": snapshot(db)})); }
+
+/// The Admiral used /night-watch in `op`: `ship` may write the new plan, whose number this is.
+pub async fn begin(app: &App, ship: i64, op: i64) -> anyhow::Result<i64> {
     let db = app.db.lock().await;
-    // Never the time of the last one, or a click meant for that one would dismiss this one.
-    let at = crate::now().max(read(&db)?.map_or(0, |p| p.at + 1));
-    write(app, &db, Some(&Plan { ship, at, title: String::new(), steps: vec![], op, owed: vec![], final_sent: false, back: false }))
+    // Never the time of the last one, so that the time tells them apart.
+    let at = crate::now().max(last(&db)?.map_or(0, |p| p.at + 1));
+    let name = db.operation(op)?.map_or(String::new(), |o| o.name);
+    let mut plan = Plan { n: 0, name, closed: false, ended: false, ship, at, title: String::new(), steps: vec![], op, owed: vec![],
+                          final_sent: false, back: false };
+    plan.n = db.add_night_watch_plan(&serde_json::to_string(&plan)?)?;
+    save(&db, &plan)?;
+    tell(app, &db);
+    Ok(plan.n)
 }
 
 /// Only these states call the Admiral: a step that reaches one of them is owed his report.
@@ -96,7 +133,7 @@ fn names_admiral(body: &str) -> bool {
 /// watch's can be both. Decided once, when posted.
 pub fn judge(db: &Db, op: i64, author: &str, kind: &str, body: &str) -> anyhow::Result<Option<bool>> {
     // The plan first: without a watch, a message costs this one query.
-    let Some(mut plan) = read(db)? else { return Ok(None) };
+    let Some(mut plan) = last(db)?.filter(|p| !p.ended) else { return Ok(None) };
     // No step left to work on: each is done, left out or blocked. Finished: none of them blocked.
     let settled = !plan.steps.is_empty() && plan.steps.iter().all(|s| calls_for(&s.state));
     let finished = settled && plan.steps.iter().all(|s| s.state != "blocked");
@@ -105,7 +142,7 @@ pub fn judge(db: &Db, op: i64, author: &str, kind: &str, body: &str) -> anyhow::
         // He is back: no blocked step and no missing report must keep the fleet quiet for ever.
         if kind == "text" && settled {
             plan.back = true;
-            db.set_night_watch_plan(Some(&serde_json::to_string(&plan)?))?;
+            save(db, &plan)?;
         }
         return Ok(None);
     }
@@ -131,7 +168,7 @@ pub fn judge(db: &Db, op: i64, author: &str, kind: &str, body: &str) -> anyhow::
             plan.final_sent = true;
             calls = true;
         }
-        db.set_night_watch_plan(Some(&serde_json::to_string(&plan)?))?;
+        save(db, &plan)?;
     }
     Ok(Some(calls))
 }
@@ -162,12 +199,22 @@ fn operation(db: &Db, me: &Ship, here: i64, name: &str) -> Result<(i64, String),
     fit.into_iter().next().map(|o| (o.id, o.name)).ok_or_else(|| format!("no operation is called {name}"))
 }
 
-/// The tool: with `steps` the plan is written, with `step` and `state` one step changes.
+/// The tool: with `steps` a plan is written, with `step` and `state` one step changes. `plan` names it by number; without,
+/// it is her latest one of the operation she writes from, or else her latest one.
 pub async fn tool(app: &App, me: &Ship, op: i64, b: &Value) -> anyhow::Result<Value> {
     let refused = |why: String| Ok(json!({"error": format!("nothing was changed: {why}")}));
     let db = app.db.lock().await;
-    let Some(mut plan) = read(&db)? else { return refused("there is a plan only after the Admiral's /night-watch, until he dismisses it".into()) };
-    if plan.ship != me.id { return refused("only the ship the Admiral gave his last /night-watch to writes the plan".into()); }
+    let mut plans = all(&db)?;
+    if plans.is_empty() { return refused("there is a plan only after the Admiral's /night-watch".into()) }
+    let found = match b["plan"].as_i64() {
+        Some(n) => plans.iter().position(|p| p.n == n),
+        None => plans.iter().rposition(|p| p.ship == me.id && p.op == op).or_else(|| plans.iter().rposition(|p| p.ship == me.id)),
+    };
+    let newest = plans.iter().rev().find(|p| p.ship == me.id).map(|p| p.n);
+    let Some(mut plan) = found.map(|i| plans.swap_remove(i)) else {
+        return refused(match b["plan"].as_i64() { Some(n) => format!("there is no plan {n}"), None => "only the ship the Admiral gave a /night-watch to writes its plan".into() })
+    };
+    if plan.ship != me.id { return refused(format!("plan {} is another ship's: only the one the Admiral gave that /night-watch to writes it", plan.n)); }
     match (b["steps"].as_array(), b["step"].as_u64()) {
         (Some(_), Some(_)) => return refused("give steps (the whole plan) or step (one of them), not both".into()),
         (Some(steps), None) => {
@@ -202,16 +249,28 @@ pub async fn tool(app: &App, me: &Ship, op: i64, b: &Value) -> anyhow::Result<Va
     }
     // There is work again: its end gets its own final report.
     if plan.steps.iter().any(|s| !calls_for(&s.state)) { plan.final_sent = false; }
-    write(app, &db, Some(&plan))?;
-    Ok(json!({"ok": true, "done": format!("{} of {}", plan.steps.iter().filter(|s| s.state == "done").count(), plan.steps.len())}))
+    save(&db, &plan)?;
+    tell(app, &db);
+    let mut said = json!({"ok": true, "plan": plan.n, "done": format!("{} of {}", plan.steps.iter().filter(|s| s.state == "done").count(), plan.steps.len())});
+    // Without a number an old plan of this operation may have been taken while her watch of today was called elsewhere.
+    if let Some(n) = newest.filter(|n| b["plan"].is_null() && *n != plan.n) {
+        said["note"] = format!("this changed plan {} \"{}\", not your newest, plan {n}: give `plan` if you meant that one", plan.n, plan.title).into();
+    }
+    Ok(said)
 }
 
-/// The Admiral puts the plan away: the one he saw (`at`), not one begun meanwhile.
-pub async fn dismiss(State(app): S, Json(b): Json<Value>) -> R {
+/// The Admiral closes the window of plan `n`, or opens it again. Closing the last one ends its watch.
+pub async fn close(State(app): S, Json(b): Json<Value>) -> R {
     let db = app.db.lock().await;
-    let same = read(&db).map_err(err)?.is_some_and(|p| b["at"] == p.at);
-    if same { write(&app, &db, None).map_err(err)?; }
-    Ok(Json(json!({"ok": same})))
+    let found = all(&db).map_err(err)?.into_iter().find(|p| b["n"] == p.n);
+    let ok = found.is_some();
+    if let Some(mut plan) = found {
+        plan.closed = b["closed"].as_bool().unwrap_or(true);
+        plan.ended |= plan.closed;
+        save(&db, &plan).map_err(err)?;
+        tell(&app, &db);
+    }
+    Ok(Json(json!({"ok": ok})))
 }
 
 #[cfg(test)]
@@ -231,7 +290,9 @@ mod tests {
         (app, me, other, a)
     }
 
-    async fn plan(app: &App) -> Option<Plan> { read(&*app.db.lock().await).unwrap() }
+    async fn plan(app: &App) -> Option<Plan> { last(&*app.db.lock().await).unwrap() }
+
+    async fn plans(app: &App) -> Vec<Plan> { all(&*app.db.lock().await).unwrap() }
 
     #[tokio::test]
     async fn there_is_no_plan_without_night_watch() {
@@ -271,19 +332,88 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_new_night_watch_replaces_the_plan_and_an_old_click_spares_it() {
+    async fn each_night_watch_has_its_own_plan() {
         let (app, me, other, a) = fleet().await;
-        begin(&app, me.id, a).await.unwrap();
+        let b = app.db.lock().await.create_operation("c", "op", me.id, "/x").unwrap();
+        let first = begin(&app, me.id, a).await.unwrap();
         tool(&app, &me, a, &json!({"steps": [{"text": "one"}]})).await.unwrap();
-        let old = plan(&app).await.unwrap().at;
-        begin(&app, other.id, a).await.unwrap();
-        let new = plan(&app).await.unwrap();
-        assert!(new.at > old && new.steps.is_empty() && new.ship == other.id);
-        assert!(tool(&app, &me, a, &json!({"step": 1, "state": "done"})).await.unwrap()["error"].is_string());
-        assert_eq!(dismiss(State(app.clone()), Json(json!({"at": old}))).await.unwrap().0["ok"], false);
-        assert!(plan(&app).await.is_some());
-        assert_eq!(dismiss(State(app.clone()), Json(json!({"at": new.at}))).await.unwrap().0["ok"], true);
-        assert_eq!(plan(&app).await, None);
+        let second = begin(&app, me.id, a).await.unwrap();
+        let third = begin(&app, me.id, b).await.unwrap();
+        assert!(first < second && second < third);
+        let at: Vec<i64> = plans(&app).await.iter().map(|p| p.at).collect();
+        assert!(at[0] < at[1] && at[1] < at[2]);
+        // By default the latest of the operation she writes from; a number reaches an earlier one.
+        assert_eq!(tool(&app, &me, a, &json!({"steps": [{"text": "two"}]})).await.unwrap()["plan"], second);
+        assert_eq!(tool(&app, &me, b, &json!({"steps": [{"text": "three"}]})).await.unwrap()["plan"], third);
+        assert_eq!(tool(&app, &me, b, &json!({"plan": first, "step": 1, "state": "done"})).await.unwrap()["plan"], first);
+        let p = plans(&app).await;
+        assert_eq!(p.iter().map(|p| (p.name.as_str(), p.steps[0].text.as_str(), p.steps[0].state.as_str())).collect::<Vec<_>>(),
+                   [("a", "one", "done"), ("a", "two", "waiting"), ("c", "three", "waiting")]);
+        // Without a number an earlier plan is named as such; her newest, or one asked for by number, is not.
+        let older = tool(&app, &me, a, &json!({"step": 1, "state": "waiting"})).await.unwrap();
+        assert!(older["note"].as_str().unwrap().contains(&format!("your newest, plan {third}")), "{older}");
+        assert!(tool(&app, &me, b, &json!({"step": 1, "state": "waiting"})).await.unwrap()["note"].is_null());
+        assert!(tool(&app, &me, a, &json!({"plan": second, "step": 1, "state": "waiting"})).await.unwrap()["note"].is_null());
+        // Called from an operation with no plan of hers: her latest.
+        assert_eq!(tool(&app, &me, b + 100, &json!({"step": 1, "state": "in progress"})).await.unwrap()["plan"], third);
+        for bad in [json!({"plan": 99, "step": 1, "state": "done"})] {
+            assert!(tool(&app, &me, a, &bad).await.unwrap()["error"].is_string(), "{bad}");
+        }
+        assert!(tool(&app, &other, a, &json!({"plan": first, "step": 1, "state": "done"})).await.unwrap()["error"].is_string(), "hers alone");
+        assert!(tool(&app, &other, a, &json!({"step": 1, "state": "done"})).await.unwrap()["error"].is_string());
+    }
+
+    #[tokio::test]
+    async fn closing_a_window_keeps_the_plan_and_ends_only_the_last_watch() {
+        let (app, me, _, a) = fleet().await;
+        let ship = me.id.to_string();
+        let click = |n: i64, closed: bool| close(State(app.clone()), Json(json!({"n": n, "closed": closed})));
+        let first = begin(&app, me.id, a).await.unwrap();
+        let second = begin(&app, me.id, a).await.unwrap();
+        tool(&app, &me, a, &json!({"steps": [{"text": "one"}]})).await.unwrap();
+        assert_eq!(click(first, true).await.unwrap().0["ok"], true);
+        assert_eq!(said(&app, a, &ship, "@Admiral a question").await, Some(false), "the last watch still holds");
+        assert_eq!(click(second, true).await.unwrap().0["ok"], true);
+        assert_eq!(said(&app, a, &ship, "@Admiral a question").await, None, "as when it was dismissed; no earlier one takes over");
+        let _ = click(second, false).await.unwrap();
+        assert_eq!(said(&app, a, &ship, "@Admiral a question").await, None, "opening it again does not silence him again");
+        assert_eq!(plans(&app).await.iter().map(|p| (p.closed, p.ended)).collect::<Vec<_>>(), [(true, true), (false, true)]);
+        assert_eq!(click(99, true).await.unwrap().0["ok"], false);
+    }
+
+    #[tokio::test]
+    async fn old_closed_plans_leave_the_page_but_not_the_database() {
+        let (app, me, _, a) = fleet().await;
+        let open = begin(&app, me.id, a).await.unwrap();
+        let mut closed = vec![];
+        for _ in 0..=LISTED {
+            let n = begin(&app, me.id, a).await.unwrap();
+            let _ = close(State(app.clone()), Json(json!({"n": n, "closed": true}))).await.unwrap();
+            closed.push(n);
+        }
+        assert_eq!(plans(&app).await.len(), LISTED + 2);
+        let listed = snapshot(&*app.db.lock().await);
+        let n: Vec<i64> = listed.as_array().unwrap().iter().map(|p| p["n"].as_i64().unwrap()).collect();
+        assert_eq!(n, [vec![open], closed[1..].to_vec()].concat());
+    }
+
+    #[tokio::test]
+    async fn the_plan_of_the_older_version_is_kept() {
+        let path = std::env::temp_dir().join(format!("admiralty-old-plan-{}.db", std::process::id()));
+        let path = path.to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&path);
+        {
+            let old = rusqlite::Connection::open(&path).unwrap();
+            old.execute_batch("CREATE TABLE night_watch_plan(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT);").unwrap();
+            old.execute("INSERT INTO night_watch_plan(id,body) VALUES(1,?)", [r#"{"ship":1,"title":"Old","at":5,"steps":[],"op":1}"#]).unwrap();
+        }
+        // Twice: the move happens once.
+        drop(Db::open(&path).unwrap());
+        let db = Db::open(&path).unwrap();
+        let p = all(&db).unwrap();
+        assert_eq!(p.iter().map(|p| (p.n, p.title.as_str(), p.at, p.closed)).collect::<Vec<_>>(), [(1, "Old", 5, false)]);
+        drop(db);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[tokio::test]

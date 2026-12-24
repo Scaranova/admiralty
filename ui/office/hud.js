@@ -6,8 +6,8 @@ const PHONE = '(max-width:640px)';
 const TITLES = { fleet: 'Fleet', alerts: 'Awaiting you', orders: 'Order board' };
 const ACTIVITY = { away: 'away', idle: 'in the lounge', think: 'thinking', work: 'working', review: 'reviewing',
                    attention: 'needs you', wait: 'waiting', damaged: 'damaged', talk: 'talking' };
-const LIGHT = { auto: '🌗 Auto', day: '☀️ Day', night: '🌙 Night' };
-const MOTION = { auto: '🎞️ Auto', reduce: '⏸️ Calm', full: '▶️ Full' };
+const LIGHT = { auto: 'Auto', day: 'Day', night: 'Night' };
+const MOTION = { auto: 'Auto', reduce: 'Calm', full: 'Full' };
 
 /** A new element; `text` is set as text, never as markup. */
 function h(tag, attrs = {}, ...children) {
@@ -129,7 +129,7 @@ export function createHud({ store, scene, director, openShip, openOp, layout, ma
     if (!list.length) return [empty(lost ? 'Connection lost: what awaits you is unknown.' : 'Nothing awaits you.')];
     return [h('ul', {}, ...list.map(a => h('li', { class: 'attention' },
       h('button', { type: 'button', class: 'row', 'data-key': `alert${a.id}`, onclick: () => go(() => openShip(a.ship, a.op)) },
-        h('b', { text: `${a.kind === 'permission' ? '🔐' : '❓'} ${a.who}` }),
+        h('b', { text: a.who }),
         h('small', { text: `${a.kind === 'permission' ? 'permission' : 'question'} · ${a.where}` }),
         h('span', { class: 'quote', text: String(a.text || '').slice(0, 400) })))))];
   }
@@ -181,7 +181,7 @@ export function createHud({ store, scene, director, openShip, openOp, layout, ma
     const pct = v => `${Math.round(v * 100)} %`;
     el.querySelector('.gauge').hidden = five == null;
     el.querySelector('i').style.width = `${Math.min(100, (five || 0) * 100)}%`;
-    el.querySelector('.pct').textContent = [five != null && `⛽ ${pct(five)}`, store.state.paused && 'paused'].filter(Boolean).join(' · ');
+    el.querySelector('.pct').textContent = [five != null && `Fuel ${pct(five)}`, store.state.paused && 'paused'].filter(Boolean).join(' · ');
     el.title = ['Plan usage', five != null && `5-hour window ${pct(five)}`, week != null && `week ${pct(week)}`].filter(Boolean).join(' · ');
     el.classList.toggle('high', five >= 0.7);
   }
@@ -203,12 +203,12 @@ export function createHud({ store, scene, director, openShip, openOp, layout, ma
   function daylight() {
     const hour = new Date().getHours(), night = light === 'night' || (light === 'auto' && (hour < 7 || hour >= 20));
     scene.setNight(night);
-    $('hud-light').textContent = LIGHT[light];
+    $('hud-light').lastElementChild.textContent = LIGHT[light];
     $('hud-light').setAttribute('aria-label', `Light: ${light === 'auto' ? `automatic, now ${night ? 'night' : 'day'}` : light}. Change`);
   }
   function moving() {
     scene.setReducedMotion(motion === 'auto' ? calm.matches : motion === 'reduce');
-    $('hud-motion').textContent = MOTION[motion];
+    $('hud-motion').lastElementChild.textContent = MOTION[motion];
     $('hud-motion').setAttribute('aria-label', `Motion: ${motion === 'auto' ? 'as the system asks' : motion === 'reduce' ? 'reduced' : 'full'}. Change`);
   }
   const after = (all, v) => { const keys = Object.keys(all); return keys[(keys.indexOf(v) + 1) % keys.length]; };

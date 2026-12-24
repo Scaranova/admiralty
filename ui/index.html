@@ -4,229 +4,254 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Admiralty</title>
+<link rel="stylesheet" href="theme.css">
 <style>
-:root{color-scheme:dark;--waves:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='22'%3E%3Cpath d='M0 12 Q30 2 60 12 T120 12 T180 12 T240 12 V22 H0Z' fill='%23164a73' fill-opacity='.85'/%3E%3Cpath d='M0 16 Q30 8 60 16 T120 16 T180 16 T240 16 V22 H0Z' fill='%231d5f8f' fill-opacity='.6'/%3E%3C/svg%3E");--bg:#0f1420;--panel:#161d2c;--panel2:#1c2538;--ink:#e6ebf5;--ink2:#93a0b8;--line:#263149;--acc:#c0392b;--gold:#c9a227}
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-body{margin:0;height:100vh;overflow:hidden;display:grid;grid-template:minmax(0,1fr)/250px minmax(0,1fr);background:radial-gradient(ellipse at 50% 120%,#123a5c 0%,#0c1e33 45%,#0a1220 100%);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
-aside{background:rgba(22,29,44,.92);border-right:1px solid var(--line);overflow:auto;padding:12px}
-aside.right{border-right:0;border-left:1px solid var(--line)}
-h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2);font-weight:400}
-.box2{cursor:pointer;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:8px 0;font-size:12px}
-.box2 .uh{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);margin-bottom:4px}.box2 .uh span{float:right;text-transform:none;letter-spacing:0}
-.box2 .row{display:flex;justify-content:space-between;color:var(--ink)}.box2 .row i{font-style:normal;color:var(--ink2)}
-.box2 .bar{height:5px;background:var(--line);border-radius:3px;margin:2px 0 6px;overflow:hidden}.box2 .bar b{display:block;height:100%;border-radius:3px}
-.box2 .uh{cursor:pointer;user-select:none}.box2 .uh .arr{float:none;display:inline-block;font-size:16px;line-height:11px;vertical-align:-1px;color:var(--gold);transition:transform .2s;margin-right:3px}.box2.open .uh .arr{transform:rotate(90deg)}
-#uref,#fx{background:none;border:0;color:var(--ink2);padding:0 0 0 5px;font-size:13px;line-height:1}#uref:hover,#fx:hover{color:var(--ink)}
-/* The panel unfolds and pushes the lists down. */
-#upanel,#fpanel{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}.box2.open #upanel,.box2.open #fpanel{grid-template-rows:1fr}
-#upanel>div,#fpanel>div{overflow:hidden;min-height:0;visibility:hidden;transition:visibility .3s}.box2.open #upanel>div,.box2.open #fpanel>div{visibility:visible}
-/* The operations plan, after /night-watch. */
-#fnow .cur{color:var(--ink2);overflow-wrap:anywhere}#fnow .cur b{color:var(--ink);font-weight:400}#finplan.open #fnow .cur:not(.end){display:none}#fnow .ttl{color:var(--ink);font-weight:600;margin-bottom:4px;overflow-wrap:anywhere}#finplan .fs .tx{overflow-wrap:anywhere}
-.fs{display:grid;grid-template-columns:16px minmax(0,1fr);width:100%;margin:0;padding:5px 2px;background:none;border:0;border-top:1px solid var(--line);border-radius:0;color:var(--ink);font:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
-.fs:hover:enabled{background:var(--line)}.fs:disabled{cursor:default;opacity:1}
-.fs .mk{color:var(--c)}.fs .sub{display:block;font-size:11px;color:var(--ink2)}.fs .sub b{color:var(--c);font-weight:400}
-.fs.done .tx{color:var(--ink2)}
-.plate{margin-top:6px;padding:8px 6px;border-radius:6px;border:1px solid #20262c;background:linear-gradient(160deg,#59636b,#3f484f 55%,#343c43);box-shadow:inset 0 1px 0 #ffffff26,inset 0 -2px 6px #0007}
-.plate svg{display:block;width:100%;height:auto}.duo{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
-.log2{margin-top:8px;font-size:11px;line-height:1.5;color:var(--ink2)}.log2 b{color:var(--ink);font-weight:600}
-.log2 .row b,.log2 .row span:last-child{font-variant-numeric:tabular-nums}
-.log2 h3{font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin:8px 0 2px;color:var(--ink2);font-weight:600}
-.file{display:flex;align-items:center;gap:12px;max-width:440px}.file .ic{font-size:24px}.file .nm{font-weight:600;overflow-wrap:anywhere}.file .sz{font-size:12px;color:var(--ink2)}
-.file a{margin-left:auto;flex:none;background:var(--acc);color:#fff;text-decoration:none;border-radius:8px;padding:4px 14px}
-#paused{display:flex;align-items:center;gap:12px;padding:8px 16px;background:#3a2f10;border-bottom:1px solid #6b5a1e;color:#ffe2a0;font-size:13px}#paused button{margin-left:auto}
-#typing .sh{color:#e3b341}.card .st.sh{color:#e3b341}
-h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);margin:16px 0 6px}
-.item{padding:5px 8px;border-radius:6px;cursor:pointer;color:var(--ink2);display:flex;gap:8px;align-items:center}
-.pill{margin-left:auto;width:8px;height:8px;border-radius:50%;background:#fff;flex:none;box-shadow:0 0 4px #fff8}
-.pill.ping{width:auto;min-width:16px;height:16px;padding:0 5px;box-sizing:border-box;border-radius:8px;background:#f23f43;color:#fff;box-shadow:none;font:700 11px/16px system-ui,sans-serif;text-align:center}
-.item .pill~.mv,.item.fh .pill~.n{margin-left:0}
+body{margin:0;height:100vh;overflow:hidden;display:grid;grid-template:minmax(0,1fr)/264px minmax(0,1fr);background:var(--bg);color:var(--ink);font:var(--f3)/1.5 var(--sans)}
+button{background:var(--gold);color:var(--on-gold);border:1px solid transparent;border-radius:var(--r2);padding:5px 14px;font:inherit;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s}
+button:hover{background:var(--gold2)}button:disabled{opacity:.6;cursor:default}
+button.ghost{background:transparent;border-color:var(--line);color:var(--ink);font-weight:400}
+button.ghost:hover{background:var(--panel2);border-color:var(--line2)}
+input{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:var(--r2);padding:7px 10px;font:inherit;width:100%}
+a{color:var(--link)}
+/* ---- Sidebar */
+body>aside{display:flex;flex-direction:column;background:var(--deck);border-right:1px solid var(--line);overflow:auto;padding:0 12px 12px}
+body>aside>*{flex:none}
+h1{display:flex;align-items:center;gap:10px;height:56px;margin:0 -12px 12px;padding:0 16px;border-bottom:1px solid var(--line);font:700 18px/1 var(--serif);-webkit-text-stroke:var(--stroke);letter-spacing:.03em}
+h1 .jp{margin-left:auto;font-size:var(--f1);letter-spacing:.3em;color:var(--gold);font-weight:700;-webkit-text-stroke:var(--stroke)}
+.kiku{width:24px;height:24px;flex:none}.kiku-s{width:13px;height:13px;vertical-align:-2px}
+h2{display:flex;align-items:center;gap:8px;margin:20px 8px 6px;font-size:var(--f1);font-weight:600;color:var(--ink2)}
+h2::before{content:"";width:14px;height:11px;border-radius:1px;background:var(--flag,var(--flag-z))}
+h2::after{content:"";flex:1;height:1px;background:var(--line)}
+.item{position:relative;display:flex;gap:9px;align-items:center;min-height:34px;padding:5px 10px;border-radius:var(--r2);cursor:pointer;color:var(--ink2);text-decoration:none;transition:background .12s}
+.item:hover{background:var(--panel);color:var(--ink)}
+.item.on{background:var(--panel2);color:var(--ink)}
+.item.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--gold)}
 .item.unread{color:var(--ink);font-weight:600}
-.fold .fh{font-weight:600}.fold .fh .n{margin-left:auto;font-size:11px;opacity:.6;font-weight:400}.fold .fb{margin-left:12px;border-left:1px solid var(--line);padding-left:4px}
-.item .mv{margin-left:auto;opacity:0;font-size:12px}.item:hover .mv{opacity:.7}.item .mv:hover{opacity:1}
+.pill{margin-left:auto;width:8px;height:8px;border-radius:50%;background:var(--ink);flex:none}
+.pill.ping{width:auto;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--acc);color:#fff;font:700 11px/18px var(--sans);text-align:center}
+.item .pill~.mv,.item.fh .pill~.n{margin-left:0}
+.item .mv{margin-left:auto;opacity:0}.item:hover .mv,.item .mv:focus-visible{opacity:.7}.item .mv:hover{opacity:1}
+.pen{color:var(--gold)}
+.fold .fh{font-weight:600}.fold .fh .n{margin-left:auto;font-size:var(--f0);font-weight:400}.fold .fb{margin-left:16px;border-left:1px solid var(--line);padding-left:4px}
 .fold.drop .fh,#ops.drop{outline:1px dashed var(--gold)}
-.oplink{color:#7fb2ff;cursor:pointer;background:#7fb2ff22;border-radius:4px;padding:0 3px}
-#brief{font-size:12px;color:var(--ink);white-space:pre-wrap;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--gold);border-radius:6px;padding:6px 8px}
-.task.waiting{opacity:.75}
-.item:hover,.item.on{background:var(--panel2);color:var(--ink)}
-.cls{margin-left:auto;font-size:10px;opacity:.8}
-main{display:flex;flex-direction:column;min-width:0;min-height:0}
-header{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600}
-#pane{flex:1;position:relative;min-height:0;display:flex;background:linear-gradient(rgba(10,18,32,.55),rgba(10,18,32,.35))}
-#stage{position:absolute;top:0;right:0;bottom:0;width:var(--sw,0px);display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px 12px;overflow-y:auto;pointer-events:none}
-#stage>*{pointer-events:auto}
-/* Operations keep a right column of their own; a direct line overlays the chat on the same surface. */
-#stage.op{padding-bottom:40px}
-.info{font-size:12px;color:#cfd8ea;text-align:center;line-height:1.5;text-shadow:0 1px 3px #000}
-.info .k{color:var(--ink2)}
-#wdbar{display:flex;align-items:center;gap:8px;padding:8px 16px;font-size:12px;color:var(--ink2);border-bottom:1px solid var(--line)}#wdbar input{flex:1}
-.acts2{display:flex;gap:4px}.acts2 button{padding:0 8px;font-size:12px}
-.card{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;flex:none;width:100%}
-#stage:not(.dm){gap:12px}
-.bust{width:120px;aspect-ratio:1;object-fit:cover;object-position:top;background:none!important;filter:drop-shadow(0 6px 10px rgba(0,0,0,.45));transition:transform .3s}
-.bust.none{background:var(--c)!important;border-radius:50% 50% 12px 12px;width:90px;filter:none}
-.card b{font-size:14px;text-shadow:0 1px 3px #000}
-.card .st{font-size:11px;color:#cfd8ea;text-shadow:0 1px 3px #000;text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#stage{justify-content:flex-start}
-#stage.dm{justify-content:center}
-#stage.dm .card{width:100%}
-#stage.dm .bust{width:100%}
-#stage.dm .bust.none{width:150px}
-#stage.dm .card b{font-size:16px}
-#stage.dm .card .st{font-size:12px;max-width:none}
+#newop{color:var(--ink);border:1px solid var(--line);margin-top:4px}#newop:hover{border-color:var(--gold)}
+#wg{font-size:10px;color:var(--ink2);margin-top:20px}
+#ver{position:sticky;bottom:-12px;margin:auto -12px -12px;padding:8px 12px;background:var(--deck);color:var(--ink2);font-size:var(--f0);text-align:center}
+.pfp{width:24px;height:24px;border-radius:var(--r2);display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none;object-fit:cover;object-position:top}
+.anc{width:1em;height:1em;flex:none;vertical-align:-.14em;margin-right:4px;opacity:.85}.item .anc{width:16px;height:16px;margin:0}
+/* ---- Plan usage and the operations plans */
+.box2{cursor:pointer;background:var(--panel);border:1px solid var(--line);border-radius:var(--r3);padding:10px 12px;margin:0 0 10px;font-size:var(--f1)}
+.box2 .uh{display:flex;align-items:center;gap:6px;color:var(--ink2);font-weight:600;margin-bottom:6px;cursor:pointer;user-select:none}
+.box2 .uh span:not(.arr){margin-left:auto;font-weight:400;order:1}
+.box2 .uh .arr{font-size:14px;line-height:1;color:var(--gold);transition:transform .2s}.box2.open .uh .arr{transform:rotate(90deg)}
+#uref,.px{order:2;background:none;border:0;color:var(--ink2);padding:0 2px;font-size:var(--f2);line-height:1.2;font-weight:400}#uref:hover,.px:hover{background:none;color:var(--ink)}
+.box2 .row{display:flex;justify-content:space-between}.box2 .row i{font-style:normal;color:var(--ink2)}
+.box2 .bar{height:4px;background:var(--line);border-radius:2px;margin:4px 0 8px;overflow:hidden}.box2 .bar b{display:block;height:100%;border-radius:2px}
+/* The panel unfolds and pushes the lists down. */
+#upanel,.fpanel{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}.box2.open #upanel,.box2.open .fpanel{grid-template-rows:1fr}
+#upanel>div,.fpanel>div{overflow:hidden;min-height:0;visibility:hidden;transition:visibility .3s}.box2.open #upanel>div,.box2.open .fpanel>div{visibility:visible}
+.plan .cur{color:var(--ink2);overflow-wrap:anywhere}.plan .cur b{color:var(--ink);font-weight:400}.plan.open .cur:not(.end){display:none}.plan .ttl{color:var(--ink);font-weight:600;margin-bottom:4px;overflow-wrap:anywhere}.plan .fs .tx{overflow-wrap:anywhere}
+.plan .uh::before{content:"";order:-1;width:14px;height:11px;border-radius:1px;background:var(--flag-p)}
+.plan .from{font-size:var(--f0);color:var(--ink2);margin-bottom:4px;overflow-wrap:anywhere}
+/* Many plans scroll among themselves: the lists below stay in reach. */
+#pboxes{max-height:50vh;overflow-y:auto}
+#ptabs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:var(--f0);color:var(--ink2);margin-bottom:6px}#ptabs:empty{display:none}
+#ptabs button{padding:1px 8px;font-size:var(--f0);font-weight:400;background:var(--panel);border:1px solid var(--line);color:var(--ink)}#ptabs button.on{border-color:var(--gold);color:var(--gold)}#ptabs button.shut{border-style:dashed;color:var(--ink2)}
+.fs{display:grid;grid-template-columns:16px minmax(0,1fr);width:100%;margin:0;padding:6px 2px;background:none;border:0;border-top:1px solid var(--line);border-radius:0;color:var(--ink);font:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.fs:hover:enabled{background:var(--panel2)}.fs:disabled{cursor:default;opacity:1}.fs:disabled:hover{background:none}
+.fs .mk{color:var(--c)}.fs .sub{display:block;font-size:var(--f0);color:var(--ink2)}.fs .sub b{color:var(--c);font-weight:400}
+.fs.done .tx{color:var(--ink2)}
+.plate{margin-top:6px;padding:8px 6px;border-radius:var(--r2);border:1px solid #20262c;background:linear-gradient(160deg,#59636b,#3f484f 55%,#343c43);box-shadow:inset 0 1px 0 #ffffff26,inset 0 -2px 6px #0007}
+.plate svg{display:block;width:100%;height:auto}.duo{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+.log2{margin-top:8px;font-size:var(--f0);color:var(--ink2)}.log2 b{color:var(--ink);font-weight:600}
+.log2 .row b,.log2 .row span:last-child{font-variant-numeric:tabular-nums}
+.log2 h3{font-size:var(--f0);margin:10px 0 2px;color:var(--ink);font-weight:600}
+/* ---- Header and bars */
+main{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0}
+header{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--deck)}
+#title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 var(--f4)/1.4 var(--serif);-webkit-text-stroke:var(--stroke)}#title .anc{color:var(--gold);margin-right:8px}
+#tools{display:flex;gap:2px}
+#tools button{position:relative;display:flex;align-items:center;gap:6px;padding:6px 10px;border-color:transparent;color:var(--ink2);font-size:var(--f2)}
+#tools button:hover{color:var(--ink)}#tools button.on{background:var(--tint);color:var(--gold)}#del:hover{color:var(--red)!important}
+#pinbtn .n:not(:empty){font-size:var(--f0);font-weight:700;background:var(--gold);color:var(--on-gold);border-radius:8px;padding:0 6px}
+#paused{display:flex;align-items:center;gap:12px;padding:8px 16px;background:#3a2f10;border-bottom:1px solid #6b5a1e;color:#ffe2a0;font-size:var(--f2)}#paused button{margin-left:auto}
+#wdbar,#onlybar{display:flex;align-items:center;gap:10px;padding:8px 16px;font-size:var(--f1);color:var(--ink2);border-bottom:1px solid var(--line)}#wdbar input{flex:1}
+#wdbar{white-space:nowrap}#onlybar button{margin-left:auto;font-size:var(--f1);padding:2px 10px}
+/* ---- The crew: a column of its own in an operation; a direct line shows one large portrait. */
+#pane{flex:1;position:relative;min-height:0;display:flex}
+#stage{position:absolute;top:0;right:0;bottom:0;width:var(--sw,0px);display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px 12px;overflow-y:auto;pointer-events:none}
+#stage>*{pointer-events:auto}#stage.dm{justify-content:center}
+.card{display:flex;flex-direction:column;align-items:center;gap:4px;flex:none;width:100%}
+.op .card{padding:12px 8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r3)}
+.op .card.thinking,.op .card.working{border-color:var(--line2)}.op .card.waiting{border-color:var(--warn)}.op .card.error{border-color:var(--red)}
+.bust{width:112px;aspect-ratio:1;object-fit:cover;object-position:top;background:none!important;transition:transform .3s}
+.bust.none{background:linear-gradient(#fff2,#0004),var(--c)!important;border-radius:50% 50% var(--r2) var(--r2);width:72px}
+.bust.live{display:block;height:auto;animation:none!important}
+.card b{font:700 15px/1.3 var(--serif);-webkit-text-stroke:var(--stroke)}
+.card .st{font-size:var(--f1);color:var(--ink2);text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card>div:not([class]){display:flex;flex-wrap:wrap;justify-content:center;gap:4px}.card .bdg{margin:0}
+.card>div:not([class])+.st::before{content:"";display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--s,#6f83a3)}
+.card.thinking{--s:var(--think)}.card.working{--s:var(--work)}.card.waiting{--s:var(--warn)}.card.error{--s:var(--red)}
+#typing .sh,.card .st.sh{color:var(--warn)}
+#stage.dm .bust{width:100%}#stage.dm .bust.none{width:150px}#stage.dm .card b{font-size:22px}#stage.dm .card .st{max-width:none}
 .card.thinking .bust{animation:bob 1.4s ease-in-out infinite}.card.working .bust{animation:bob .6s ease-in-out infinite}
-.card.waiting .bust{filter:drop-shadow(0 0 8px #ffae42)}.card.error .bust{filter:drop-shadow(0 0 8px #ff5b5b)}
 @keyframes bob{50%{transform:translateY(-4px)}}
-@keyframes swell{to{background-position:240px bottom,0 0}}
-#stage{animation:swell 14s linear infinite}
-.kiku{width:22px;height:22px;vertical-align:-5px;margin-right:6px}
-.bdg.ico{border:0;padding:0 2px}
-.kiku-s{width:13px;height:13px;vertical-align:-2px}
-#log::before{content:"";position:fixed;inset:auto 0 0 250px;height:140px;pointer-events:none;opacity:.12;
-  background:var(--waves) repeat-x left bottom/360px 40px}
-#log{flex:1;overflow:auto;padding:12px 16px;padding-right:calc(var(--sw,0px) + 16px)}
-.msg{display:flex;gap:10px;margin:10px 0}
-.msg.me,.sys.me{background:rgba(250,200,60,.10);border-left:3px solid #f0b232;margin-left:-12px;padding:4px 8px 4px 9px;border-radius:0 4px 4px 0}
-.av{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;color:#fff;object-fit:cover}
-.who{font-weight:600}.when{color:var(--ink2);font-size:11px;margin-left:6px}
-.body{overflow-wrap:anywhere}.body code{overflow-wrap:anywhere;word-break:break-word}.col{min-width:0}
-.md ul,.md ol{margin:2px 0;padding-left:20px}.md li{margin:1px 0}.md .gap{height:6px}.md .h{font-weight:700;margin-top:4px}
-.md code{background:var(--panel2);border-radius:4px;padding:0 4px;font-size:.92em}
-.md pre{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:8px;overflow:auto;font-size:12px;margin:4px 0;white-space:pre}
-.msg>div:last-child{min-width:0}
+.info{font-size:var(--f1);text-align:center;line-height:1.6;margin-top:6px}.info .k{color:var(--ink2)}
+.acts2{display:flex;gap:4px}.acts2:empty{display:none}.acts2 button{padding:1px 8px;font-size:var(--f1)}
+.bdg{display:inline-flex;align-items:center;gap:4px;font-size:var(--f0);line-height:18px;padding:0 6px;border-radius:var(--r1);background:var(--panel2);color:var(--ink2);margin-left:6px;vertical-align:middle;white-space:nowrap}
+.bdg svg{width:11px;height:11px}.bdg.rank{background:var(--tint);color:var(--gold)}.bdg.flag{background:#c23b2e33;color:var(--red)}.bdg svg,.bdg img{display:block}.bdg.ico{background:none;padding:0 2px;margin-left:2px}
+/* ---- Messages */
+#log{flex:1;overflow:auto;padding:16px 20px;padding-right:calc(var(--sw,0px) + 20px)}
+/* Seigaiha, the wave pattern, fading in at the foot. */
+#pane::before{content:"";position:absolute;inset:auto 0 0;height:160px;pointer-events:none;opacity:.5;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='24'%3E%3Cdefs%3E%3Cg id='a' fill='%230a1322' stroke='%23243854'%3E%3Ccircle r='23.5'/%3E%3Ccircle r='16'/%3E%3Ccircle r='8.5'/%3E%3C/g%3E%3C/defs%3E%3Cuse href='%23a'/%3E%3Cuse href='%23a' x='48'/%3E%3Cuse href='%23a' x='24' y='12'/%3E%3Cuse href='%23a' y='24'/%3E%3Cuse href='%23a' x='48' y='24'/%3E%3Cuse href='%23a' x='24' y='36'/%3E%3C/svg%3E");
+  -webkit-mask:linear-gradient(transparent,#000);mask:linear-gradient(transparent,#000)}
+#log,#stage{z-index:1}#log{position:relative}
+.msg{position:relative;display:flex;gap:12px;margin:0 -8px 6px;padding:8px;border-radius:var(--r2)}
+.msg:hover{background:#ffffff06}
+.msg>div:last-of-type{min-width:0}
+.msg.me,.sys.me{background:var(--tint);box-shadow:inset 3px 0 var(--gold)}
+.av{width:38px;height:38px;border-radius:10px;flex:none;display:grid;place-items:center;font-weight:700;color:#fff;object-fit:cover;object-position:top}
+div.av{color:var(--on-gold)}
+.who{font-weight:600}.when{color:var(--ink2);font-size:var(--f0);margin-left:8px;white-space:nowrap}.box .when{white-space:normal;margin-left:0}
+.body{overflow-wrap:anywhere;max-width:110ch}.body code{overflow-wrap:anywhere;word-break:break-word}
+.md ul,.md ol{margin:3px 0;padding-left:20px}.md li{margin:2px 0}.md .gap{height:8px}.md .h{font-weight:700;margin-top:6px}
+.md code{background:var(--panel2);border-radius:var(--r1);padding:1px 5px;font-size:.9em}
+.md pre{background:var(--deck);border:1px solid var(--line);border-radius:var(--r2);padding:10px 12px;overflow:auto;font-size:var(--f1);margin:6px 0;white-space:pre}
 .md li>ul,.md li>ol{margin:0}.md li.todo{list-style:none;margin-left:-18px}
-.md .h1{font-size:1.25em}.md .h2{font-size:1.12em}
-.md hr{border:0;border-top:1px solid var(--line);margin:10px 0}
-.md blockquote{margin:4px 0;padding:2px 10px;border-left:3px solid var(--gold);color:#cfd8ea}
-.md .tbl{overflow-x:auto;margin:6px 0}
-.md table{border-collapse:collapse;font-size:13px;background:rgba(22,29,44,.75)}
-.md th,.md td{border:1px solid var(--line);padding:4px 10px;text-align:left;vertical-align:top}
-.md th{background:var(--panel2)}.md tbody tr:nth-child(even){background:rgba(28,37,56,.5)}
-.md a{color:#7fb2ff}
-.mention{color:var(--m);background:color-mix(in srgb,var(--m) 16%,transparent);border-radius:4px;padding:0 3px;font-weight:600}
-.acts{margin:2px 0 2px 46px;font-size:12px;color:var(--ink2)}
-.acts summary{cursor:pointer;list-style:none;opacity:.75}.acts summary::-webkit-details-marker{display:none}
-.acts summary::before{content:'▸ ';}.acts[open] summary::before{content:'▾ '}
+.md .h1{font:700 1.3em/1.4 var(--serif);-webkit-text-stroke:var(--stroke)}.md .h2{font:700 1.15em/1.4 var(--serif);-webkit-text-stroke:var(--stroke)}
+.md hr{border:0;border-top:1px solid var(--line);margin:12px 0}
+.md blockquote{margin:6px 0;padding:2px 12px;border-left:3px solid var(--line2);color:var(--ink2)}
+.md .tbl{overflow-x:auto;margin:8px 0}
+.md table{border-collapse:collapse;font-size:var(--f2);background:var(--deck)}
+.md th,.md td{border-bottom:1px solid var(--line);padding:6px 12px;text-align:left;vertical-align:top}
+.md th{background:var(--panel2);font-weight:600}
+.mention{color:var(--m);background:color-mix(in srgb,var(--m) 14%,transparent);border-radius:var(--r1);padding:0 4px;font-weight:600}
+.oplink{color:var(--link);cursor:pointer;background:#8fbcff1f;border-radius:var(--r1);padding:0 4px}
+.acts{margin:2px 0 4px 50px;font-size:var(--f1);color:var(--ink2)}
+.acts summary{cursor:pointer;list-style:none}.acts summary::-webkit-details-marker{display:none}.acts summary:hover{color:var(--ink)}
+.acts summary::before{content:'▸ '}.acts[open] summary::before{content:'▾ '}
 .acts .act{margin:2px 0 2px 14px}
-.sys{color:var(--ink2);font-style:italic;font-size:12px;margin:8px 0;text-align:center}
-.box{border:1px solid var(--line);background:var(--panel2);border-radius:8px;padding:8px 10px;margin-top:4px}
-.box .btns{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
-form{display:flex;gap:8px;padding:0 16px 12px}
-#typing{height:24px;padding:4px 16px 0;border-top:1px solid var(--line);font-size:12px;line-height:18px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sys{color:var(--ink2);font-size:var(--f1);margin:12px 0;padding:2px 8px;text-align:center}
+.box{border:1px solid var(--line);background:var(--panel);border-radius:var(--r3);padding:12px 14px;margin-top:6px;max-width:720px}
+.box .lbl{display:flex;align-items:center;gap:6px;margin-bottom:4px;font-size:var(--f1);color:var(--ink2)}
+.box .btns{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.notice{border:1px solid var(--line2);border-radius:var(--r2);padding:8px 14px;margin:10px 0 10px 50px;background:var(--panel)}.notice.no{border-color:var(--warn)}
+.file{display:flex;align-items:center;gap:12px;max-width:440px}.file .ic .i{width:26px;height:26px;color:var(--gold)}.file .nm{font-weight:600;overflow-wrap:anywhere}.file .sz{font-size:var(--f1);color:var(--ink2)}
+.file a{margin-left:auto;flex:none;border:1px solid var(--line2);color:var(--ink);text-decoration:none;border-radius:var(--r2);padding:4px 14px}.file a:hover{border-color:var(--gold)}
+.msg .pinme{position:absolute;top:-8px;right:8px;display:none;background:var(--panel2);border-color:var(--line2);font-size:var(--f1);font-weight:400;padding:2px 8px;color:var(--ink)}
+.msg:hover .pinme,.pinme:focus-visible{display:block}.msg .pinme:hover{border-color:var(--gold)}.msg .pinned{margin-left:6px;color:var(--gold)}.msg .pinned .i{width:13px;height:13px;vertical-align:-2px}
+.msg.flash{animation:flash 1.6s ease-out}@media (prefers-reduced-motion:reduce){.msg.flash{background:var(--tint)}}@keyframes flash{0%,30%{background:var(--tint)}100%{background:transparent}}
+/* Compact mode: the answers to an order fold under it. */
+.thr{margin:2px 0 10px 50px}.thr .ts{cursor:pointer;font-size:var(--f1);color:var(--ink2);display:inline-flex;gap:6px;align-items:center;padding:3px 10px;border:1px solid var(--line);border-radius:var(--r2);background:var(--panel);user-select:none}
+.thr .ts:hover{color:var(--ink);border-color:var(--gold)}.thr .tb{border-left:2px solid var(--line);margin:6px 0 0 6px;padding-left:14px}
+/* Pictures: several in one message make a gallery, other files follow. The file box shows only if a picture cannot. */
+.attw{margin-top:6px}.attw:not(.bad) .file{display:none}.attw.bad .att{display:none}
+.att{display:block;max-width:min(420px,100%);max-height:320px;border-radius:var(--r2);cursor:zoom-in;border:1px solid var(--line)}
+.atts{display:flex;flex-direction:column;gap:6px}.atts.gal{flex-direction:row;flex-wrap:wrap;max-width:560px}
+.atts.gal .attw{margin:0}.atts.gal .att{width:180px;height:140px;object-fit:cover}.atts.gal>.box{flex-basis:100%}
+#lb{position:fixed;inset:0;z-index:100;background:#050a13e8;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;animation:lbin .12s ease-out}
+#lb.on{display:flex}#lb img{max-width:94vw;max-height:84vh;object-fit:contain;border-radius:var(--r1);box-shadow:var(--shadow);cursor:zoom-out}
+#lb img.big{max-width:none;max-height:none}#lb.zoom{overflow:auto;justify-content:flex-start;align-items:flex-start}
+#lb .bar{display:flex;gap:14px;align-items:center;color:var(--ink2);font-size:var(--f2)}#lb .bar a{color:var(--ink);text-decoration:none}#lb .bar a:hover{text-decoration:underline}
+#lb .x{position:absolute;top:14px;right:18px;font-size:22px;color:var(--ink);background:none}
+@keyframes lbin{from{opacity:0}to{opacity:1}}
+#tobottom{position:absolute;bottom:16px;left:50%;transform:translateX(calc(-50% - var(--sw,0px)/2));z-index:20;background:var(--panel2);color:var(--ink);border-color:var(--line2);border-radius:18px;padding:6px 16px;font-size:var(--f2);font-weight:400;box-shadow:var(--shadow);animation:lbin .15s ease-out}
+#tobottom:hover{border-color:var(--gold)}#tobottom.new{background:var(--gold);color:var(--on-gold);font-weight:600}
+/* ---- Message box */
+#typing{height:24px;padding:2px 20px 0;font-size:var(--f1);line-height:20px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #typing b{color:var(--ink)}
 #typing i{display:inline-block;width:5px;height:5px;margin-right:3px;border-radius:50%;background:var(--ink);animation:blink 1.2s infinite}
 #typing i:nth-child(2){animation-delay:.2s}#typing i:nth-child(3){animation-delay:.4s;margin-right:8px}
 @keyframes blink{0%,60%,100%{opacity:.25}30%{opacity:1}}
-textarea{flex:1;resize:none;height:44px;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
-input{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit;width:100%}
-button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:4px 14px;font:inherit;cursor:pointer}
-button.ghost{background:var(--panel);border:1px solid var(--line);color:var(--ink)}
-form button{padding:0 16px}
-.dot{width:9px;height:9px;border-radius:50%;flex:none}
-.dot.standby,.dot.docked{background:#5b6782}.dot.thinking{background:#a06bff}.dot.working{background:#4f8cff}.dot.waiting{background:#ffae42}.dot.error{background:#ff5b5b}
-.pfp{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none;object-fit:cover}
-.bdg{display:inline-flex;align-items:center;gap:3px;font-size:10px;padding:0 5px;border-radius:4px;border:1px solid var(--line);color:var(--ink2);margin-left:5px;vertical-align:1px;white-space:nowrap}
-.bdg svg{width:12px;height:12px}.bdg.flag{border-color:var(--acc);color:#ff8f7f}.bdg.rank{border-color:#6b5a1e;color:var(--gold)}
-#mention{position:absolute;bottom:64px;left:16px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;display:none;min-width:220px;max-width:calc(100% - 32px);max-height:50vh;overflow:auto;z-index:5}
-#mention .d{color:var(--ink2);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mention .u{color:var(--ink2)}
-.notice{border:1px dashed var(--line);border-radius:8px;padding:8px 12px;margin:10px 0 10px 46px;background:rgba(28,37,56,.6)}.notice.no{border-color:#ffae42}
-#mention div{padding:5px 10px;cursor:pointer;display:flex;gap:6px;align-items:center}#mention div.on,#mention div:hover{background:var(--panel)}
-main{position:relative}
-.task{font-size:12px;padding:4px 0;border-bottom:1px solid var(--line)}.task.done{opacity:.5;text-decoration:line-through}
-/* Order board: the operation's orders by state; drop one on Done to close it. */
-#board{position:absolute;inset:0;z-index:3;overflow:auto;padding:12px 16px;display:grid;grid-template-columns:repeat(4,minmax(170px,1fr));gap:10px;align-items:start;background:var(--bg)}
-.col{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px;min-height:140px}
-.col h3{margin:0 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);font-weight:600}.col h3 i{font-style:normal;float:right}
+form{display:flex;align-items:center;gap:8px;margin:0 16px 16px;padding:5px;background:var(--panel);border:1px solid var(--line2);border-radius:var(--r3)}
+form:focus-within{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold)}
+textarea{flex:1;min-width:0;resize:none;height:44px;background:none;color:var(--ink);border:0;outline:0;padding:11px 12px;font:inherit}
+textarea:focus-visible{outline:0}  /* the form around it shows the focus */
+textarea::placeholder{color:var(--ink2);opacity:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+form button{display:flex;align-items:center;gap:8px;height:40px;padding:0 16px}
+#mention{position:absolute;bottom:78px;left:16px;padding:4px;background:var(--panel);border:1px solid var(--line2);border-radius:var(--r3);box-shadow:var(--shadow);display:none;min-width:240px;max-width:calc(100% - 32px);max-height:50vh;overflow:auto;z-index:35}
+#mention .d{color:var(--ink2);font-size:var(--f1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mention .u{color:var(--ink2)}
+#mention div{padding:6px 10px;border-radius:var(--r2);cursor:pointer;display:flex;gap:8px;align-items:center}#mention div.on,#mention div:hover{background:var(--panel2)}
+/* ---- Order board: the operation's orders by state; drop one on Done to close it. */
+#board{position:absolute;inset:0;z-index:25;overflow:auto;padding:16px;display:grid;grid-template-columns:repeat(4,minmax(170px,1fr));gap:12px;align-items:start;background:var(--bg)}
+.col{min-width:0;background:var(--deck);border:1px solid var(--line);border-radius:var(--r3);padding:10px;min-height:140px}
+.col h3{display:flex;margin:0 2px 8px;font-size:var(--f2);font-weight:600}.col h3 i{font-style:normal;font-weight:400;margin-left:auto;color:var(--ink2)}
 .col.over{outline:2px dashed var(--gold);outline-offset:-3px}
-.tk{overflow-wrap:anywhere;min-width:0;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--c,#58a6ff);border-radius:6px;padding:6px 8px;margin:6px 0;font-size:13px;cursor:grab}
-.tk.done{opacity:.6;cursor:default}.tk .n{color:var(--ink2);font-size:11px}
-.tk .m{font-size:11px;color:var(--ink2);display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:5px}
-.tk select{font-size:11px;padding:1px 2px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;color-scheme:dark}.tk select option{background:var(--panel);color:var(--ink)}
-.tk{cursor:pointer;padding:5px 8px;margin:4px 0}.tk .l1{display:flex;gap:6px;align-items:baseline;min-width:0}.tk .hd{font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tk .who{font-size:11px;color:var(--c);flex:none}.tk.on .hd{white-space:normal}.tk .dg{font-size:12px;color:var(--ink);margin-top:4px;opacity:.85}.tk .full{font-size:12px;color:var(--ink2);margin-top:3px;white-space:pre-wrap}.tk .full summary{cursor:pointer;font-size:11px}
-.tk .ef{border:1px solid var(--line);border-radius:9px;padding:0 6px}.tk .note{font-size:11px;color:var(--ink2);margin-top:3px;white-space:pre-wrap}
+.tk{overflow-wrap:anywhere;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--r2);padding:8px 10px;margin:6px 0;font-size:var(--f2);cursor:pointer}
+.tk:hover{border-color:var(--line2)}.tk.done{opacity:.75}.tk .n{color:var(--ink2);font-size:var(--f0)}
+.tk .l1{display:flex;gap:6px;align-items:baseline;min-width:0}.tk .hd{font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tk.on .hd{white-space:normal}
+.tk .who{font-size:var(--f0);color:var(--ink2);flex:none;font-weight:400}.tk .who::before{content:"";display:inline-block;width:8px;height:8px;margin-right:4px;border-radius:2px;background:var(--c)}
+.tk .dg{font-size:var(--f1);margin-top:4px}.tk .note{font-size:var(--f0);color:var(--ink2);margin-top:4px;white-space:pre-wrap}
+.tk .m{font-size:var(--f0);color:var(--ink2);display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.tk .ef{border:1px solid var(--line);border-radius:var(--r1);padding:0 6px}
+.tk select{font-size:var(--f0);padding:2px;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:var(--r1)}
+/* ---- Pins: a popout under the header. */
+#pins{position:absolute;top:8px;right:16px;z-index:30;width:min(440px,calc(100% - 32px));max-height:70%;overflow-y:auto;background:var(--deck);border:1px solid var(--line2);border-radius:var(--r3);box-shadow:var(--shadow);padding:12px}
+#pins h3{margin:2px 4px 8px;font:700 var(--f3) var(--serif);-webkit-text-stroke:var(--stroke);display:flex;align-items:center}#pins h3 span{-webkit-text-stroke:0;margin-left:auto;font:var(--f1) var(--sans);color:var(--ink2)}
+#pins .pn{border:1px solid var(--line);border-radius:var(--r2);padding:8px 10px;margin:6px 0;background:var(--panel);cursor:pointer}
+#pins .pn:hover{border-color:var(--gold)}#pins .pn .hd{display:flex;gap:8px;align-items:center;font-size:var(--f1);color:var(--ink2)}
+#pins .pn .hd b{font-size:var(--f2)}#pins .pn .hd .u{margin-left:auto;background:none;color:var(--ink2);padding:0 4px}#pins .pn .hd .u:hover{color:var(--red)}
+#pins .pn .tx{margin-top:4px;font-size:var(--f2);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#pins .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:4px;margin-top:6px}#pins .pgrid img{display:block;width:100%;height:80px;object-fit:cover;border-radius:var(--r1)}
+#pins .none{color:var(--ink2);font-size:var(--f2);padding:6px 4px}
+/* ---- Narrower windows: the tools keep their icons only, their names stay for a screen reader and the tooltip. */
+@media (min-width:761px) and (max-width:1180px){#tools .t{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 #menu{display:none}
-/* Phone: the lists slide in from the left, the crew becomes a strip above the chat. */
+/* ---- Phone: the lists slide in from the left, the tools become a tab row, the crew a strip above the chat. */
 @media (max-width:760px){
   body{height:100dvh;grid-template:minmax(0,1fr)/minmax(0,1fr)}
-  body>aside{position:fixed;inset:0 auto 0 0;width:min(86vw,320px);z-index:20;transform:translateX(-105%);transition:transform .25s}
+  body>aside{position:fixed;inset:0 auto 0 0;width:min(86vw,320px);z-index:40;transform:translateX(-105%);transition:transform .25s}
   body.nav>aside{transform:none;box-shadow:0 0 0 100vmax #000a}
-  #menu{display:inline-block;margin-right:8px;padding:2px 10px}
-  header{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px}header #title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  #tools{float:none!important;flex-wrap:wrap}#tools button{padding:2px 8px;font-size:12px}
+  .item{min-height:42px}
+  header{flex-wrap:wrap;gap:0 8px;padding:6px 8px 4px}
+  #menu{display:grid;place-items:center;width:40px;height:40px;padding:0;border-color:transparent}#menu .i{width:20px;height:20px}
+  #tools{width:100%;gap:0}#tools button{flex:1 1 0;min-width:0;flex-direction:column;gap:1px;padding:5px 0 3px;font-size:10px}#tools .i{width:18px;height:18px}
+  #pinbtn .n:not(:empty){position:absolute;top:1px;left:calc(50% + 6px);font-size:9px;padding:0 4px}
   #pane{flex-direction:column}
-  #stage{order:-1;position:static;width:auto!important;flex:none;flex-direction:row;overflow-x:auto;overflow-y:hidden;padding:6px 8px!important;gap:8px!important;animation:none;border-bottom:1px solid var(--line)}
-  #stage .card{width:auto;min-width:96px}#stage .bust,#stage.dm .bust{width:56px}#stage .info,#stage .card>div:not(.st):not(.acts2){display:none}#stage .card .st{max-width:120px}
-  #log{padding:10px!important}#log::before{left:0}
-  #board{grid-template-columns:1fr}
-  textarea{font-size:16px}  /* below 16px, phones zoom on focus */
+  #stage{order:-1;position:static;width:auto!important;flex:none;flex-direction:row;justify-content:flex-start!important;overflow-x:auto;overflow-y:hidden;padding:8px 10px;gap:8px;border-bottom:1px solid var(--line)}
+  #stage .card{display:grid;grid-template-columns:auto auto;gap:0 10px;align-items:center;width:auto;padding:6px 12px 6px 8px;text-align:left}
+  #stage .bust,#stage.dm .bust{width:40px;grid-row:1/9}#stage .bust.none{width:32px;height:36px}#stage.dm .card b,#stage .card b{font-size:var(--f3)}
+  #stage .info,#stage .card>div:not([class]){display:none}#stage .card .st{max-width:140px;font-size:var(--f0);text-align:left}
+  #log{padding:10px 12px}
+  .acts,.thr,.notice{margin-left:0}
+  #board{grid-template-columns:1fr;padding:12px}
+  form{margin:0 8px 8px}#typing{padding:2px 14px 0}form button .t{display:none}form button{width:44px;padding:0;justify-content:center}
+  #mention{left:8px;bottom:70px;max-width:calc(100% - 16px)}
+  textarea,input{font-size:16px}  /* below 16px, phones zoom on focus */
 }
-/* Compact mode: the answers to an order fold under it. */
-.thr{margin:2px 0 8px 44px}.thr .ts{cursor:pointer;font-size:12px;color:var(--ink2);display:inline-flex;gap:6px;align-items:center;padding:2px 8px;border:1px solid var(--line);border-radius:10px;background:rgba(22,29,44,.6);user-select:none}
-.thr .ts:hover{color:var(--ink);border-color:var(--gold)}.thr .tb{border-left:2px solid var(--line);margin:6px 0 0 6px;padding-left:10px}
-#pinbtn.on,#livebtn.on,#thrbtn.on,#boardbtn.on{border-color:var(--gold);color:var(--gold)}
-.anc{width:1em;height:1em;flex:none;vertical-align:-.14em;margin-right:4px;opacity:.85}.item .anc{margin:0 -4px 0 -1px}
-.bust.live{display:block;height:auto;animation:none!important}
-/* Pictures in the chat, and full screen on a click (the file box only shows if the picture cannot be shown). */
-.attw{margin-top:6px}.attw:not(.bad) .file{display:none}.attw.bad .att{display:none}
-.att{display:block;max-width:min(420px,100%);max-height:320px;border-radius:8px;cursor:zoom-in;background:rgba(255,255,255,.04);border:1px solid var(--line)}
-#lb{position:fixed;inset:0;z-index:100;background:rgba(5,8,14,.9);display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;animation:lbin .12s ease-out}
-#lb.on{display:flex}#lb img{max-width:94vw;max-height:84vh;object-fit:contain;border-radius:4px;box-shadow:0 10px 40px rgba(0,0,0,.6);cursor:zoom-out}
-#lb img.big{max-width:none;max-height:none;cursor:zoom-out}#lb.zoom{overflow:auto;justify-content:flex-start;align-items:flex-start}
-#lb .bar{display:flex;gap:14px;align-items:center;color:var(--ink2);font-size:13px}#lb .bar a{color:var(--ink);text-decoration:none}#lb .bar a:hover{text-decoration:underline}
-#lb .x{position:absolute;top:14px;right:18px;font-size:22px;color:var(--ink2);cursor:pointer;background:none;border:none}
-@keyframes lbin{from{opacity:0}to{opacity:1}}
-a.item{text-decoration:none}
-/* Embed mode: one channel inside the office's side panel, without the lists. */
+/* ---- Embed mode: one channel inside the office's side panel, without the lists. */
 body.embed{grid-template:minmax(0,1fr)/minmax(0,1fr)}
 body.embed>aside,body.embed #menu{display:none}
 /* The panel's own bar carries the title; without tools the header has nothing left to show. */
 body.embed #title,body.embed header:has(#tools[hidden]){display:none}
-body.embed #log::before{left:0}
-#onlybar{display:flex;align-items:center;gap:12px;padding:6px 16px;font-size:12px;color:var(--ink2);border-bottom:1px solid var(--line)}#onlybar button{margin-left:auto;font-size:12px;padding:2px 10px}
-/* Pins: a popout under the header, a pin button on every message, a mark on pinned ones. */
-#pane{position:relative}#pinbtn .n:not(:empty){margin-left:5px;font-size:11px;background:var(--gold);color:#111;border-radius:8px;padding:0 6px}
-#pins{position:absolute;top:8px;right:16px;z-index:30;width:min(440px,calc(100% - 32px));max-height:70%;overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 14px 40px rgba(0,0,0,.55);padding:10px}
-#pins h3{margin:2px 4px 8px;font-size:14px;display:flex;align-items:center}#pins h3 span{margin-left:auto;font-weight:400;font-size:12px;color:var(--ink2)}
-#pins .pn{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0;background:var(--panel2);cursor:pointer}
-#pins .pn:hover{border-color:var(--gold)}#pins .pn .hd{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink2)}
-#pins .pn .hd b{color:var(--ink);font-size:13px}#pins .pn .hd .u{margin-left:auto;opacity:.6;background:none;border:none;color:var(--ink2);cursor:pointer}#pins .pn .hd .u:hover{opacity:1;color:#ff7b7b}
-#pins .pn .tx{margin-top:4px;font-size:13px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-#pins .pn img{display:block;margin-top:6px;max-width:100%;max-height:160px;border-radius:6px}
-#pins .none{color:var(--ink2);font-size:13px;padding:6px 4px}
-.msg{position:relative}.msg .pinme{position:absolute;top:-6px;right:6px;display:none;background:var(--panel2);border:1px solid var(--line);border-radius:6px;cursor:pointer;font-size:13px;padding:1px 6px;color:var(--ink2)}
-.msg:hover .pinme{display:block}.msg .pinme:hover{color:var(--ink);border-color:var(--gold)}.msg .pinned{margin-left:6px;font-size:12px}
-.msg.flash{animation:flash 1.6s ease-out}@keyframes flash{0%,30%{background:rgba(255,209,102,.16)}100%{background:transparent}}
-/* Several files in one message: a gallery of pictures, then the other files. */
-.atts{display:flex;flex-direction:column;gap:6px}.atts.gal{flex-direction:row;flex-wrap:wrap;max-width:560px}
-.atts.gal .attw{margin:0}.atts.gal .att{width:180px;height:140px;object-fit:cover}.atts.gal>.box{flex-basis:100%}
-#pins .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:4px;margin-top:6px}#pins .pgrid img{margin:0;width:100%;height:80px;object-fit:cover}
-#tobottom{position:absolute;bottom:16px;left:50%;transform:translateX(calc(-50% - var(--sw,0px)/2));z-index:20;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:6px 16px;font-size:13px;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.45);animation:lbin .15s ease-out}
-#tobottom:hover{border-color:var(--gold)}#tobottom.new{background:var(--acc);color:#fff;border-color:var(--acc)}
+body.embed header{min-height:0;padding:4px 8px}body.embed #tools{width:100%}
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6ZM12 13v7"/></symbol><symbol id="i-live" viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20c.8-3.6 3.8-5.5 7.500-5.500s6.700 1.900 7.500 5.500"/></symbol><symbol id="i-threads" viewBox="0 0 24 24"><path d="M5 5h14M5 5v11a2 2 0 0 0 2 2h3M5 11h5M13 11h6M13 18h6"/></symbol><symbol id="i-board" viewBox="0 0 24 24"><path d="M4 5h4.500v14H4zM10 5h4.500v9H10zM16 5h4v6h-4z"/></symbol><symbol id="i-compact" viewBox="0 0 24 24"><path d="M12 3v6M9 6.500 12 9l3-2.500M12 21v-6M9 17.500 12 15l3 2.500M4 12h16"/></symbol><symbol id="i-clear" viewBox="0 0 24 24"><path d="M14 4 9.500 11M7 10l6 4-2 6c-3 0-6-1-8-3 2-1.500 3-4 4-7ZM16 20h5M17 16h4"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5.500h6L11 8h10v11H3z"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3.500-6.500L4 12ZM11.500 13.500 20 4"/></symbol><symbol id="i-office" viewBox="0 0 24 24"><path d="M4 20h16M6 20V10h12v10M9 10V6h6v4M12 6V3M9.500 13.500h1M13.500 13.500h1M11 20v-3h2v3"/></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></symbol><symbol id="i-perm" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></symbol><symbol id="i-ask" viewBox="0 0 24 24"><path d="M4 5h16v11H11l-4 4v-4H4zM12 13.500v.1M10 8.500a2 2 0 1 1 2.700 1.900c-.5.2-.7.500-.7 1"/></symbol></svg>
 <aside>
-  <h1 id="logo">Admiralty</h1>
-  <div id="usage" class="box2"><div class="uh" id="utog" title="Show or hide the gauges" role="button" tabindex="0" aria-expanded="false" aria-controls="upanel"><span class="arr">▸</span>Plan usage<button id="uref" title="Ask for the current figures" style="float:right">⟳</button><span id="uat"></span></div><div id="ubars">unknown yet</div>
+  <h1 id="logo">Admiralty<span class="jp" lang="ja" aria-hidden="true">鎮守府</span></h1>
+  <div id="usage" class="box2"><div class="uh" id="utog" title="Show or hide the gauges" role="button" tabindex="0" aria-expanded="false" aria-controls="upanel"><span class="arr">▸</span>Plan usage<button id="uref" title="Ask for the current figures">⟳</button><span id="uat"></span></div><div id="ubars">unknown yet</div>
     <div id="upanel"><div>
       <div class="plate"><svg id="g-rate"></svg><div class="duo"><svg id="g-out"></svg><svg id="g-fuel"></svg></div></div>
       <div class="log2" id="ulog"></div>
     </div></div></div>
-  <div id="finplan" class="box2" hidden><div class="uh" id="ftog" title="Show or hide the steps" role="button" tabindex="0" aria-expanded="false" aria-controls="fpanel"><span class="arr">▸</span>Operations plan<button id="fx" title="Dismiss the plan" aria-label="Dismiss the plan" style="float:right">✕</button><span id="fnum"></span></div><div id="fnow"></div>
-    <div id="fpanel"><div id="fsteps"></div></div></div>
-  <a class="item" href="office/">⚓ Isometric office</a>
-  <div class="item" id="newop">＋ New operation</div>
+  <div id="plans" hidden><div id="ptabs"></div><div id="pboxes"></div></div>
+  <a class="item" href="office/"><svg class="i" aria-hidden="true"><use href="#i-office"/></svg>Isometric office</a>
+  <div class="item" id="newop" role="button" tabindex="0"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New operation</div>
   <h2>Operations</h2><div id="ops"></div>
-  <h2>Direct line</h2><div id="dms"></div>
-  <p id="wg" hidden style="font-size:10px;color:var(--ink2);margin-top:20px">Class icons: World of Warships © Wargaming. This work is unofficial and is not endorsed by Wargaming.</p>
+  <h2 style="--flag:var(--flag-k)">Direct line</h2><div id="dms"></div>
+  <p id="wg" hidden>Class icons: World of Warships © Wargaming. This work is unofficial and is not endorsed by Wargaming.</p>
+  <p id="ver" hidden></p>
 </aside>
 <main>
-  <header><button class="ghost" id="menu" title="Operations">☰</button><span id="title">Naval base — awaiting orders</span><span id="tools" hidden style="float:right;display:flex;gap:6px"><button class="ghost" id="pinbtn" title="Pinned messages of this channel">📌 Pins<span class="n"></span></button><button class="ghost" id="livebtn" title="Live portraits: the ships move, blink, look at the cursor and talk">🎭 Live</button><button class="ghost" id="thrbtn" title="Compact mode: the answers to an order fold under it">🧵 Threads</button><button class="ghost" id="boardbtn" title="The orders of this operation, by state">📋 Orders</button><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays">🗜 Compact</button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context">🧹 Clear</button><button class="ghost" id="del" title="Delete this channel">🗑 Delete</button></span></header>
-  <div id="paused" hidden><span></span><button>▶ Resume</button></div>
+  <header><button class="ghost" id="menu" title="Operations" aria-label="Operations"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button><span id="title">Naval base — awaiting orders</span><span id="tools" hidden><button class="ghost" id="pinbtn" title="Pinned messages of this channel"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span class="t">Pins</span><span class="n"></span></button><button class="ghost" id="livebtn" title="Live portraits: the ships move, blink, look at the cursor and talk"><svg class="i" aria-hidden="true"><use href="#i-live"/></svg><span class="t">Live</span></button><button class="ghost" id="thrbtn" title="Compact mode: the answers to an order fold under it"><svg class="i" aria-hidden="true"><use href="#i-threads"/></svg><span class="t">Threads</span></button><button class="ghost" id="boardbtn" title="The orders of this operation, by state"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg><span class="t">Orders</span></button><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays"><svg class="i" aria-hidden="true"><use href="#i-compact"/></svg><span class="t">Compact</span></button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context"><svg class="i" aria-hidden="true"><use href="#i-clear"/></svg><span class="t">Clear</span></button><button class="ghost" id="del" title="Delete this channel"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg><span class="t">Delete</span></button></span></header>
+  <div id="paused" hidden><span></span><button>Resume</button></div>
   <div id="onlybar" hidden><span></span><button class="ghost" type="button"></button></div>
   <div id="wdbar">Home port <input id="wd"></div>
   <div id="pane"><div id="pins" hidden></div><button id="tobottom" hidden title="Back to the latest messages">↓ <span class="lbl">Latest</span><span class="n"></span></button><div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div><div id="stage"></div><div id="board" hidden></div></div>
-  <div id="typing"></div><div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship, / for commands)"></textarea><button>Send</button></form>
+  <div id="typing"></div><div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship, / for commands)"></textarea><button aria-label="Send"><span class="t">Send</span><svg class="i" aria-hidden="true"><use href="#i-send"/></svg></button></form>
 </main>
 <script src="rig.js"></script>
 <script>
@@ -270,6 +295,7 @@ const badges=(s,full,compact,icons)=>!s.id?'':`<span class="bdg${icons?' ico':''
   +(s.role==='flagship'||op()?.kind==='op'&&op()?.flagship===s.id?`<span class="bdg flag${icons?' ico':''}" title="Flagship">${KIKU.replace('class="kiku"','class="kiku-s"')}${icons?'':' Flagship'}</span>`:'')
 const stOf=(s,op)=>S.states[`${s}:${op}`]||{state:'docked',detail:''}
 // Operations wear a monochrome anchor instead of a hash.
+const ic=n=>`<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`
 const ANCHOR='<svg class="anc" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><path d="M12 7.2V21M7.5 11h9M4 13.5c0 4.2 3.6 7.5 8 7.5s8-3.3 8-7.5"/><path d="M2.5 15l1.5-1.5L5.5 15M18.5 15l1.5-1.5 1.5 1.5"/></g></svg>'
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
 const api=(u,b)=>fetch(u,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json())
@@ -300,34 +326,52 @@ function draw(box,html){const t=document.createElement('template');t.innerHTML=h
   old.forEach(e=>e.remove())}
 const pfp=(s,cls='pfp')=>s.id?img(s,'default',cls):`<div class="${cls}" style="background:${esc(s.color)}">${esc(s.name[0])}</div>`
 
-async function load(){const d=await api('/api/snapshot')
-  S.ships=d.ships;S.ops=d.operations;S.states={};S.wt={}
+async function load(){const d=await api('/api/snapshot'),before=S.ops
+  S.ships=d.ships;S.ops=d.operations;
+  // The draft of a deleted channel goes with it; on arrival, so do those of operations deleted while no page was open.
+  const has=id=>S.ops.some(o=>o.id===id)
+  for(const o of before||[])if(!has(o.id))forget(o.kind==='dm'?'dm'+o.flagship:'op'+o.id)
+  if(!S.ready)for(const k of [...drafts.keys()])if(k.startsWith('op')&&!has(+k.slice(2)))forget(k)
+  S.states={};S.wt={}
   S.art??={};d.ships.forEach(x=>{if(!(x.name in S.art)){S.art[x.name]=false;Rig.has(x.name.toLowerCase()).then(ok=>{S.art[x.name]=ok;if(ok&&S.live)stage()})}})
   S.service=d.service||{};S.thinks={};(d.thinks||[]).forEach(x=>S.thinks[`${x.ship}:${x.op}`]=x.think);S.models={};(d.models||[]).forEach(x=>S.models[`${x.ship}:${x.op}`]=x.model);S.briefs=d.briefs||{};d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
   if(!$('wd').value)$('wd').value=d.home;S.shells={};(d.shells||[]).forEach(x=>S.shells[`${x.ship}:${x.op}`]=x.shells)
   const k=d.tokens||{};S.tok=k.recent||[];S.total=k.totals||{};S.plan=k.plan||[]
-  paused(d.paused);usage(d.usage);S.ready=true;S.fin=d.night_watch_plan;finPlan();gauges();side();stage()
+  paused(d.paused);usage(d.usage);$('ver').textContent=d.version||'';$('ver').hidden=!d.version;S.ready=true;S.plans=d.night_watch_plans;finPlan();gauges();side();stage()
   if(EMBED&&S.cur&&!op())gone()}  // deleted elsewhere: no composer whose sends would fail
-function paused(at){$('paused').hidden=!at;if(at)$('paused').firstChild.textContent=`⏸ Fleet paused since ${new Date(at).toLocaleString([],{dateStyle:'short',timeStyle:'short'})}. Your messages wait until you resume.`}
+function paused(at){$('paused').hidden=!at;if(at)$('paused').firstChild.textContent=`Fleet paused since ${new Date(at).toLocaleString([],{dateStyle:'short',timeStyle:'short'})}. Your messages wait until you resume.`}
 function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)return
   const left=t=>{const m=Math.max(0,Math.round((t*1000-Date.now())/60000));return m>=1440?`${Math.floor(m/1440)}d ${Math.floor(m%1440/60)}h`:`${Math.floor(m/60)}h${String(m%60).padStart(2,'0')}`}
-  const row=(k,l)=>{const x=w[k];if(!x)return'';const p=Math.round(x.utilization*100),c=p>=90?'#e74c3c':p>=70?'#f0b232':'#2ecc71'
+  const row=(k,l)=>{const x=w[k];if(!x)return'';const p=Math.round(x.utilization*100),c=p>=90?'var(--red)':p>=70?'var(--warn)':'var(--ok)'
     return `<div class="row"><span>${l}</span><span>${p} % <i>· resets in ${left(x.resetsAt)}</i></span></div><div class="bar"><b style="width:${Math.min(100,p)}%;background:${c}"></b></div>`}
   $('ubars').innerHTML=row('five_hour','5-hour window')+row('seven_day','Week')
   $('uat').textContent=new Date(u.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}
-// ---- The operations plan: what the flagship set herself after /night-watch. All its text comes from ships.
-const FIN={waiting:['○','#93a0b8'],'in progress':['▶','#f0b232'],done:['✓','#2ecc71'],blocked:['■','#ff7b6b'],'left out':['–','#8a94a6']}
+// ---- The operations plans, one for each /night-watch: what its ship set herself. All their text comes from ships.
+const FIN={waiting:['○','var(--ink2)'],'in progress':['▶','var(--warn)'],done:['✓','var(--ok)'],blocked:['■','var(--red)'],'left out':['–','var(--ink2)']}
 const FINISHED=s=>s.state==='done'||s.state==='left out'
-function finPlan(){const p=S.fin;$('finplan').hidden=!p;if(!p)return
-  const v=p.steps,n=v.filter(s=>s.state==='done').length,all=v.length>0&&v.every(FINISHED),out=v.filter(s=>s.state==='left out').length
-  const now=v.find(s=>s.state==='blocked')||v.find(s=>s.state==='in progress')||v.find(s=>!FINISHED(s))
-  $('fnum').textContent=v.length?`${n} of ${v.length}`:''
-  $('fnow').innerHTML=(p.title?`<div class="ttl">${esc(p.title)}</div>`:'')+(v.length?`<div class="bar" role="progressbar" aria-label="Steps done" aria-valuemin="0" aria-valuemax="${v.length}" aria-valuenow="${n}"><b style="width:${100*n/v.length}%;background:#2ecc71"></b></div>`:'')
+const ALL_FINISHED=p=>p.steps.length>0&&p.steps.every(FINISHED)
+// Which are folded stays in this browser; a phone shows one at a time.
+const FOLDS=(()=>{try{return JSON.parse(localStorage.getItem('admiralty-plans')||'{}')}catch(e){return{}}})(),PHONE=matchMedia('(max-width:760px)')
+function planBox(p,newest){const v=p.steps,n=v.filter(s=>s.state==='done').length,all=ALL_FINISHED(p),out=v.filter(s=>s.state==='left out').length
+  const now=v.find(s=>s.state==='blocked')||v.find(s=>s.state==='in progress')||v.find(s=>!FINISHED(s)),open=!!(FOLDS[p.n]??(p.n===newest?1:0))
+  const from=S.ops.find(o=>o.id===p.op),where=from?.kind==='dm'?'direct line':from?ANCHOR+esc(from.name):p.name?esc(p.name)+' (deleted)':''
+  const when=new Date(p.at).toLocaleString([], {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
+  const steps=v.map((s,i)=>{const[mark,c]=FIN[s.state]||FIN.waiting,o=S.ops.find(o=>o.id===s.op)
+    const at=!o?`${esc(s.name)} (deleted)`:o.kind==='dm'?'direct line':ANCHOR+esc(o.name)
+    return `<button type="button" class="fs ${s.state==='done'?'done':''}" style="--c:${c}" ${o?`data-to="${o.id}" title="Open ${o.kind==='dm'?'the direct line':'#'+esc(o.name)}"`:'disabled'}><span class="mk" aria-hidden="true">${mark}</span><span><span class="tx">${i+1}. ${esc(s.text)}</span><span class="sub">${at} · <b>${esc(s.state)}${s.why?': '+esc(s.why):''}</b></span></span></button>`}).join('')
+  return `<div class="box2 plan ${open?'open':''}" data-key="${p.n}" data-n="${p.n}"><div class="uh" role="button" tabindex="0" aria-expanded="${open}" title="Show or hide the steps"><span class="arr">▸</span>Plan ${p.n}<button type="button" class="px" title="Close this plan" aria-label="Close plan ${p.n}">✕</button><span>${all?'✓ finished':v.length?`${n} of ${v.length}`:''}</span></div>`
+    +`<div class="from">${where}${where?' · ':''}${when}</div>`+(p.title?`<div class="ttl">${esc(p.title)}</div>`:'')
+    +(v.length?`<div class="bar" role="progressbar" aria-label="Steps done" aria-valuemin="0" aria-valuemax="${v.length}" aria-valuenow="${n}"><b style="width:${100*n/v.length}%;background:var(--ok)"></b></div>`:'')
     +(all?`<div class="cur end"><b>✓ All steps are ${out?`finished, ${out} left out`:'done'}.</b></div>`:!v.length?`<div class="cur end">${esc(ship(p.ship)?.name||'The flagship')} has not written the plan yet.</div>`
       :`<div class="cur">${esc(now.state)}: <b>${esc(now.text)}</b></div>`)
-  draw($('fsteps'),v.map((s,i)=>{const[mark,c]=FIN[s.state]||FIN.waiting,o=S.ops.find(o=>o.id===s.op)
-    const where=!o?`${esc(s.name)} (deleted)`:o.kind==='dm'?'direct line':ANCHOR+esc(o.name)
-    return `<button type="button" class="fs ${s.state==='done'?'done':''}" data-key="${i}" style="--c:${c}" ${o?`data-to="${o.id}" title="Open ${o.kind==='dm'?'the direct line':'#'+esc(o.name)}"`:'disabled'}><span class="mk" aria-hidden="true">${mark}</span><span><span class="tx">${i+1}. ${esc(s.text)}</span><span class="sub">${where} · <b>${esc(s.state)}${s.why?': '+esc(s.why):''}</b></span></span></button>`}).join(''))}
+    +`<div class="fpanel"><div>${steps}</div></div></div>`}
+function finPlan(){const list=[...S.plans||[]].reverse();$('plans').hidden=!list.length
+  const shown=list.filter(p=>!p.closed),newest=shown[0]?.n,sel=shown.find(p=>p.n===S.psel)?.n??newest
+  const chip=(p,cls)=>`<button type="button" class="${cls}" data-key="${p.n}" data-n="${p.n}" title="${esc(p.title||p.name||'')}">${p.closed?'↺ ':''}Plan ${p.n}</button>`
+  const tabs=PHONE.matches?(list.length>1||!shown.length?list.map(p=>chip(p,p.closed?'shut':p.n===sel?'on':'')):[]):list.filter(p=>p.closed).map(p=>chip(p,'shut'))
+  draw($('ptabs'),(tabs.length&&!PHONE.matches?'<span data-key="h">Closed:</span>':'')+tabs.join(''))
+  draw($('pboxes'),shown.filter(p=>!PHONE.matches||p.n===sel).map(p=>planBox(p,newest)).join(''))}
+PHONE.addEventListener('change',finPlan)
 // ---- Gauges: engine-room dials of the 1940s, brass on grey paint.
 // Each dial holds one moving value; needle and figure are both drawn from it, so that they always agree.
 // A travel lasts as long as the refresh interval, plus a hair so that a late timer leaves no pause.
@@ -395,7 +439,7 @@ function gauges(mode){
   const pl=(S.plan||[]).filter(x=>x[0]>now-18e5&&w&&Math.abs(x[1]-w.resetsAt)<60)
   if(pl.length>1&&now-pl[0][0]>3e5){const perMs=(pl.at(-1)[2]-pl[0][2])/(now-pl[0][0]),h=perMs*36e5*100
     if(h<.5)pace='steady, hardly moving'
-    else{const dry=now+(1-w.utilization)/perMs;pace=`${h.toFixed(0)} % of the window per hour · `+(dry<w.resetsAt*1000?`<b style="color:#ff8f7f">empty at ${new Date(dry).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}, before the reset</b>`:'<b>holds until the reset</b>')}}
+    else{const dry=now+(1-w.utilization)/perMs;pace=`${h.toFixed(0)} % of the window per hour · `+(dry<w.resetsAt*1000?`<b style="color:var(--red)">empty at ${new Date(dry).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}, before the reset</b>`:'<b>holds until the reset</b>')}}
   const by={};hour.forEach(x=>by[x.ship]=(by[x.ship]||0)+sum(x.n))
   const rows=Object.entries(by).sort((a,b)=>b[1]-a[1]).slice(0,8),top=rows[0]?.[1]||1,tot=Object.values(S.total||{}).reduce((a,n)=>a.map((v,i)=>v+n[i]),[0,0,0,0]),T=sum(tot)
   const row=(l,v)=>`<div class="row"><span>${l}</span><span>${v}</span></div>`
@@ -412,12 +456,15 @@ function side(){
   if(EMBED)return  // no lists in the panel
   // Closed operations leave the list.
   // Folders first (folded unless opened), then the operations in none.
-  const live=S.ops.filter(o=>o.kind==='op'&&o.status!=='done'),open_=S.openFolders??=new Set(JSON.parse(localStorage.getItem('admiralty-folders')||'[]'))
-  const item=o=>`<div class="item ${S.cur===o.id?'on':''} ${S.unread.has(o.id)?'unread':''}" data-op="${o.id}" draggable="true">${ANCHOR}${esc(o.name)}${pill([o.id])}<span class="mv" data-mv="${o.id}" title="Store in a folder">📁</span></div>`
+  const live=S.ops.filter(o=>o.kind==='op'&&o.status!=='done'),open_=S.openFolders??=new Set((()=>{try{return JSON.parse(localStorage.getItem('admiralty-folders')||'[]')}catch(e){return[]}})())
+  const item=o=>`<div class="item ${S.cur===o.id?'on':''} ${S.unread.has(o.id)?'unread':''}" data-op="${o.id}" role="button" tabindex="0" draggable="true">${ANCHOR}${esc(o.name)}${pen('op'+o.id)}${pill([o.id])}<span class="mv" data-mv="${o.id}" role="button" tabindex="0" title="Store in a folder" aria-label="Store in a folder">${ic('folder')}</span></div>`
   const names=[...new Set(live.filter(o=>o.folder).map(o=>o.folder))].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}))
+  // The list is written anew: the keyboard stays on its line.
+  const at=$('ops').contains(document.activeElement)&&document.activeElement,line=at&&(at.dataset.mv?`[data-mv="${at.dataset.mv}"]`:at.dataset.op?`[data-op="${at.dataset.op}"]`:`[data-folder="${CSS.escape(at.parentNode.dataset.folder)}"] .fh`)
   $('ops').innerHTML=names.map(f=>{const in_=live.filter(o=>o.folder===f),u=in_.some(o=>S.unread.has(o.id)),on=open_.has(f)
-    return `<div class="fold" data-folder="${esc(f)}"><div class="item fh ${u?'unread':''}">${on?'▾':'▸'} 📁 ${esc(f)}${on?'':pill(in_.map(o=>o.id))}<span class="n">${in_.length}</span></div>${on?`<div class="fb">${in_.map(item).join('')}</div>`:''}</div>`}).join('')
+    return `<div class="fold" data-folder="${esc(f)}"><div class="item fh ${u?'unread':''}" role="button" tabindex="0" aria-expanded="${on}">${on?'▾':'▸'} ${ic('folder')}${esc(f)}${on?'':(in_.map(o=>pen('op'+o.id)).find(Boolean)||'')+pill(in_.map(o=>o.id))}<span class="n">${in_.length}</span></div>${on?`<div class="fb">${in_.map(item).join('')}</div>`:''}</div>`}).join('')
     +live.filter(o=>!o.folder).map(item).join('')
+  if(line)$('ops').querySelector(line)?.focus({preventScroll:true})
   document.querySelectorAll('.fold .fh').forEach(e=>e.onclick=()=>{const f=e.parentNode.dataset.folder;open_.has(f)?open_.delete(f):open_.add(f)
     try{localStorage.setItem('admiralty-folders',JSON.stringify([...open_]))}catch(x){};side()})
   const move=(id,f)=>api(`/api/operations/${id}/folder`,{folder:f})
@@ -429,13 +476,47 @@ function side(){
   document.querySelectorAll('.fold').forEach(e=>target(e,el=>el.dataset.folder));target($('ops'),()=>'')
   draw($('dms'),S.ships.map(s=>{const o=S.ops.find(o=>o.kind==='dm'&&o.flagship===s.id)
     const u=o&&S.unread.has(o.id)
-    return `<div class="item ${o&&S.cur===o.id?'on':''} ${u?'unread':''}" data-dm="${s.id}" data-key="${s.id}">${pfp(s)}${esc(s.name)}<span style="margin-left:auto">${badges(s,false,true,true)}</span>${o?pill([o.id],'margin-left:6px'):''}</div>`}).join(''))
+    return `<div class="item ${o&&S.cur===o.id?'on':''} ${u?'unread':''}" data-dm="${s.id}" data-key="${s.id}" role="button" tabindex="0">${pfp(s)}${esc(s.name)}${pen('dm'+s.id)}<span style="margin-left:auto">${badges(s,false,true,true)}</span>${o?pill([o.id],'margin-left:6px'):''}</div>`}).join(''))
+  $('newop').innerHTML=ic('plus')+'New operation'+pen('new')
   document.querySelectorAll('[data-op]').forEach(e=>e.onclick=()=>open(+e.dataset.op))
   document.querySelectorAll('[data-dm]').forEach(e=>e.onclick=()=>{const id=+e.dataset.dm,o=S.ops.find(o=>o.kind==='dm'&&o.flagship===id)
     if(o)open(o.id);else direct(id)})}
 // A direct line not opened yet: the first message creates it.
-function direct(id){S.cur=null;S.pendingDm=id;$('title').textContent='Direct line — '+ship(id).name;$('log').innerHTML='';S.msgs=[];if(EMBED){$('f').hidden=false;EMBED.only=false;onlyBar();address();tell()}refresh()}
+function direct(id){S.cur=null;S.pendingDm=id;switchBox();$('title').textContent='Direct line — '+ship(id).name;$('log').innerHTML='';S.msgs=[];if(EMBED){$('f').hidden=false;EMBED.only=false;onlyBar();address();tell()}refresh()}
 const op=()=>S.ops.find(o=>o.id===S.cur)
+// Each channel has its own draft of the message box. A direct line goes by its ship: it is the same one before and after
+// its first message. Tabs and the office's panel share the drafts and follow each other live, so none holds an old text to
+// write over a newer one.
+const DRAFT='admiralty-draft:',drafts=new Map(),carets=new Map()
+try{for(const k of Object.keys(localStorage))if(k.startsWith(DRAFT))drafts.set(k.slice(DRAFT.length),localStorage.getItem(k))}catch(e){}
+let boxKey='new'  // the channel the text in the box belongs to
+const channel=()=>S.pendingDm?'dm'+S.pendingDm:op()?.kind==='dm'?'dm'+op().flagship:S.cur?'op'+S.cur:'new'
+const pen=k=>drafts.has(k)?'<span class="pen" title="Unsent draft">✎</span>':''
+// The recipient the office panel fills in is not something he typed.
+const typed=()=>{const t=$('t');return t.value===t.dataset.auto||!t.value.trim()?'':t.value}
+function setDraft(k,v,store=true){const had=drafts.has(k);v?drafts.set(k,v):drafts.delete(k)
+  if(store)try{v?localStorage.setItem(DRAFT+k,v):localStorage.removeItem(DRAFT+k)}catch(e){}
+  if(had!==!!v&&S.ready)side()}
+const keep=()=>setDraft(boxKey,typed())
+// What the box shows: the draft, behind the panel's recipient unless it names a ship already.
+function fill(){const t=$('t'),a=t.dataset.auto||'',v=drafts.get(boxKey)||'',named=[...v.matchAll(/@(\w+)/g)].some(m=>S.ships?.some(s=>s.name.toLowerCase()===m[1].toLowerCase()))
+  t.value=!v?a:named?v:a+v}
+// The cursor to give back. Chrome loses the one of a box without focus once the click that led here is done, so it is set
+// when the box gets focus (a click in the box then places it where he clicks).
+let caret=null
+function switchBox(){const t=$('t'),k=channel();if(k===boxKey)return
+  carets.set(boxKey,caret||[t.selectionStart,t.selectionEnd]);boxKey=k;closeMenu();t.dataset.auto='';fill()
+  address();caret=carets.get(k)||[t.value.length,t.value.length];carets.delete(k)
+  if(document.activeElement===t)restoreCaret()}
+function restoreCaret(){if(caret)$('t').setSelectionRange(...caret);caret=null}
+function forget(k){setDraft(k,'');carets.delete(k);if(k===boxKey){closeMenu();fill()}}
+// A send that failed: the text returns to its own channel, ahead of anything typed there since.
+function giveBack(k,v){const now=k===boxKey?typed():drafts.get(k),all=now&&now!==v?v+'\n'+now:v
+  setDraft(k,all);if(k===boxKey)$('t').value=all
+  else notice(`Not sent to ${k==='new'?'a new operation':k.startsWith('dm')?`the direct line with ${ship(+k.slice(2))?.name}`:`#${S.ops.find(o=>'op'+o.id===k)?.name}`}: the text is back in its draft.`,true)}
+addEventListener('storage',e=>{if(!e.key?.startsWith(DRAFT))return
+  const k=e.key.slice(DRAFT.length),t=$('t'),at=[t.selectionStart,t.selectionEnd];setDraft(k,e.newValue||'',false)
+  if(k===boxKey){closeMenu();fill();t.setSelectionRange(...at)}})
 function present(){if(EMBED?.only&&ship(EMBED.ship))return[ship(EMBED.ship)];if(S.pendingDm)return[ship(S.pendingDm)];const o=op();if(!o)return[]
   const ids=new Set([String(o.flagship)]);S.msgs.forEach(m=>{if(ship(m.author))ids.add(String(m.author))})
   Object.keys({...S.states,...S.shells}).forEach(k=>{const[s,op]=k.split(':');if(+op===S.cur)ids.add(s)})
@@ -464,8 +545,8 @@ function stage(){typing();const dm=!!(S.pendingDm||op()?.kind==='dm'),ships=pres
   $('pane').style.setProperty('--sw',dm?'320px':ships.length?'200px':'0px')
   draw($('stage'),ships.map(s=>{const st=stOf(s.id,S.cur),wt=S.wt[`${s.id}:${S.cur}`],sh=shellsOf(s.id);return `<div data-key="${s.id}${dm?'d':''}" class="card ${sh.length&&['standby','docked'].includes(st.state)?'working':esc(st.state)}" title="${esc(st.detail||'')}">
     ${S.live&&S.art[s.name]?`<canvas class="bust live" data-rig="${esc(s.name.toLowerCase())}" data-state="${esc(st.state)}"></canvas>`:img(s,st.state,'bust')}<b>${esc(s.name)}</b><div>${badges(s,true)}</div><div class="st">${ST[st.state]||esc(st.state)}${st.detail?' · '+esc(st.detail):''}</div>${(()=>{const m=S.models?.[`${s.id}:${S.cur}`];const t=S.thinks?.[`${s.id}:${S.cur}`]
-  return (m&&m!==s.model&&!dm?`<div class="st" title="Working this order on ${esc(m)}; her own model is ${esc(s.model)}">⚓ ${MODEL[m]||esc(m)}</div>`:'')
-   +(t?`<div class="st" title="Effort: how hard she thinks (low, medium, high, xhigh, max)">${THINK[t]||''} ${esc(t)}</div>`:'')})()}${sh.length?`<div class="st sh" title="${esc(sh.map(x=>x.label).join('\n'))}">⚙ ${sh.length>1?sh.length+' shells':'shell'} running</div>`:''}
+  return (m&&m!==s.model&&!dm?`<div class="st" title="Working this order on ${esc(m)}; her own model is ${esc(s.model)}">${ANCHOR}${MODEL[m]||esc(m)}</div>`:'')
+   +(t?`<div class="st" title="Effort: how hard she thinks (low, medium, high, xhigh, max)">effort ${esc(t)}</div>`:'')})()}${sh.length?`<div class="st sh" title="${esc(sh.map(x=>x.label).join('\n'))}">⚙ ${sh.length>1?sh.length+' shells':'shell'} running</div>`:''}
     ${dm?`<div class="info"><span class="k">Role</span> ${esc(s.role)} · <span class="k">Model</span> ${(m=>m&&m!==s.model?`${MODEL[m]||esc(m)} for this order (own: ${MODEL[s.model]||esc(s.model)})`:MODEL[s.model]||esc(s.model))(S.models?.[`${s.id}:${S.cur}`])}<br>
       <span class="k">Orders completed</span> ${S.service[s.name]||0}<br><span class="k">Operations</span> ${S.ops.filter(o=>o.kind==='op'&&o.status!=='done'&&S.states[`${s.id}:${o.id}`]).length} active
       ${wt?`<br><span class="k">Worktree</span> ${esc(wt.split('/').slice(-2).join('/'))}`:''}<br><span style="opacity:.8">${esc(s.persona)}</span></div>`:''}
@@ -474,7 +555,6 @@ function stage(){typing();const dm=!!(S.pendingDm||op()?.kind==='dm'),ships=pres
   document.querySelectorAll('[data-merge]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/merge/${b.dataset.merge}`,{}))
   document.querySelectorAll('[data-recall]').forEach(b=>b.onclick=()=>api(`/api/operations/${S.cur}/recall/${b.dataset.recall}`,{}))}
 // The order board.
-const THINK={low:'⚡',medium:'◐',high:'🎯',xhigh:'🔬',max:'🧠'}
 const EFFORT={light:'Haiku',standard:'Sonnet',deep:'Opus'}
 const shortHex=x=>x.replace(/\b([0-9a-f]{8})[0-9a-f]{12,}\b/gi,'$1…')
 const head=t=>{const x=shortHex((t.summary||'').trim()||t.title.trim().split(/\n|:|\. /)[0].trim());return x.length>80?x.slice(0,79).trimEnd()+'…':x}
@@ -490,7 +570,7 @@ async function board(fetchIt){if(!S.board||!S.cur)return;if(fetchIt)S.tasks=awai
     return `<div class="tk${d?' done':''}${on?' on':''}" data-id="${t.id}" ${d?'':`draggable="true" data-tk="${t.id}"`} style="--c:${esc(a?.color||'#58a6ff')}" title="${esc(t.title)}">
     <div class="l1"><span class="n">#${t.id}</span><b class="hd">${esc(head(t))}</b><span class="who">${esc(t.assignee||'—')}</span></div>
     ${on?`${digest(t.title,head(t))?`<div class="dg">${esc(digest(t.title,head(t)))}</div>`:''}${t.note?`<div class="note">↳ ${esc(digest(t.note,''))}</div>`:''}
-    <div class="m">${d?'':sel(t)}${t.effort?`<span class="ef" title="Rated for ${EFFORT[t.effort]}">${esc(t.effort)}</span>`:''}${t.think?`<span class="ef" title="Effort: how hard she thinks">${THINK[t.think]||''} ${esc(t.think)}</span>`:''}${t.after?`<span title="Starts after these orders">after ${esc(t.after)}</span>`:''}<span>by ${esc(t.author)}</span></div>`:''}</div>`}
+    <div class="m">${d?'':sel(t)}${t.effort?`<span class="ef" title="Rated for ${EFFORT[t.effort]}">${esc(t.effort)}</span>`:''}${t.think?`<span class="ef" title="Effort: how hard she thinks">effort ${esc(t.think)}</span>`:''}${t.after?`<span title="Starts after these orders">after ${esc(t.after)}</span>`:''}<span>by ${esc(t.author)}</span></div>`:''}</div>`}
   const by=Object.fromEntries(COLS.map(([k])=>[k,[]]));(S.tasks||[]).forEach(t=>(by[col(t)]||by.open).push(t))
   draw($('board'),COLS.map(([k,l])=>`<div class="col" data-col="${k}" data-key="${k}"><h3>${l}<i>${by[k].length}</i></h3>${(k==='done'?by[k].slice().reverse():by[k]).map(card).join('')||'<div class="n" style="font-size:12px;color:var(--ink2)">—</div>'}</div>`).join(''))
   $('board').querySelectorAll('[data-re]').forEach(x=>x.onchange=()=>api(`/api/operations/${S.cur}/tasks/${x.dataset.re}`,{assignee:x.value}).catch(()=>board(true)))
@@ -519,7 +599,7 @@ const actSummary=(g,last)=>{const n=g.querySelectorAll('.act').length
 function place(m,l){if(!shown(m))return;const root=S.compact&&m.thread&&l.querySelector(`.msg[data-id="${m.thread}"]`)
   if(!root)return addToLog(m,l)
   let t=l.querySelector(`.thr[data-thr="${m.thread}"]`)
-  if(!t){root.insertAdjacentHTML('afterend',`<div class="thr" data-thr="${m.thread}"><div class="ts"></div><div class="tb" hidden></div></div>`);t=root.nextElementSibling
+  if(!t){root.insertAdjacentHTML('afterend',`<div class="thr" data-thr="${m.thread}"><div class="ts" role="button" tabindex="0"></div><div class="tb" hidden></div></div>`);t=root.nextElementSibling
     t.querySelector('.ts').onclick=()=>{const o=S.openThr??=new Set(),id=m.thread;o.has(id)?o.delete(id):o.add(id);t.querySelector('.tb').hidden=!o.has(id);thrSum(t);if(o.has(id))t.scrollIntoView({block:'nearest',behavior:'smooth'})}}
   const tb=t.querySelector('.tb');tb.hidden=!S.openThr?.has(m.thread);addToLog(m,tb);thrSum(t)}
 function thrSum(t){const tb=t.querySelector('.tb'),msgs=[...tb.querySelectorAll(':scope>.msg')],acts=tb.querySelectorAll('.act').length
@@ -542,19 +622,19 @@ async function loadPins(redraw){const op=S.cur;if(!op){S.pins=[];S.pinned=new Se
   if(redraw)new Set([...(was||[]),...S.pinned]).forEach(id=>{if(was?.has(id)!==S.pinned.has(id)){const el=$('log').querySelector(`.msg[data-id="${id}"]`),m=S.msgs.find(x=>x.id===id)
     if(el&&m){const t=document.createElement('template');t.innerHTML=render(m);el.replaceWith(t.content.firstElementChild)}}})}
 // The badge counts the pins not seen yet: opening the panel marks this channel's pins as seen (kept per browser).
-const pinSeen=()=>JSON.parse(localStorage.getItem('admiralty-pins-seen')||'{}')
-function markPins(){const v=pinSeen();v[S.cur]=(S.pins||[]).map(x=>x.message.id);localStorage.setItem('admiralty-pins-seen',JSON.stringify(v))}
+const pinSeen=()=>{try{return JSON.parse(localStorage.getItem('admiralty-pins-seen')||'{}')}catch(e){return{}}}
+function markPins(){const v=pinSeen();v[S.cur]=(S.pins||[]).map(x=>x.message.id);try{localStorage.setItem('admiralty-pins-seen',JSON.stringify(v))}catch(e){}}
 function pinUI(){const seen=new Set(pinSeen()[S.cur]||[]),n=(S.pins||[]).filter(x=>!seen.has(x.message.id)).length
   $('pinbtn').querySelector('.n').textContent=n||'';$('pinbtn').title=`Pinned messages of this channel (${S.pins?.length||0}${n?`, ${n} new`:''})`;$('pinbtn').hidden=!S.cur;if(!$('pins').hidden){pinPanel();markPins();$('pinbtn').querySelector('.n').textContent=''}}
 function pinPanel(){const box=$('pins'),ps=S.pins||[]
-  box.innerHTML=`<h3>📌 Pinned messages<span>${ps.length||''}</span></h3>`+(ps.length?ps.map(({message:m,by})=>{const s=ship(m.author)||{name:m.author==='admiral'?'Admiral':m.author==='system'?'Admiralty':m.author}
+  box.innerHTML=`<h3>Pinned messages<span>${ps.length||''}</span></h3>`+(ps.length?ps.map(({message:m,by})=>{const s=ship(m.author)||{name:m.author==='admiral'?'Admiral':m.author==='system'?'Admiralty':m.author}
     const who=by==='admiral'?'the Admiral':ship(by)?.name||by
     let tx=''
     if(m.kind==='file'){const f=JSON.parse(m.body),fs=f.files?.length?f.files:[f],pics=fs.map((x,k)=>[x,k]).filter(([x])=>PIC.test(x.name)),docs=fs.filter(x=>!PIC.test(x.name))
-      tx=(f.note?`<div class="tx">${esc(f.note)}</div>`:'')+(pics.length?`<div class="pgrid">${pics.slice(0,4).map(([x,k])=>`<img src="/api/files/${m.id}?view&i=${k}" alt="${esc(x.name)}" loading="lazy">`).join('')}</div>`:'')+(docs.length?`<div class="tx">📄 ${docs.map(x=>esc(x.name)).join(', ')}</div>`:'')}
+      tx=(f.note?`<div class="tx">${esc(f.note)}</div>`:'')+(pics.length?`<div class="pgrid">${pics.slice(0,4).map(([x,k])=>`<img src="/api/files/${m.id}?view&i=${k}" alt="${esc(x.name)}" loading="lazy">`).join('')}</div>`:'')+(docs.length?`<div class="tx">${ic('file')} ${docs.map(x=>esc(x.name)).join(', ')}</div>`:'')}
     else tx=`<div class="tx">${esc(m.body)}</div>`
-    return `<div class="pn" data-jump="${m.id}"><div class="hd"><b style="color:${esc(s.color||'var(--ink)')}">${esc(s.name)}</b>${new Date(m.at).toLocaleString()} · pinned by ${esc(who)}<button class="u" data-unpin="${m.id}" title="Unpin">✕</button></div>${tx}</div>`}).join('')
-    :'<div class="none">Nothing pinned here yet. Pin a message with its 📌 button, or ask a ship to pin her milestones.</div>')}
+    return `<div class="pn" data-jump="${m.id}" role="button" tabindex="0"><div class="hd"><b style="color:${esc(s.color||'var(--ink)')}">${esc(s.name)}</b>${new Date(m.at).toLocaleString()} · pinned by ${esc(who)}<button class="u" data-unpin="${m.id}" title="Unpin">✕</button></div>${tx}</div>`}).join('')
+    :'<div class="none">Nothing pinned here yet. Pin a message with its Pin button, or ask a ship to pin her milestones.</div>')}
 $('pinbtn').onclick=()=>{const b=$('pins');b.hidden=!b.hidden;$('pinbtn').classList.toggle('on',!b.hidden);if(!b.hidden)pinUI()}
 // Jump to a pinned message: a folded thread opens, the message is centred and flashes.
 function jump(id){const l=$('log');let el=l.querySelector(`.msg[data-id="${id}"]`)
@@ -562,7 +642,7 @@ function jump(id){const l=$('log');let el=l.querySelector(`.msg[data-id="${id}"]
   if(!el&&EMBED?.only&&S.msgs.some(m=>m.id===id)){showOnly(false);el=l.querySelector(`.msg[data-id="${id}"]`)}
   if(!el)return
   const t=el.closest('.thr');if(t){(S.openThr??=new Set()).add(+t.dataset.thr);t.querySelector('.tb').hidden=false;thrSum(t)}
-  el.scrollIntoView({block:'center',behavior:'smooth'});el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash')}
+  el.scrollIntoView({block:'center',behavior:'smooth'});el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash');clearTimeout(el.unflash);el.unflash=setTimeout(()=>el.classList.remove('flash'),1600)}
 document.addEventListener('click',e=>{const u=e.target.closest('[data-unpin]');if(u){e.stopPropagation();return api(`/api/operations/${S.cur}/pins/${u.dataset.unpin}`,{pinned:false})}
   const j=e.target.closest('[data-jump]');if(j){$('pins').hidden=true;$('pinbtn').classList.remove('on');return jump(+j.dataset.jump)}
   const p=e.target.closest('[data-pin]');if(p)return api(`/api/operations/${S.cur}/pins/${p.dataset.pin}`,{pinned:!S.pinned?.has(+p.dataset.pin)})
@@ -590,6 +670,15 @@ const ROLE_COLOR={flagship:'#e3b341',battleship:'#ff7b72',escort:'#58a6ff','esco
 function mention(n){if(n.toLowerCase()==='admiral')return `<span class="mention" style="--m:var(--gold)">@Admiral</span>`
   const s=S.ships.find(x=>x.name.toLowerCase()===n.toLowerCase());if(!s)return null
   return `<span class="mention" style="--m:${ROLE_COLOR[s.role]||'#9aa'}" title="${esc(s.class)}">@${esc(s.name)}</span>`}
+// #name of an existing operation is a link. Names may hold spaces or accents, so the text is matched against the names that
+// exist, the longest first; of two with one name, the open one, else the newest. Text here is already escaped.
+const opRank=()=>S.ops.filter(o=>o.kind==='op').sort((a,b)=>(a.status==='done')-(b.status==='done')||b.id-a.id)
+const opNamed=n=>opRank().find(o=>esc(o.name).toLowerCase()===n.toLowerCase())
+function namesRe(){const all=S.ops.filter(o=>o.kind==='op').map(o=>esc(o.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).sort((a,b)=>b.length-a.length)
+  return all.length?new RegExp(`(^|[\\s(>])#(${all.join('|')})(?![\\p{L}\\p{N}_-])`,'giu'):/(?!)/g}
+// Built once per list of operations: inline() runs for every line and cell of a channel.
+let names=[]
+function opNames(){if(names[0]!==S.ops||names[1]!==S.ops.length)names=[S.ops,S.ops.length,namesRe()];return names[2]}
 const TABLE_RULE=/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
 const cells=l=>l.trim().replace(/^\|/,'').replace(/(^|[^\\])\|$/,'$1').split(/(?<!\\)\|/).map(c=>c.trim().replace(/\\\|/g,'|'))
 function md(src){
@@ -603,7 +692,7 @@ const inline=t=>t
   .replace(/(^|[\s(])_([^_\s][^_\n]*)_(?=[\s).,;:!?]|$)/g,'$1<i>$2</i>').replace(/~~(.+?)~~/g,'<s>$1</s>')
   .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>')
   .replace(/@(\w+)/g,(m,n)=>mention(n)||m)
-  .replace(/(^|[\s(])#([a-z0-9][a-z0-9-]*)/g,(m,p,n)=>{const o=S.ops.find(x=>x.name===n&&x.kind==='op');return o?`${p}<span class="oplink" data-goto="${o.id}">#${n}</span>`:m})
+  .replace(opNames(),(m,p,n)=>{const o=opNamed(n);return o?`${p}<span class="oplink" data-goto="${o.id}">#${n}</span>`:m})
 function blocks(L){
   const out=[],lists=[],item=/^(\s*)(?:[-*+]|(\d+)[.)])\s+(.*)$/,rule=/^\s*([-*_])(\s*\1){2,}\s*$/
   const close=n=>{while(lists.length>n)out.push(`</li></${lists.pop().tag}>`)}
@@ -638,8 +727,8 @@ function blocks(L){
   return out.join('')}
 // Under a question: what she recommends, and what happens without an answer.
 const asked=q=>{const rec=q.recommended?`Recommended: ${esc(q.recommended)}<br>`:''
-  return q.status?`<div class="when" style="margin:6px 0 0">${rec}${q.status==='answered'?'✅ Answered':q.status==='closed'?'Closed: no longer waits for you':q.status==='decided'?`⚓ No answer: ${esc(q.ship)} decides it herself and reports. Your answer still overrides.`
-    :q.must_answer?`🔒 Waits for your answer: ${esc(q.must_answer)}`:q.due?`⏳ Without your answer, ${esc(q.ship)} goes on with it at ${new Date(q.due).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}`:'⏸ The time to answer stands still'}</div>`:''}
+  return q.status?`<div class="when" style="margin:6px 0 0">${rec}${q.status==='answered'?'Answered':q.status==='closed'?'Closed: no longer waits for you':q.status==='decided'?`No answer: ${esc(q.ship)} decides it herself and reports. Your answer still overrides.`
+    :q.must_answer?`Waits for your answer: ${esc(q.must_answer)}`:q.due?`Without your answer, ${esc(q.ship)} goes on with it at ${new Date(q.due).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}`:'The time to answer stands still'}</div>`:''}
 function render(m){
   if(m.kind==='activity')return `<div class="act">${esc(m.body)}</div>`
   const me=m.author!=='admiral'&&(m.kind==='question'||/@admiral\b/i.test(m.body))?' me':''
@@ -647,21 +736,21 @@ function render(m){
   const s=ship(m.author)||{name:'Admiral',color:'var(--gold)'}
   let body=`<div class="body md">${md(m.body)}</div>`
   if(m.kind==='permission'){const p=JSON.parse(m.body)
-    body=`<div class="box">Permission request${p.to&&p.to!=='Admiral'?` to @${esc(p.to)}`:''}: <b>${esc(p.summary)}</b>${p.status==='pending'
-      ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">✅ Allow</button><button class="ghost" data-perm="${p.id}" data-allow="1" data-always="1" title="Allow ${esc(p.tool)} for this ship in this channel from now on">✅ Always</button><button class="ghost" data-perm="${p.id}" data-allow="0">❌ Deny</button></div>`
-      :` — ${p.status==='allowed'?'✅ allowed':p.status==='paused'?'⏸ stopped by the pause':p.status==='expired'?'⌛ expired: Admiralty was restarted':'❌ denied'}${p.reason?` (${esc(p.reason)})`:''}`}</div>`}
+    body=`<div class="box"><div class="lbl">${ic('perm')}Permission request${p.to&&p.to!=='Admiral'?` to @${esc(p.to)}`:''}</div><b>${esc(p.summary)}</b>${p.status==='pending'
+      ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">Allow</button><button class="ghost" data-perm="${p.id}" data-allow="1" data-always="1" title="Allow ${esc(p.tool)} for this ship in this channel from now on">Always</button><button class="ghost" data-perm="${p.id}" data-allow="0">Deny</button></div>`
+      :` — ${p.status==='allowed'?'allowed':p.status==='paused'?'stopped by the pause':p.status==='expired'?'expired: Admiralty was restarted':'denied'}${p.reason?` (${esc(p.reason)})`:''}`}</div>`}
   if(m.kind==='question'){const q=JSON.parse(m.body)
-    body=`<div class="box">❓ <div class="md">${md(q.question)}</div><div class="btns">${(Array.isArray(q.options)?q.options:[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)} [question ${m.id}]">${esc(o)}</button>`).join('')}</div>${asked(q)}</div>`}
+    body=`<div class="box"><div class="lbl">${ic('ask')}Question</div><div class="md">${md(q.question)}</div><div class="btns">${(Array.isArray(q.options)?q.options:[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)} [question ${m.id}]">${esc(o)}</button>`).join('')}</div>${asked(q)}</div>`}
   if(m.kind==='file'){const f=JSON.parse(m.body),fs=f.files?.length?f.files:[f],many=fs.filter(x=>PIC.test(x.name)).length>1
     // One file box per file; a picture shows instead of its box (the box comes back if the picture cannot be shown).
     const one=(x,k)=>{const z=x.size,pic=PIC.test(x.name),url=`/api/files/${m.id}${k?'?i='+k:''}`
-      const box=`<div class="box file"><span class="ic">📄</span><div><div class="nm">${esc(x.name)}</div><div class="sz">${z<1024?z+' B':z<1048576?(z/1024).toFixed(1)+' KB':z<1073741824?(z/1048576).toFixed(1)+' MB':(z/1073741824).toFixed(2)+' GB'}</div></div><a href="${url}" download="${esc(x.name)}">⬇ Download</a></div>`
+      const box=`<div class="box file"><span class="ic">${ic('file')}</span><div><div class="nm">${esc(x.name)}</div><div class="sz">${z<1024?z+' B':z<1048576?(z/1024).toFixed(1)+' KB':z<1073741824?(z/1048576).toFixed(1)+' MB':(z/1073741824).toFixed(2)+' GB'}</div></div><a href="${url}" download="${esc(x.name)}">Download</a></div>`
       return pic?`<div class="attw"><img class="att" src="/api/files/${m.id}?view&i=${k}" loading="lazy" alt="${esc(x.name)}" data-full="${m.id}:${k}" data-dl="${url}" data-name="${esc(x.name)}" onerror="this.parentNode.classList.add('bad')">${box}</div>`:box}
     body=`${f.note?`<div class="body md">${md(f.note)}</div>`:''}<div class="atts${many?' gal':''}">${fs.map(one).join('')}</div>`}
   const pinned=S.pinned?.has(m.id)
-  return `<div class="msg${me}" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span>${badges(s)}<span class="when">${new Date(m.at).toLocaleTimeString()}</span>${pinned?'<span class="pinned" title="Pinned">📌</span>':''}${body}</div>${m.kind==='text'||m.kind==='file'?`<button class="pinme" data-pin="${m.id}" title="${pinned?'Unpin':'Pin'} this message">${pinned?'Unpin':'📌 Pin'}</button>`:''}</div>`}
+  return `<div class="msg${me}" data-id="${m.id}">${pfp(s,'av')}<div><span class="who">${esc(s.name)}</span>${badges(s)}<span class="when">${new Date(m.at).toLocaleTimeString()}</span>${pinned?`<span class="pinned" title="Pinned">${ic('pin')}</span>`:''}${body}</div>${m.kind==='text'||m.kind==='file'?`<button class="pinme" data-pin="${m.id}" title="${pinned?'Unpin':'Pin'} this message">${pinned?'Unpin':'Pin'}</button>`:''}</div>`}
 // Full-screen picture: Escape, a click beside it or × closes; ← → go through the pictures of this channel.
-document.body.insertAdjacentHTML('beforeend','<div id="lb"><button class="x" title="Close (Esc)">✕</button><img alt=""><div class="bar"><span class="nm"></span><a target="_blank" class="orig">Open original</a><a class="dl">⬇ Download</a></div></div>')
+document.body.insertAdjacentHTML('beforeend','<div id="lb"><button class="x" title="Close (Esc)">✕</button><img alt=""><div class="bar"><span class="nm"></span><a target="_blank" class="orig">Open original</a><a class="dl">Download</a></div></div>')
 const PIC=/\.(png|jpe?g|gif|webp|avif)$/i
 function lightbox(id){const l=$('lb'),i=l.querySelector('img'),a=document.querySelector(`[data-full="${id}"]`);if(!a)return
   l.dataset.id=id;i.src=a.src;i.classList.remove('big');l.classList.remove('zoom');l.querySelector('.nm').textContent=a.dataset.name
@@ -680,29 +769,39 @@ document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if
   const b=e.target.closest('[data-perm],[data-answer]');if(!b)return
   if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1',always:b.dataset.always==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
-async function open(id){if(EMBED&&id!==S.cur)EMBED.only=!!ship(EMBED.ship)&&id===EMBED.op&&S.ops.find(o=>o.id===id)?.kind==='op';S.cur=id;S.pins=[];S.pinned=new Set();pinUI();document.body.classList.remove('nav');if(S.board)board(true);S.pendingDm=null;S.unread.delete(id);delete S.pings[id];saveUnread();const o=op();$('title').innerHTML=o.kind==='dm'?'Direct line — '+esc(ship(o.flagship).name):ANCHOR+esc(o.name);tell()
+async function open(id){if(EMBED&&id!==S.cur)EMBED.only=!!ship(EMBED.ship)&&id===EMBED.op&&S.ops.find(o=>o.id===id)?.kind==='op';S.cur=id;S.pins=[];S.pinned=new Set();pinUI();document.body.classList.remove('nav');if(S.board)board(true);S.pendingDm=null;switchBox();S.unread.delete(id);delete S.pings[id];saveUnread();const o=op();$('title').innerHTML=o.kind==='dm'?'Direct line — '+esc(ship(o.flagship).name):ANCHOR+esc(o.name);tell()
   S.msgs=await api(`/api/operations/${id}/messages`);relog();address();loadPins(true);refresh();$('log').scrollTop=1e9}
+// Lines that act as buttons answer Enter and space, unless they do so by themselves.
+document.addEventListener('keydown',e=>{if(!e.defaultPrevented&&(e.key==='Enter'||e.key===' ')&&e.target.matches?.('[role=button]')){e.preventDefault();e.target.click()}})
 $('uref').onclick=e=>{e.stopPropagation();$('uat').textContent='…';api('/api/usage/refresh',{})}
 function fold(open){$('usage').classList.toggle('open',open);$('utog').setAttribute('aria-expanded',open);try{localStorage.setItem('admiralty-gauges',open?1:'')}catch(e){};if(open)gauges('snap');else settle()}
 const toggle=()=>fold(!$('usage').classList.contains('open'))
 $('utog').onclick=$('ubars').onclick=toggle
-// The plan opens unfolded: he asked for it. Folded, it shows the step under way.
-function foldPlan(open){$('finplan').classList.toggle('open',open);$('ftog').setAttribute('aria-expanded',open);try{localStorage.setItem('admiralty-plan',open?1:0)}catch(e){}}
-const togglePlan=()=>foldPlan(!$('finplan').classList.contains('open'))
-$('ftog').onclick=$('fnow').onclick=togglePlan
-$('ftog').onkeydown=e=>{if(e.target===$('ftog')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();togglePlan()}}
-$('fsteps').onclick=e=>{const b=e.target.closest('[data-to]');if(b&&S.ops.some(o=>o.id===+b.dataset.to))open(+b.dataset.to)}
-$('fx').onclick=e=>{e.stopPropagation();const p=S.fin;if(!p)return
-  if(!(p.steps.length&&p.steps.every(FINISHED))&&!confirm('The plan is not finished. Dismiss it? The ships go on; only the panel goes, until your next /night-watch.'))return
-  api('/api/night-watch-plan/dismiss',{at:p.at})}
+// The newest plan opens unfolded: he asked for it. Folded, a plan shows the step under way.
+const planOf=el=>S.plans.find(p=>p.n===+el.closest('[data-n]')?.dataset.n)
+function foldPlan(box){FOLDS[box.dataset.n]=box.classList.contains('open')?0:1;try{localStorage.setItem('admiralty-plans',JSON.stringify(FOLDS))}catch(e){};finPlan()}
+function closePlan(p,closed){api('/api/night-watch-plan/close',{n:p.n,closed})}
+$('pboxes').onclick=e=>{const box=e.target.closest('.plan'),to=e.target.closest('[data-to]'),p=box&&planOf(box);if(!p)return
+  if(to){if(S.ops.some(o=>o.id===+to.dataset.to))open(+to.dataset.to);return}
+  if(e.target.closest('.px')){
+    // Only the last one holds his notifications: closing it ends that, which he is told.
+    if(!ALL_FINISHED(p)&&!p.ended&&p.n===S.plans.at(-1).n&&!confirm('The plan is not finished. Close it? The ships go on and you can open it again, but its night watch no longer holds your notifications.'))return
+    return closePlan(p,true)}
+  if(e.target.closest('.uh,.cur,.ttl,.from'))foldPlan(box)}
+$('pboxes').onkeydown=e=>{if(e.target.classList.contains('uh')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();foldPlan(e.target.closest('.plan'))}}
+$('ptabs').onclick=e=>{const b=e.target.closest('button'),p=b&&planOf(b);if(!p)return
+  S.psel=p.n;if(p.closed)closePlan(p,false);else finPlan()}
 $('utog').onkeydown=e=>{if(e.target===$('utog')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggle()}}
 $('paused').querySelector('button').onclick=async e=>{const b=e.target;b.disabled=true
   try{const r=await api('/api/operations',{text:'/resume',workdir:$('wd').value,dm:null});if(r.notice)notice(r.notice,r.ok===false)}finally{b.disabled=false}}
-$('newop').onclick=()=>{if(EMBED)return gone();S.cur=null;S.pendingDm=null;$('title').textContent='New operation';$('log').innerHTML='';S.msgs=[];refresh()}
+$('newop').onclick=()=>{if(EMBED)return gone();S.cur=null;S.pendingDm=null;switchBox();$('title').textContent='New operation';$('log').innerHTML='';S.msgs=[];refresh()}
 // The answer of a command: shown here, not kept in the conversation.
 function notice(text,refused){const n=document.createElement('div');n.className='notice md'+(refused?' no':'');n.innerHTML=md(text);$('log').append(n);$('log').scrollTop=1e9;return n}
 $('f').onsubmit=async e=>{e.preventDefault();if(!EMBED&&window.Notification?.permission==='default')Notification.requestPermission()  // asked once, on a gesture of his
-  ;let text=$('t').value.trim();const auto=$('t').dataset.auto;if(!text||text===auto?.trim())return;$('t').value='';closeMenu()
+  ;let text=$('t').value.trim();const auto=$('t').dataset.auto;if(!text||text===auto?.trim())return
+  // The channel it was written in: he may be elsewhere when the answer comes.
+  const k=boxKey,raw=$('t').value,here=()=>boxKey===k
+  $('t').value='';setDraft(k,'');carets.delete(k);closeMenu()
   // A command typed after the filled-in name is still a command (a path such as /home/x is not one).
   if(auto&&text.startsWith(auto)){const rest=text.slice(auto.length).trim();if(/^\/[a-z][a-z0-9-]*(\s|$)/i.test(rest))text=rest}
   let wait;if(!S.cur&&/^\/recon\s/i.test(text))wait=notice('Scouting…')
@@ -710,37 +809,51 @@ $('f').onsubmit=async e=>{e.preventDefault();if(!EMBED&&window.Notification?.per
   try{
     const r=S.cur?await api(`/api/operations/${S.cur}/messages`,{text}):await api('/api/operations',{text,workdir:$('wd').value,dm:S.pendingDm})
     // A message the filter would hide brings everything back, so that it is seen to be sent.
-    if(!shown({author:'admiral',body:text}))showOnly(false)
-    if(r.id&&r.id!==S.cur){await load();await open(r.id)}
-    else if(r.notice){await load();if(S.cur&&(!op()||op().status==='done'))$('newop').onclick()}
+    if(here()&&!shown({author:'admiral',body:text}))showOnly(false)
+    if(here()&&r.id&&r.id!==S.cur){await load();if(here())await open(r.id)}
+    else if(r.notice){await load();if(here()&&S.cur&&(!op()||op().status==='done'))$('newop').onclick()}
     if(r.notice)notice(r.notice,r.ok===false)
-    if(r.ok===false&&!$('t').value)$('t').value=text
-  }catch(err){notice('Not sent: the application did not accept it.',true);if(!$('t').value)$('t').value=text}
+    if(r.ok===false)giveBack(k,raw)
+  }catch(err){notice('Not sent: the application did not accept it.',true);giveBack(k,raw)}
   finally{wait?.remove();address()}}
 // One menu for @ships and, at the start of the message, /commands.
 let menu=[],sel=0,cmds=[]
 const loadCommands=()=>api('/api/commands').then(c=>{cmds=c}).catch(()=>{})
 function mentionAt(){const t=$('t'),m=t.value.slice(0,t.selectionStart).match(/@(\w*)$/);return m?m[1].toLowerCase():null}
+// The operations for the # being typed before the cursor: none for a heading ('# ', '##'), a number (#46), a # inside a
+// word or in code, or once the name is written whole.
+const plain=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+function opMenu(){const t=$('t'),v=t.value.slice(0,t.selectionStart),m=v.match(/(?:^|[\s(])#([^#\s\n][^#\n]*|)$/)
+  if(!m||/^\d+$/.test(m[1])||(v.split('`').length-1)%2)return[]
+  const q=plain(m[1]),all=opRank(),whole=all.some(o=>o.name.toLowerCase()===m[1].trimEnd().toLowerCase())
+  return whole?[]:all.filter(o=>plain(o.name).startsWith(q)).map(o=>({op:o,name:o.name,at:v.length-m[1].length-1,end:v.length}))}
 function closeMenu(){menu=[];$('mention').style.display='none'}
-async function showMenu(){const t=$('t'),c=t.value.slice(0,t.selectionStart).match(/^\/([a-z0-9-]*)$/i)
+async function showMenu(){const t=$('t'),k=boxKey,c=t.value.slice(0,t.selectionStart).match(/^\/([a-z0-9-]*)$/i)
   if(c){if(!c[1]||!cmds.length)await loadCommands()
+    if(k!==boxKey)return
     const q=c[1].toLowerCase();menu=cmds.filter(x=>x.name.startsWith(q));if(menu.some(x=>x.name===q))menu=[]}
-  else{const q=(S.pendingDm||op()?.kind==='dm')?null:mentionAt();menu=q===null?[]:S.ships.filter(s=>s.name.toLowerCase().startsWith(q))}
+  else{const q=(S.pendingDm||op()?.kind==='dm')?null:mentionAt();menu=q===null?[]:S.ships.filter(s=>s.name.toLowerCase().startsWith(q))
+    if(!menu.length)menu=opMenu()}
   sel=0;$('mention').style.display=menu.length?'block':'none'
-  $('mention').innerHTML=menu.map((s,i)=>`<div class="${i===sel?'on':''}" data-pick="${i}">${s.id?`${pfp(s)}${esc(s.name)}${badges(s)}`
+  $('mention').innerHTML=menu.map((s,i)=>`<div class="${i===sel?'on':''}" data-pick="${i}">${s.op?`${ANCHOR}${esc(s.name)}${s.op.status==='done'?' <span class="u">closed</span>':''}`:s.id?`${pfp(s)}${esc(s.name)}${badges(s)}`
     :`<b>/${esc(s.name)}</b> <span class="u">${esc(s.usage)}</span> <span class="d">${esc(s.description)}</span>`}</div>`).join('')}
-function pick(i){const t=$('t'),pos=t.selectionStart,m=menu[i],before=m.id?t.value.slice(0,pos).replace(/@\w*$/,'@'+m.name+' '):`/${m.name}${m.usage?' ':''}`
-  t.value=before+t.value.slice(pos);t.selectionStart=t.selectionEnd=before.length;closeMenu();t.focus()}
+const moved=m=>m?.op&&$('t').selectionStart!==m.end
+function pick(i){const t=$('t'),pos=t.selectionStart,m=menu[i];if(moved(m))return closeMenu()
+  const before=m.op?t.value.slice(0,m.at)+'#'+m.name+' ':m.id?t.value.slice(0,pos).replace(/@\w*$/,'@'+m.name+' '):`/${m.name}${m.usage?' ':''}`
+  t.value=before+t.value.slice(pos);t.selectionStart=t.selectionEnd=before.length;keep();closeMenu();t.focus()}
 $('mention').onmousedown=e=>{const d=e.target.closest('[data-pick]');if(d){e.preventDefault();pick(+d.dataset.pick)}}
-$('t').oninput=showMenu
+$('t').oninput=()=>{keep();showMenu()}
+// Not over a selection made on purpose.
+$('t').onfocus=()=>{if(caret&&!$('t').selectionEnd)restoreCaret();else caret=null}
 $('del').onclick=async()=>{const o=op();if(!o||!confirm(`Delete ${o.kind==='dm'?'this direct line':'#'+o.name}? Its messages and orders are lost; git branches are kept.`))return
-  await api(`/api/operations/${o.id}/delete`,{});S.cur=null
+  await api(`/api/operations/${o.id}/delete`,{});forget(o.kind==='dm'?'dm'+o.flagship:'op'+o.id);S.cur=null
   // In the panel a deleted direct line starts afresh with the same ship.
   if(EMBED&&o.kind==='dm')return direct(o.flagship)
   $('newop').onclick()}
 $('compact').onclick=()=>S.cur&&api(`/api/operations/${S.cur}/compact`,{})
 $('clear').onclick=()=>{if(S.cur&&confirm('Clear this conversation? Messages, orders and the ships\' context are forgotten.'))api(`/api/operations/${S.cur}/clear`,{})}
-$('t').onkeydown=e=>{if(menu.length){if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();sel=(sel+(e.key==='ArrowDown'?1:menu.length-1))%menu.length
+$('t').onkeydown=e=>{if(moved(menu[0]))closeMenu()
+  if(menu.length){if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();sel=(sel+(e.key==='ArrowDown'?1:menu.length-1))%menu.length
     $('mention').querySelectorAll('div').forEach((d,i)=>{d.classList.toggle('on',i===sel);if(i===sel)d.scrollIntoView({block:'nearest'})});return}
   if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();return pick(sel)}if(e.key==='Escape')return closeMenu()}
   if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('f').requestSubmit()}}
@@ -751,9 +864,7 @@ function tell(){if(!EMBED)return;const away=S.cur&&S.cur!==EMBED.op&&!(EMBED.op=
   toOffice({type:'admiralty-panel-title',text:$('title').textContent,at:away?S.cur:null})}
 // Text typed after picking a ship must reach her: her name is filled in, and can be removed.
 function address(){if(!EMBED)return;const t=$('t'),s=EMBED.only&&ship(EMBED.ship),a=s&&op()?.flagship!==s.id?`@${s.name} `:''
-  if(t.value===t.dataset.auto)t.value=''
-  t.dataset.auto=a
-  if(!t.value)t.value=a}
+  t.dataset.auto=a;fill()}
 function onlyBar(){const bar=$('onlybar'),s=EMBED&&S.cur===EMBED.op&&op()?.kind==='op'&&ship(EMBED.ship);bar.hidden=!s;if(!s)return
   // The filter does not change who receives an order: say so, or one typed to her reaches the flagship unnoticed.
   const lead=ship(op().flagship)
@@ -762,7 +873,7 @@ function onlyBar(){const bar=$('onlybar'),s=EMBED&&S.cur===EMBED.op&&op()?.kind=
 function showOnly(on){if(!EMBED||EMBED.only===on)return;EMBED.only=on;relog();address();stage();$('log').scrollTop=1e9}
 $('onlybar').lastElementChild.onclick=()=>showOnly(!EMBED.only)
 // Nothing to talk to: say so, and take the composer away so that nothing creates an operation by mistake.
-function gone(text='This channel is closed.'){S.cur=null;S.pendingDm=null;S.msgs=[];$('title').textContent='Admiralty';$('log').innerHTML='';const n=document.createElement('div');n.className='sys';n.textContent=text;$('log').append(n);$('f').hidden=true;onlyBar();tell();refresh();$('wdbar').hidden=true}
+function gone(text='This channel is closed.'){S.cur=null;S.pendingDm=null;switchBox();S.msgs=[];$('title').textContent='Admiralty';$('log').innerHTML='';const n=document.createElement('div');n.className='sys';n.textContent=text;$('log').append(n);$('f').hidden=true;onlyBar();tell();refresh();$('wdbar').hidden=true}
 // Once the snapshot is in: go to the channel the address names.
 async function arrive(){if(EMBED.arrived)return;EMBED.arrived=true
   const{op:o,ship:s}=EMBED,bad=Number.isNaN(o)||Number.isNaN(s)||(s!==null&&!ship(s)),target=o!==null&&S.ops.find(x=>x.id===o)
@@ -785,7 +896,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
   ws.onmessage=e=>{const v=JSON.parse(e.data)
     if(v.kind==='operations')return load()
     if(v.kind==='paused')return paused(v.at)
-    if(v.kind==='night_watch_plan'){S.fin=v.plan;return finPlan()}
+    if(v.kind==='night_watch_plans'){S.plans=v.plans;return finPlan()}
     if(v.kind==='usage'){const w=v.usage.info?.unifiedWindows?.five_hour;if(w)(S.plan??=[]).push([v.usage.at,w.resetsAt,w.utilization]);usage(v.usage);return gauges()}
     if(v.kind==='tokens'){(S.tok??=[]).push(v);const t=(S.total??={})[v.ship]??=[0,0,0,0];v.n.forEach((x,i)=>t[i]+=x);return gauges()}
     if(v.kind==='shells'){(S.shells??={})[`${v.ship}:${v.op}`]=v.shells;if(v.op===S.cur)stage();return}
@@ -805,7 +916,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
       stage()}}}
 document.getElementById('logo').insertAdjacentHTML('afterbegin',KIKU)
 try{if(!EMBED&&localStorage.getItem('admiralty-gauges'))fold(true)}catch(e){}
-{let shut=false;try{shut=localStorage.getItem('admiralty-plan')==='0'}catch(e){};if(!EMBED)foldPlan(!shut)}
+$('t').value=drafts.get(boxKey)||''
 connect()
 </script>
 </body>

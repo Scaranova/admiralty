@@ -1,6 +1,6 @@
 [package]
 name = "admiralty"
-version = "0.1.0"
+version = "1.2.1"
 edition = "2021"
 license = "MIT"
 description = "Command a team of Claude Code agents from a Discord-like chat"

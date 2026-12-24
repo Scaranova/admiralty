@@ -1,0 +1,24 @@
+/* The one set of colours, corners and type sizes: the chat (index.html), the office and its side panel all use it.
+   Night navy surfaces, brass for what is chosen or acts, vermilion for danger and calls only. */
+:root{color-scheme:dark;
+  --bg:#0a1322;--deck:#0d182a;--panel:#122036;--panel2:#1a2b45;--line:#243854;--line2:#3a5174;
+  --ink:#e9eef7;--ink2:#a3b3cb;
+  --gold:#dcb863;--gold2:#f0d594;--on-gold:#14100a;--tint:#dcb8631f;
+  --acc:#c23b2e;--red:#ff9486;--ok:#57c793;--warn:#f0b24a;--link:#8fbcff;
+  --think:#b58cff;--work:#5b9bff;
+  --r1:4px;--r2:8px;--r3:12px;
+  --f0:11px;--f1:12px;--f2:13px;--f3:14px;--f4:17px;
+  --shadow:0 12px 36px #0009;
+  --serif:"Hiragino Mincho ProN","Yu Mincho","Noto Serif CJK JP","Noto Serif JP",Georgia,serif;
+  --sans:system-ui,sans-serif;
+  /* The installed Mincho has no cut above Bold: a hairline outline in the text's colour thickens the serif titles. */
+  --stroke:.025em currentColor;
+  /* Signal flags, drawn as gradients: Z (the operations), K "I wish to speak with you" (direct lines), P "about to sail" (plans). */
+  --flag-z:conic-gradient(from 45deg,#2f66b5 0 90deg,#c8372d 0 180deg,#10141b 0 270deg,#f0c63c 0);
+  --flag-k:linear-gradient(90deg,#f0c63c 50%,#2f66b5 0);
+  --flag-p:linear-gradient(#f4f1e8,#f4f1e8) center/40% 40% no-repeat,#2f66b5}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

@@ -42,7 +42,7 @@ a web UI, and an optional desktop window.
   follows the effort (light→low, standard→medium, deep→high). A ship tunes her own with `set_effort`; the flagship and
   the battleships tune the others', watching each ship's model and effort and the Admiral's plan usage in
   `fleet_status`. A running session switches with `/effort`, no restart. The stage card and the order board show it.
-- **Live portraits** (🎭): the stage portraits are puppets. The picture is cut into strips that move on their own: the
+- **Live portraits**: the stage portraits are puppets. The picture is cut into strips that move on their own: the
   head sways, leans toward the cursor and nods, the chest breathes. Eyelids blink over the painting, the mouth moves
   while a message arrives, and a finished order or a proven fix makes her smile and blush. A state without its own
   picture gets drawn effects (zZ, thinking dots, sparks, a sweat drop). Eyes and mouth come from an optional
@@ -52,7 +52,7 @@ a web UI, and an optional desktop window.
   plus shared effect sprites, and `import.py`, which aligns each edit on the base and keeps only what changed as a
   layer. The page then blends those layers live: blinks, gaze following the cursor, speech, smiles, worry, focus.
 - **Folders**: operations can be stored in folders that fold in the sidebar (click to unfold; drag an operation onto a
-  folder, or use its 📁 button). The flagship and the battleships manage them: move, rename, merge or dissolve folders,
+  folder, or use its folder button). The flagship and the battleships manage them: move, rename, merge or dissolve folders,
   rename, reopen, close or delete operations. A ship asked to open an operation first offers the Admiral the folder
   that fits best.
 - **Messages during a turn**: what reaches a busy ship waits for the end of her turn, then comes as one message
@@ -74,13 +74,13 @@ a web UI, and an optional desktop window.
   opens it full screen (Esc or a click beside it closes, ← → go through the channel's pictures, a click on a large
   one shows it at full size). The type is read from the file's bytes; SVG and anything else stay downloads. A ship can send up to 10
   files in one message (`paths`): pictures show as a gallery, the others as download boxes; all are copied or none.
-- **Pins**: 📌 Pins in the header opens the channel's pinned messages, newest first; a click jumps to the message (a
-  folded thread opens). Pin or unpin any message from its 📌 button. Ships pin with `pin_message` (or `send_file` with
+- **Pins**: Pins in the header opens the channel's pinned messages, newest first; a click jumps to the message (a
+  folded thread opens). Pin or unpin any message from its Pin button. Ships pin with `pin_message` (or `send_file` with
   `pin: true`) and read them back with `list_pins`, e.g. "at every big step, send a screenshot of the app and pin it".
-- **Threads** (🧵, compact mode): everything said for one of the Admiral's orders (the flagship's answer, her
+- **Threads** (compact mode): everything said for one of the Admiral's orders (the flagship's answer, her
   orders to other ships, their replies and reports) folds under the first answer. Folded, it shows the number of
   answers and who answered; a click unfolds it. Questions and permission requests stay in the main line.
-- **Order board** (📋 Orders): the operation's orders in Waiting / Open / Under way / Done columns, with their
+- **Order board** (Orders): the operation's orders in Waiting / Open / Under way / Done columns, with their
   assignee, effort and dependencies. Reassign an order from its card; drop it on Done to close it.
 - **A model per order, not per ship**: whoever posts an order gives an effort (`light` → Haiku, `standard` → Sonnet,
   `deep` → Opus, or the ship's own top model). The ship keeps her role and switches model for that order inside her
@@ -110,9 +110,12 @@ a web UI, and an optional desktop window.
   delivered, questions still waiting). Messages sent meanwhile wait for the resume.
 - Plan usage in the side panel (5-hour window and week). Click it for gauges: tokens per minute, tokens written,
   share of the 5-hour window left, and its pace ("holds until the reset" or "empty at 16:40").
-- Operations plan, beside the plan usage: it appears when you use `/night-watch`. The flagship writes the main steps and updates
-  them; each shows its operation (click to open it) and its state, with the progress of the whole. It stays until you
-  dismiss it, and the next `/night-watch` replaces it. While it holds, only a step's report or the final report calls him: the rest stays in its channel, without badge, sound or notification. A plan that ends with a blocked step stays quiet until you write.
+- Operations plans, beside the plan usage: each `/night-watch` opens its own, with the channel and time of the call. The
+  ship who got it writes the main steps and updates them; each shows its operation (click to open it) and its state, with the
+  progress of the whole. Plans are folded and closed one by one (a closed one can be opened again), and are kept across
+  restarts; a phone shows one at a time. While the last one holds, only a step's report or the final report calls you: the
+  rest stays in its channel, without badge, sound or notification. A plan that ends with a blocked step stays quiet until
+  you write; closing the last plan ends its watch.
 - Ships see the same plan usage, so you can tell the flagship to stay under a given share.
 - Token economy: ships load only the fleet hub MCP server; each keeps one session per operation (prompt cache);
   long histories are compacted automatically; cheap models for cheap roles. Messages between ships are not limited: they
@@ -148,7 +151,9 @@ Type your first order on the home page: an operation is created and the flagship
 
 ## Versions
 
-The program itself shows no version number: these names stand for commits.
+The program shows its version and the commit it was built from at the foot of the left sidebar and in `/status` (a `+`
+after the commit: the tree had uncommitted changes). To raise the version, change `version` in `Cargo.toml` and build.
+Before 1.2.1 the program showed none: these names stand for commits.
 
 - **1.0.0** (`c7d8764`, tag `before-1.2.0`): the chat, the fleet and its order board, reviews, permissions judged by risk.
 - **1.1.0** (`3a60295`): tokens, cost and time of every turn in the database, a stricter risk rule, fixes to permission
@@ -166,6 +171,12 @@ The program itself shows no version number: these names stand for commits.
 - **1.3.0** (included, not enabled: no benefit proven): 1.2.0 with flexible effort and models. An order of the board starts at most one model
   below the one its effort allows, and climbs to it when the ship says she is stuck or a second full review still has findings.
   In its trial of 12 runs, the feature job was finished in 0 of 3 runs with it on, against 3 of 3 with it off.
+
+- **1.2.1**: a "Back to chat" button and idle ships in the isometric office, a flagship who only manages (she gives out
+  all work, so your next message does not wait), the version shown, and `#`
+  in the message box lists the operations and makes their names links. Each channel keeps its own draft of the message box, marked ✎ in the list.
+  Each `/night-watch` has its own operations plan window: a new call no longer replaces the plan before it.
+  The chat and the office share a new look: night navy and brass, signal flags and line icons, colours and sizes in `ui/theme.css`.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 
