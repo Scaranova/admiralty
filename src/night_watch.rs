@@ -24,7 +24,7 @@ pub struct Step {
     pub op: i64,
     pub name: String,
     pub state: String,
-    /// Why it is blocked; empty otherwise.
+    /// Why it is blocked or left out; empty otherwise.
     pub why: String,
 }
 
@@ -187,14 +187,14 @@ fn line(v: &Value) -> String {
     if t.chars().count() <= MAX_CHARS { t } else { format!("{}…", t.chars().take(MAX_CHARS - 1).collect::<String>().trim_end()) }
 }
 
-/// The state (and the reason, when blocked) asked for in `b`; `default` when it names none.
+/// The state (and the reason, when blocked or left out) asked for in `b`; `default` when it names none.
 fn state(b: &Value, default: Option<&str>) -> Result<(String, String), String> {
     let asked = b["state"].as_str().unwrap_or("").trim().to_lowercase().replace(['_', '-'], " ");
     let wanted = if asked.is_empty() { default.unwrap_or("") } else { asked.as_str() };
     let known = STATES.iter().find(|s| **s == wanted).ok_or_else(|| format!("state: {}", STATES.join(", ")))?;
     let why = line(&b["why"]);
     if *known == "blocked" && why.is_empty() { return Err("a blocked step needs a few words why".into()); }
-    Ok((known.to_string(), if *known == "blocked" { why } else { String::new() }))
+    Ok((known.to_string(), if matches!(*known, "blocked" | "left out") { why } else { String::new() }))
 }
 
 /// The operation a step names, an open one first; the one she writes from when it names none.
@@ -337,6 +337,10 @@ mod tests {
         // No longer blocked: the reason goes.
         tool(&app, &me, a, &json!({"step": 2, "state": "in progress", "why": "left over"})).await.unwrap();
         assert_eq!(plan(&app).await.unwrap().steps[1].why, "");
+        // A step left out keeps its reason too, when she gives one.
+        tool(&app, &me, a, &json!({"step": 2, "state": "left out", "why": "not for this release"})).await.unwrap();
+        assert_eq!(plan(&app).await.unwrap().steps[1].why, "not for this release");
+        tool(&app, &me, a, &json!({"step": 2, "state": "in progress"})).await.unwrap();
     }
 
     #[tokio::test]

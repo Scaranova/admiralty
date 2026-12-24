@@ -695,7 +695,7 @@ fn behind_compactions(app: &App, key: (i64, i64), sent: bool) -> usize {
 }
 
 /// The orders of the operation when nothing of hers goes on and nothing is to wake her; empty otherwise.
-async fn board_if_idle(app: &App, ship: &Ship, op: i64) -> Vec<Value> {
+pub async fn board_if_idle(app: &App, ship: &Ship, op: i64) -> Vec<Value> {
     let key = (ship.id, op);
     if app.asked.lock().unwrap().contains(&key) || app.in_review.lock().unwrap().contains_key(&key) || app.inbox.lock().unwrap().contains_key(&key) || app.shells_line(ship.id, op).is_some() { return vec![]; }
     // Another ship answers her (a step review, a question).
@@ -722,12 +722,12 @@ fn still_open(tasks: &[Value], ship: &Ship, from: &str) -> Option<(String, bool)
 }
 
 /// A ship's report to the flagship while that ship has an open order: one line, so that board and plan are not left
-/// behind. Nothing for any other message; nothing is closed here.
-pub fn close_hint(db: &crate::db::Db, o: &crate::db::Operation, to: &Ship, from: &str, text: &str) -> String {
+/// behind. Nothing for any other message, nor while her order goes on (a review, a run, an answer she waits for: `tasks`,
+/// from board_if_idle, is empty then); nothing is closed here.
+pub fn close_hint(db: &crate::db::Db, tasks: &[Value], o: &crate::db::Operation, to: &Ship, from: &str, text: &str) -> String {
     if to.id != o.flagship || to.name == from || !text.starts_with("Report:") || text.starts_with("Report: with the grant") { return String::new(); }
     let Some(sender) = db.ships().ok().and_then(|v| v.into_iter().find(|s| s.name == from)) else { return String::new() };
-    let tasks = db.tasks(o.id).unwrap_or_default();
-    let ids: Vec<String> = open_orders(&tasks, &sender).into_iter().map(|t| t["id"].to_string()).collect();
+    let ids: Vec<String> = open_orders(tasks, &sender).into_iter().map(|t| t["id"].to_string()).collect();
     if ids.is_empty() { return String::new(); }
     let plan = crate::night_watch::running(db, to.id, o.id);
     // Her report already says the order is open (still_open): only the plan is left to say.
@@ -969,7 +969,7 @@ mod tests {
         let other = ships.iter().find(|s| s.role == "battleship").unwrap();
         let op = db.create_operation("x", "op", flag.id, "/tmp").unwrap();
         let o = db.operation(op).unwrap().unwrap();
-        let hint = |to, text: &str| super::close_hint(&db, &o, to, &other.name, text);
+        let hint = |to, text: &str| super::close_hint(&db, &db.tasks(op).unwrap(), &o, to, &other.name, text);
         assert_eq!(hint(flag, "Report: done"), "");
         let id = db.add_task(op, "t", "", &other.name, &flag.name, "", "", "").unwrap();
         db.set_task_status(op, id, "open").unwrap();

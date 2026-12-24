@@ -303,7 +303,7 @@ def an_open_order_is_told_when_nothing_goes_on(f):
     hears that others wait for it, though that turn was not hers; and again when the Admiral spoke last."""
     look = "look\nDO: " + json.dumps([["sleep", 3], ["say", "looked"]])
     f.tell("Nagato", "post_task", {"title": "build it\nDO: " + json.dumps([["send_message", {"to": "Atago", "text": look}], ["say", "Asked her."]]), "assignee": "Mutsu"}, idle=False)
-    f.until(lambda: [t for t in f.got("Nagato") if "Asked her." in t])
+    f.until(lambda: [t for t in f.got("Nagato") if t.startswith("[Mutsu] Report: Asked her.")])
     assert "still open" not in f.got("Nagato")[-1], f.got("Nagato")[-1]
     first = f.sql("SELECT max(id) FROM tasks")[0][0]
     f.tell("Nagato", "post_task", {"title": "review it", "assignee": "Yahagi", "after": [first]}, idle=False)
@@ -339,7 +339,7 @@ def nobody_is_told_to_close_an_order_in_review(f):
     f.commit("a", f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu")
     review = [["request_review", {"summary": "all", "tests": "none"}], ["say", "In review."]]
     f.tell("Nagato", "post_task", {"title": "build it\nDO: " + json.dumps(review), "assignee": "Mutsu"}, idle=False)
-    f.until(lambda: [t for t in f.got("Nagato") if "In review." in t])
+    f.until(lambda: [t for t in f.got("Nagato") if t.startswith("[Mutsu] Report: In review.")])
     assert not [t for t in f.got("Mutsu") if "full review of your branch" in t], "the review ended too early for this test"
     assert "still open" not in f.got("Nagato")[-1], f.got("Nagato")[-1]
     f.until(lambda: [t for t in f.got("Mutsu") if "full review of your branch" in t])

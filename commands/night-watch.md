@@ -15,7 +15,7 @@ above or in an earlier order of his.
    put this order and that list in set_brief, so that they outlive a compaction and reach every ship who joins. Pass points
    2 to 4 and 6 on to the ships at work, and to the flagships of the other operations if they are covered.
    At once too: night_watch_plan with a title and steps, the plan he follows under his orders. The 3 to 7 main steps in order, one short line
-   each, with the operation concerned and its state (waiting, in progress, done, blocked with why). Then change a step
+   each, with the operation concerned and its state (waiting, in progress, done, blocked or left out with why). Then change a step
    (step, state) when its state really changes, and only then: it is what he goes by. Each /night-watch has its own plan:
    yours is the latest of this operation, and `plan` with its number reaches an earlier one. Never mark done what is not tested.
 2. Decide yourself. No ask_admiral, no "shall I?", no waiting for his go: ships ask their flagship, and she decides from the
