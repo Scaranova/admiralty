@@ -2,27 +2,11 @@
 // pins, files and permissions stay one implementation. See CONTRACT.md.
 
 const PHONE = '(max-width:640px)' // the office page's own phone width (office.css)
-const CSS = `
-.chat-panel{position:fixed;top:0;right:0;bottom:0;z-index:50;width:min(560px,100vw);display:flex;flex-direction:column;
-  background:#0f1420;color:#e6ebf5;border-left:1px solid #263149;box-shadow:-12px 0 36px rgba(0,0,0,.45);font:14px/1.45 system-ui,sans-serif}
-.chat-panel[hidden]{display:none}
-.chat-panel-bar{display:flex;align-items:center;gap:8px;padding:4px 8px 4px 16px;border-bottom:1px solid #263149;background:#161d2c}
-.chat-panel-bar h2{flex:1;min-width:0;margin:0;font-size:12px;font-weight:600;color:#93a0b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.chat-panel-bar button{background:none;border:1px solid #263149;border-radius:8px;color:#e6ebf5;cursor:pointer;font:inherit;min-width:36px;min-height:32px}
-.chat-panel iframe{flex:1;width:100%;min-height:0;border:0;color-scheme:dark}
-@media ${PHONE}{.chat-panel{width:100vw;height:100dvh;bottom:auto;border-left:0}}
-`
 
 // Ids of ships and operations are positive integers; anything else never reaches the address.
 const validId = v => /^[1-9]\d{0,14}$/.test(String(v))
 
 export function createPanel(el) {
-  if (!document.getElementById('chat-panel-css')) {
-    const style = document.createElement('style')
-    style.id = 'chat-panel-css'
-    style.textContent = CSS
-    document.head.append(style)
-  }
   el.classList.add('chat-panel')
   el.hidden = true
   el.setAttribute('role', 'dialog')
