@@ -1,7 +1,7 @@
 //! Daemon side of the hub tools, permissions, worktrees and merges.
 
 use crate::{agent, err, notify, App, R, S};
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::Json;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -42,13 +42,27 @@ async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> R
         if after.is_empty() { String::new() } else { format!(" (after {after})") })).await;
     if after.is_empty() {
         if let Some(to) = ship_by_name(app, assignee).await {
-            if to.id != me.id && app.allow_chatter(op).await {
+            // Her own order reaches her by no message: she has it in hand.
+            if to.id == me.id { started(app, op, &[id]).await; }
+            else if app.allow_chatter(op).await {
                 want(app, &to, op, &me.name, b, true);
                 crate::deliver(app.clone(), to, op, &me.name, &format!("Order {id} for you: {}", s(b, "title"))).await.map_err(err)?;
             }
         }
     }
     Ok(id)
+}
+
+/// These orders are under way from now on; the board follows.
+pub async fn started(app: &App, op: i64, ids: &[i64]) {
+    let new = { let db = app.db.lock().await; ids.iter().filter(|id| db.start_task(op, **id, crate::now()).unwrap_or(false)).count() };
+    if new > 0 { app.emit(json!({"kind": "tasks", "op": op})); }
+}
+
+/// Of her open orders, those this text hands to her: the three ways an order reaches a ship.
+pub fn handed_over(text: &str, open: &[i64]) -> Vec<i64> {
+    let named = |id: &i64| [" for you: ", " assigned to you (", " is now yours"].iter().any(|t| text.contains(&format!("Order {id}{t}")));
+    open.iter().copied().filter(named).collect()
 }
 
 /// A short headline for an order: the one its author gave, else its first sentence, clipped.
@@ -62,11 +76,13 @@ pub fn headline(summary: &str, title: &str) -> String {
     if base.chars().count() <= MAX { base } else { format!("{}…", base.chars().take(MAX - 1).collect::<String>().trim_end()) }
 }
 
+pub fn under_way(t: &Value) -> bool { t["status"] == "open" && t["started"].as_i64().unwrap_or(0) > 0 }
+
 /// An order as list_tasks shows it: its headline, and the whole text only to the ship who still has it to do.
 fn board_line(t: &Value, me: &str) -> Value {
     const NOTE: usize = 200;
     let done = t["status"] == "done";
-    let mut v = json!({"id": t["id"], "order": headline(s(t, "summary"), s(t, "title")), "status": t["status"], "assignee": t["assignee"]});
+    let mut v = json!({"id": t["id"], "order": headline(s(t, "summary"), s(t, "title")), "status": if under_way(t) { json!("under way") } else { t["status"].clone() }, "assignee": t["assignee"]});
     let note = s(t, "note");
     if !note.is_empty() { v["note"] = if note.chars().count() > NOTE { json!(note.chars().take(NOTE).collect::<String>() + "…") } else { json!(note) }; }
     if !done {
@@ -126,8 +142,13 @@ fn find_op(db: &crate::db::Db, name: &str) -> Option<crate::db::Operation> {
     db.operations().ok()?.into_iter().find(|o| o.name.to_lowercase() == n)
 }
 
-pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) -> R {
+pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>, Path(tool): Path<String>, Json(b): Json<Value>) -> R {
     let (ship, op) = (i(&b, "ship"), i(&b, "op"));
+    // The hub's key is in every ship's environment, and the body says what it likes: for the shared knowledge, where
+    // who wrote a fact and whose repository it is must hold, the caller is told by her process.
+    if matches!(tool.as_str(), "remember" | "forget_fact") && !crate::commands::own_seat(&app, peer, (ship, op)).await {
+        return Ok(Json(json!({"error": "this call names another ship or operation than the process it comes from, or comes from one that cannot be told apart. Nothing was done: use your own `remember` and `forget_fact` tools."})));
+    }
     let me = app.db.lock().await.ship(ship).map_err(err)?.ok_or_else(|| err("unknown ship"))?;
     if app.db.lock().await.operation(op).map_err(err)?.is_none() { return Err(err("unknown operation")); }
     // Command tools belong to the ranks that command: the flagship (of the fleet or of this
@@ -225,6 +246,13 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         "complete_task" => {
             let n = app.db.lock().await.complete_task(op, i(&b, "id"), s(&b, "note")).map_err(err)?;
             if n > 0 {
+                {
+                    let db = app.db.lock().await;
+                    let id = i(&b, "id");
+                    let hers = db.tasks(op).unwrap_or_default().iter().any(|t| t["id"] == id && t["author"] != me.name.as_str()
+                        && crate::night_watch::is_named(s(t, "assignee"), &me.name));
+                    if hers { let _ = db.set_self_closed(op, id, true); }
+                }
                 app.progress(op);
                 order_ended(&app, op, i(&b, "id"), Some(me.id)).await;
                 app.post_by(op, me.id, &format!("✅ Order {} done by @{}. {}", i(&b, "id"), me.name, s(&b, "note"))).await;
@@ -266,7 +294,7 @@ pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) 
         }
         "remember" => crate::knowledge::remember(&app, &me, op, &b).await.map_err(err)?,
         "recall" => crate::knowledge::recall(&app, me.id, op, s(&b, "query")).await.map_err(err)?,
-        "forget_fact" => crate::knowledge::forget(&app, i(&b, "id")).await.map_err(err)?,
+        "forget_fact" => crate::knowledge::forget(&app, me.id, op, i(&b, "id")).await.map_err(err)?,
         "prove_fix" => {
             // It runs a shell command: the same rule as Bash.
             let Json(ok) = approve(app.clone(), me.clone(), op, json!({"tool_name": "Bash", "input": {"command": s(&b, "test")}})).await?;
@@ -524,7 +552,69 @@ pub fn grant_note(id: i64, allow: bool, reason: &str) -> Option<String> {
     (allow && !r.is_empty()).then(|| format!("Report: with the grant of your permission request {id}: {r}"))
 }
 
-/// A file tool at work in the fleet's worktrees (`dir`): reading, and editing for a ship who accepts edits. Links are
+/// Where an operation keeps what does not belong in its repository. Its ships write there without asking, so Admiralty alone
+/// says where it is: next to its database, never a folder a ship names, nor a link put in its place.
+pub fn output_folder(app: &App, op: i64) -> Option<String> { folder_of(&app.files.with_file_name("output"), op) }
+
+fn folder_of(root: &std::path::Path, op: i64) -> Option<String> {
+    let dir = root.join(format!("op{op}"));
+    // The last two only: above them stands what the Admiral chose. Looked at first: create_dir_all goes through a link.
+    if root.is_symlink() || dir.is_symlink() { return None; }
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.to_string_lossy().into_owned())
+}
+
+/// Why a shell command may not count `out` as the ship's own folder, though it writes nowhere else: the text of a command does
+/// not show where a link leads.
+fn barred(command: &str, out: &str) -> Option<String> {
+    if links(command) { return Some("it writes to the output folder and may put a link there. Making a link is always asked for; to copy or unpack, do it in a command of its own".into()); }
+    leads_out(out).map(|w| format!("it writes to the output folder, and {w}; until that is gone, every shell write there is asked for"))
+}
+
+/// A link made in this command, or copied or unpacked with more to follow, could lead a later write of the same command
+/// out of the output folder.
+fn links(command: &str) -> bool {
+    let named = |c: char| c.is_alphanumeric() || c == '_';
+    let calls = command.match_indices('(').any(|(i, _)| command[..i].rsplit(|c| !named(c)).next().unwrap_or("").to_lowercase().contains("link"));
+    if calls || command.contains("symlink") || command.split(|c| !named(c)).any(|w| w == "ln") { return true; }
+    let parts: Vec<&str> = command.split([';', '&', '|', '\n']).collect();
+    parts.iter().enumerate().any(|(i, part)| {
+        let words: Vec<&str> = part.split(|c: char| c.is_whitespace() || "'\"`()".contains(c)).filter(|w| !w.is_empty()).map(|w| w.rsplit('/').next().unwrap_or(w)).collect();
+        let copies = words.iter().position(|w| *w == "cp").is_some_and(|at| words[at..].iter().any(|w| match w.strip_prefix("--") {
+            Some(long) => ["l", "s", "a", "r", "no-d", "p"].iter().any(|x| long.starts_with(x)),
+            None => w.starts_with('-') && w.contains(['s', 'l', 'a', 'd', 'P', 'R', 'r']),
+        }));
+        let unpacks = words.iter().any(|w| ["tar", "bsdtar", "tarfile", "unzip", "7z", "cpio", "rsync", "clone"].contains(w) || ["extractall", "unpack_archive", "copytree"].iter().any(|x| w.ends_with(x)));
+        words.first() == Some(&"link") || (copies || unpacks) && parts[i + 1..].iter().any(|p| !p.trim().is_empty())
+    })
+}
+
+/// What below `dir` could lead a write out of it: a link, or a file with a second name that may stand elsewhere. Or there is
+/// too much in it to look. A link to a file only root may write (the python of a virtual environment) leads nowhere.
+fn leads_out(dir: &str) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let unread = |p: &std::path::Path| Some(format!("{} cannot be read", p.display()));
+    let Ok(top) = std::path::Path::new(dir).canonicalize() else { return unread(std::path::Path::new(dir)) };
+    let harmless = |p: &std::path::Path| p.starts_with(&top) || p.metadata().is_ok_and(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0);
+    let (mut folders, mut seen) = (vec![top.clone()], 0);
+    // Files with several names, and the names found here: cargo links its own files to each other.
+    let mut names: std::collections::HashMap<(u64, u64), (u64, u64, std::path::PathBuf)> = Default::default();
+    while let Some(f) = folders.pop() {
+        let Ok(list) = std::fs::read_dir(&f) else { return unread(&f) };
+        for e in list.flatten() {
+            seen += 1;
+            if seen > 20_000 { return Some("it holds more than 20,000 files, too many to look through for links".into()); }
+            let Ok(m) = e.metadata() else { return unread(&e.path()) };
+            if m.is_symlink() && !e.path().canonicalize().is_ok_and(|p| harmless(&p)) { return Some(format!("{} is a link that leads out of it", e.path().display())); }
+            if m.is_dir() { folders.push(e.path()); }
+            else if m.nlink() > 1 { names.entry((m.dev(), m.ino())).or_insert((0, m.nlink(), e.path())).0 += 1; }
+        }
+    }
+    names.into_values().find(|(here, all, _)| here < all)
+        .map(|(_, _, p)| format!("{} is a hard link, the same file as one that stands elsewhere (git clone --no-hardlinks makes none)", p.display()))
+}
+
+/// A file tool at work in the fleet's worktrees or an operation's output folder (`dir`): reading, and editing for a ship who accepts edits. Links are
 /// followed. What git or Claude Code would run or obey (.git, .claude, .mcp.json…) is still asked for.
 fn file_in(mode: &str, tool: &str, input: &Value, dir: &str) -> bool {
     let edits = ["Edit", "Write", "NotebookEdit"].contains(&tool);
@@ -555,14 +645,26 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     // Shell commands are the ship's own call, unless they look destructive or reach outside the work.
     let mut why = String::new();
     if s(&b, "tool_name") == "Bash" {
-        let dirs: Vec<String> = [Some(o.workdir.clone()), worktrees_dir(&o.workdir).await].into_iter().flatten().collect();
+        let command = s(&b["input"], "command");
+        let mut dirs: Vec<String> = [Some(o.workdir.clone()), worktrees_dir(&o.workdir).await].into_iter().flatten().collect();
         let cwd = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or_else(|| o.workdir.clone());
-        match crate::risk::risk(s(&b["input"], "command"), &dirs, &cwd) {
+        let mut asks = crate::risk::risk(command, &dirs, &cwd);
+        if let (Some(_), Some(out)) = (&asks, output_folder(&app, op)) {
+            dirs.push(out.clone());
+            // Looked through only when the folder is what matters.
+            if crate::risk::risk(command, &dirs, &cwd).is_none() {
+                let c = command.to_string();
+                asks = tokio::task::spawn_blocking(move || barred(&c, &out)).await.unwrap_or(asks);
+            }
+        }
+        match asks {
             None => return Ok(Json(json!({"allow": true}))),
             Some(w) => why = format!("Why it is asked: {w}\n"),
         }
-    } else if let Some(d) = worktrees_dir(&o.workdir).await {
-        if file_in(&me.permission_mode, s(&b, "tool_name"), &b["input"], &d) { return Ok(Json(json!({"allow": true}))); }
+    } else {
+        for d in [worktrees_dir(&o.workdir).await, output_folder(&app, op)].into_iter().flatten() {
+            if file_in(&me.permission_mode, s(&b, "tool_name"), &b["input"], &d) { return Ok(Json(json!({"allow": true}))); }
+        }
     }
     let sup = if o.kind == "dm" { None } else { supervisor(&app, &me, &o).await };
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -733,6 +835,68 @@ pub async fn merge(State(app): S, Path((op, ship)): Path<(i64, i64)>) -> R {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_output_folder_has_no_way_out() {
+        let base = std::env::temp_dir().join(format!("admiralty-output-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("private")).unwrap();
+        let (root, private) = (base.join("output"), base.join("private").to_string_lossy().into_owned());
+        let out = folder_of(&root, 8).unwrap();
+        let writes = |path: String| file_in("acceptEdits", "Write", &json!({"file_path": path}), &out);
+        assert!(writes(format!("{out}/report.md")) && writes(format!("{out}/new/deep/x.py")));
+        for p in [format!("{out}/../op9/x"), format!("{out}/a/../../x"), format!("{root}/op9/x", root = root.display()), format!("{out}9/x"),
+                  format!("{private}/x"), format!("{out}/.claude/settings.json")] { assert!(!writes(p.clone()), "{p}"); }
+        assert!(!file_in("default", "Write", &json!({"file_path": format!("{out}/x")}), &out));
+
+        // The shell: the same folder, and nothing beside it.
+        let asks = |c: &str| {
+            let dirs: Vec<String> = [Some("/work/repo".to_string()), Some(out.clone()).filter(|d| barred(c, d).is_none())].into_iter().flatten().collect();
+            crate::risk::risk(c, &dirs, "/work/repo").is_some()
+        };
+        // /tmp is free anyway: judged as if the folder stood elsewhere.
+        let far = |c: &str, o: &str| crate::risk::risk(c, &["/work/repo".into(), o.into()], "/work/repo").is_some();
+        let o = "/home/u/.local/share/admiralty/output/op8";
+        for c in [format!("mkdir -p {o}/scripts && cat > {o}/scripts/a.py <<'E'\nprint(1)\nE"), format!("cd {o} && echo x > r.md && sed -i s/x/y/ r.md"),
+                  format!("cp docs/a.md {o}/a.md")] { assert!(!far(&c, o), "{c}"); assert!(far(&c, "/work/trees"), "{c}"); }
+        for c in [format!("echo x > {o}/../op9/r.md"), format!("cd {o} && echo x > ../r.md"), format!("cd {o}/.. && echo x > r.md"), format!("cp a {o}/../../admiralty.txt"),
+                  format!("echo x > {o}9/r.md"), "mkdir -p /home/u/.local/share/admiralty/audit && echo x > /home/u/.local/share/admiralty/audit/r".into(),
+                  format!("rm -rf {o}/a"), format!("cat ~/.ssh/config > {o}/x")] { assert!(far(&c, o), "{c}"); }
+
+        // Links: made in the same command, there from before, and one that stays inside.
+        for c in ["ln -s /home/u out/l; echo x > out/l/a", "python3 -c 'os.symlink(a, b)'", "node -e 'fs.linkSync(a, b)'", "python3 -c 'p.hardlink_to(q)'", "cd out; link /home/u/f f; echo x > f",
+                  "cp -s /home/u/f out/l && echo x > out/l", "/bin/cp -rl a out/l; echo x > out/l", "cp a out/l --symbolic-link\necho x > out/l", "ls | xargs cp -s -t out; echo x > out/l",
+                  "cp -a a out && echo x > out/a/l", "tar xf a.tar -C out && echo x > out/l", "git clone a out/a; echo x > out/a/l", "python3 -c 'tarfile.open(a).extractall(b)'; echo x > out/l", "python3 -m tarfile -e a.tar out; echo x > out/l"] { assert!(links(c), "{c}"); }
+        for c in ["echo 'a link to the vuln' > only.md; grep x_ln y", "cp a.md out/a-list.md && echo x > out/b", "cp -r a out/a", "tar xf a.tar -C out", "cp -f a out/a; echo x > out/b"] { assert!(!links(c), "{c}"); }
+        std::os::unix::fs::symlink(format!("{out}/new"), format!("{out}/inside")).unwrap();
+        assert!(leads_out(&out).is_some(), "it leads nowhere yet");
+        std::fs::create_dir_all(format!("{out}/new")).unwrap();
+        assert!(leads_out(&out).is_none() && !asks(&format!("echo x > {out}/r.md")));
+        std::fs::write(base.join("theirs"), "").unwrap();
+        std::fs::hard_link(base.join("theirs"), format!("{out}/new/theirs")).unwrap();
+        assert!(leads_out(&out).is_some(), "a file that also stands elsewhere");
+        std::fs::remove_file(format!("{out}/new/theirs")).unwrap();
+        std::fs::write(format!("{out}/built"), "").unwrap();
+        std::fs::hard_link(format!("{out}/built"), format!("{out}/new/built")).unwrap();
+        assert_eq!(leads_out(&out), None, "both its names stand here, as cargo makes them");
+        std::fs::hard_link(format!("{out}/built"), base.join("built")).unwrap();
+        assert!(leads_out(&out).unwrap().contains("hard link"), "and a third one elsewhere");
+        std::fs::remove_file(base.join("built")).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", format!("{out}/new/python")).unwrap();
+        assert_eq!(leads_out(&out), None, "only root writes there");
+        std::os::unix::fs::symlink("/", format!("{out}/new/root")).unwrap();
+        assert!(barred(&format!("echo x > {out}/r.md"), &out).unwrap().contains("new/root is a link"));
+        std::fs::remove_file(format!("{out}/new/root")).unwrap();
+        assert!(leads_out(&out).is_none());
+        std::os::unix::fs::symlink(&private, format!("{out}/new/way")).unwrap();
+        assert!(leads_out(&out).is_some() && !writes(format!("{out}/new/way/x")));
+        std::os::unix::fs::symlink(&private, root.join("op9")).unwrap();
+        assert_eq!(folder_of(&root, 9), None);
+        std::os::unix::fs::symlink(&private, base.join("linked")).unwrap();
+        assert_eq!(folder_of(&base.join("linked"), 8), None);
+        assert!(std::fs::read_dir(&private).unwrap().next().is_none(), "nothing was made there");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     /// Ship 3's request number 10, addressed to ship 2, in operation 1.
     async fn requested() -> (Arc<App>, oneshot::Receiver<(bool, String)>, i64, Value) {
         let app = crate::open_app(":memory:", String::new()).unwrap();
@@ -822,6 +986,14 @@ mod tests {
         assert_eq!(super::headline("Fix login", "long text"), "Fix login");
         assert_eq!(super::headline("", "Read test.sh. Then report every line of it"), "Read test.sh");
         assert!(super::headline("", &"word ".repeat(50)).chars().count() <= 80);
+    }
+
+    #[test]
+    fn an_order_starts_with_the_message_that_hands_it_over() {
+        let hers = [4, 40, 7, 9];
+        let text = "(For information: → @Atago: Order 3 for you: x)\n[Nagato] Order 4 for you: build\n\n2. [Nagato] Order 7 is now yours (reassigned): y\n[Nagato] what about order 40?";
+        assert_eq!(super::handed_over(text, &hers), [4, 7]);
+        assert_eq!(super::handed_over("[Nagato] Order 9 assigned to you (its prerequisites are done): z", &hers), [9]);
     }
 
     #[test]

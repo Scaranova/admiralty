@@ -112,6 +112,23 @@ Your four passes, then disprove. Reply with at most 5 findings, one line each, o
     Ok(Json(json!({"ok": true, "note": "Her findings will arrive as a message. Continue meanwhile."})))
 }
 
+/// One of a ship's full reviews, counted for as long as this lives.
+struct InReview(Arc<App>, crate::Key);
+
+impl InReview {
+    fn begin(app: &Arc<App>, key: crate::Key) -> Self {
+        *app.in_review.lock().unwrap().entry(key).or_default() += 1;
+        InReview(app.clone(), key)
+    }
+}
+
+impl Drop for InReview {
+    fn drop(&mut self) {
+        let mut all = self.0.in_review.lock().unwrap();
+        if let Some(n) = all.get_mut(&self.1) { *n -= 1; if *n == 0 { all.remove(&self.1); } }
+    }
+}
+
 /// Full review, in the background; its outcome reaches the author as a report.
 pub async fn request_review(app: Arc<App>, me: Ship, op: i64, summary: &str, tests: &str) -> R {
     let Some(c) = change(&app, &me, op, true).await.map_err(err)? else {
@@ -125,8 +142,10 @@ pub async fn request_review(app: Arc<App>, me: Ship, op: i64, summary: &str, tes
     let intent = format!("{}\nTests she ran: {tests}", intent(&app, &me, op, summary).await);
     app.post(op, "system", "text", &format!("🔎 Full review of @{} ({}): @{} runs four passes, @{} tries to disprove the findings.",
         me.name, c.stat, finder.name, judge.name)).await;
+    let running = InReview::begin(&app, (me.id, op));
     tokio::spawn(async move {
         let outcome = full_review(&app, &me, &finder, &judge, &c, &intent).await;
+        drop(running);
         for s in [&finder, &judge] { app.state(s.id, op, "standby", ""); }
         // The operation may have been deleted meanwhile.
         if app.db.lock().await.operation(op).ok().flatten().is_none() { return; }

@@ -52,3 +52,13 @@ Now asked for as well, each with a test in `src/risk.rs`:
 
 **Still not seen**, by design of a text rule: what a script or a test does once started, a target held in a variable
 (`cp a "$D/b"`), a program name put together from pieces, a Python `open()` for writing outside the work.
+
+## The operation's output folder (2026-12-24)
+
+Four ships on one large study asked 94 times: 35 shell commands, 57 file writes and edits, 2 reads. They had made a folder
+of their own beside the database. All 57 writes and edits went there. Their 184 shell commands, replayed as if that folder
+had been the operation's output folder: **20 ask instead of 35**, and none of the 57 edits.
+
+A shell command that writes only there still asks when it could put a link there and then write through it (`ln`, `cp -s`,
+an archive or a recursive copy with more commands after it), and when the folder already holds something that leads out.
+None of the 184 commands asked for that reason. **Not seen**, as everywhere: a link made by a script the command starts.

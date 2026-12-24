@@ -8,6 +8,7 @@
 
 mod agent;
 mod attention;
+mod caller;
 mod chatter;
 mod commands;
 mod compaction;
@@ -35,7 +36,7 @@ mod verdict;
 mod window;
 
 use axum::extract::ws::{Message as WsMsg, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -44,6 +45,7 @@ use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::atomic::AtomicI64;
 use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
@@ -138,6 +140,8 @@ pub struct App {
     /// are done; and how many full reviews of each had findings.
     pub climbed: std::sync::Mutex<HashSet<(i64, i64)>>,
     pub review_fails: std::sync::Mutex<HashMap<(i64, i64), u32>>,
+    /// How many full reviews of each ship are running: they have ended their turn, and their order goes on.
+    pub in_review: std::sync::Mutex<HashMap<Key, u32>>,
     /// Required on /api/hub: only the hub processes of this daemon's ships know it.
     pub hub_key: String,
     pub home: String,
@@ -293,8 +297,16 @@ pub fn deliver(app: Arc<App>, to: Ship, op: i64, from: &str, text: &str)
         if !joined {
             app.post(op, "system", "text", &format!("@{caller} calls in @{} ({}) as reinforcement.", to.name, to.class.to_lowercase())).await;
         }
+        let raw = text.clone();
         // A newcomer gets the situation instead of the whole history; the others, what was said since their last message.
         let mut text = agent::with_context(&context::for_delivery(&app, &to, &o, joined, &from, &text).await?, &from, &text);
+        if to.id == o.flagship && raw.starts_with("Report:") {
+            let sender = app.db.lock().await.ships()?.into_iter().find(|s| s.name == from);
+            if let Some(sender) = sender {
+                let tasks = agent::board_if_idle(&app, &sender, op).await;
+                text += &agent::close_hint(&*app.db.lock().await, &tasks, &o, &to, &from, &raw);
+            }
+        }
         if from != "Admiral" { text += &app.count_talk(op).await; }
         agent::send(app, to, op, &from, &text).await
     })
@@ -304,6 +316,27 @@ pub type S = State<Arc<App>>;
 pub type R = Result<Json<Value>, (axum::http::StatusCode, String)>;
 pub fn err(e: impl std::fmt::Display) -> (axum::http::StatusCode, String) {
     (axum::http::StatusCode::BAD_REQUEST, e.to_string())
+}
+
+/// The running program's own name for itself, shown at the foot of the sidebar and by /status. The page is read from disk
+/// and can be newer than the program, so it never writes a version of its own.
+pub fn version() -> String {
+    label(env!("CARGO_PKG_VERSION"), option_env!("ADMIRALTY_COMMIT"), switches::on(switches::LADDER))
+}
+
+fn label(version: &str, commit: Option<&str>, ladder: bool) -> String {
+    let commit = commit.map(|c| format!(" · {c}")).unwrap_or_default();
+    format!("Admiralty {version}{commit}{}", if ladder { " · flexible effort on" } else { "" })
+}
+
+#[cfg(test)]
+mod version_tests {
+    #[test]
+    fn the_label_names_the_version_the_commit_if_known_and_flexible_effort() {
+        assert_eq!(super::label("1.2.1", Some("5d38e34"), false), "Admiralty 1.2.1 · 5d38e34");
+        assert_eq!(super::label("1.2.1", Some("5d38e34+"), true), "Admiralty 1.2.1 · 5d38e34+ · flexible effort on");
+        assert_eq!(super::label("1.2.1", None, false), "Admiralty 1.2.1");
+    }
 }
 
 async fn snapshot(State(app): S) -> R {
@@ -318,7 +351,7 @@ async fn snapshot(State(app): S) -> R {
     let briefs: HashMap<String, String> = db.operations().map_err(err)?.into_iter()
         .filter_map(|o| db.brief(o.id).ok().filter(|b| !b.is_empty()).map(|b| (o.id.to_string(), b))).collect();
     Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?, "briefs": briefs,
-                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "night_watch_plan": night_watch::snapshot(&db), "thinks": app.thinks.lock().unwrap().iter().map(|((s, o), t)| json!({"ship": s, "op": o, "think": t})).collect::<Vec<_>>(), "models": app.models.lock().unwrap().iter().map(|((s, o), m)| json!({"ship": s, "op": o, "model": m})).collect::<Vec<_>>(), "shells": app.running(), "tokens": app.tokens_snapshot()})))
+                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "night_watch_plans": night_watch::snapshot(&db), "thinks": app.thinks.lock().unwrap().iter().map(|((s, o), t)| json!({"ship": s, "op": o, "think": t})).collect::<Vec<_>>(), "models": app.models.lock().unwrap().iter().map(|((s, o), m)| json!({"ship": s, "op": o, "model": m})).collect::<Vec<_>>(), "shells": app.running(), "tokens": app.tokens_snapshot(), "version": version()})))
 }
 
 /// Asks the plan usage with the cheapest possible call (Haiku, one word, no tools, no MCP).
@@ -353,8 +386,9 @@ async fn tasks(State(app): S, Path(op): Path<i64>) -> R {
 struct NewOp { text: String, workdir: Option<String>, dm: Option<i64> }
 
 /// A new operation from the Admiral's first order, or a private line to one ship.
-async fn new_operation(State(app): S, Json(b): Json<NewOp>) -> R {
+async fn new_operation(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, Json(b): Json<NewOp>) -> R {
     if let Some((name, args)) = commands::split(&b.text) {
+        if let Some(r) = commands::barred(&app, &name, peer).await { return Ok(Json(r)); }
         // A command typed on a direct line not opened yet: the line is opened, the command runs in it.
         let op = match b.dm { Some(_) => Some(channel_for(&app, b.workdir.clone(), b.dm).await.map_err(err)?), None => None };
         let mut r = commands::run(app, &name, &args, op, b.workdir).await.map_err(err)?;
@@ -419,8 +453,9 @@ pub async fn new_channel(app: &Arc<App>, workdir: Option<String>, dm: Option<i64
 #[derive(Deserialize)]
 struct Say { text: String }
 
-async fn say(State(app): S, Path(op): Path<i64>, Json(b): Json<Say>) -> R {
+async fn say(State(app): S, Path(op): Path<i64>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Json(b): Json<Say>) -> R {
     if let Some((name, args)) = commands::split(&b.text) {
+        if let Some(r) = commands::barred(&app, &name, peer).await { return Ok(Json(r)); }
         return Ok(Json(commands::run(app, &name, &args, Some(op), None).await.map_err(err)?));
     }
     order_from(app, op, b.text, "Admiral").await?;
@@ -476,7 +511,7 @@ pub async fn give_order(app: Arc<App>, op: i64, shown: &str, sent: &str, from: &
             let got = list(targets.iter().map(|t| t.name.as_str()).collect());
             let rest = list(ships.iter().filter(|s| not_called.contains(&s.name.to_lowercase())).map(|s| s.name.as_str()).collect());
             let rest = if rest.is_empty() { rest } else { format!(" Named but not called: {rest}.") };
-            copy = Some((flag.id, format!("\n\n[Also sent to {got}.{rest} You have it as flagship: see to what nobody else has, repeat nothing of theirs.]")));
+            copy = Some((flag.id, format!("\n\n[Also sent to {got}.{rest} You have it as flagship: give what nobody else has to a ship, repeat nothing of theirs.]")));
             targets.push(flag.clone());
         }
         targets
@@ -670,7 +705,7 @@ fn open_app(data: &str, home: String) -> anyhow::Result<Arc<App>> {
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), unread: Default::default(), lost: Default::default(), resuming: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), climbed: Default::default(), review_fails: Default::default(), home,
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), climbed: Default::default(), review_fails: Default::default(), in_review: Default::default(), home,
     });
     Ok(app)
 }
@@ -716,7 +751,8 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations/{id}/pins", get(fleet::pins))
         .route("/api/operations/{id}/pins/{msg}", post(fleet::admiral_pin))
         .route("/api/operations/{id}/compact", post(compact))
-        .route("/api/night-watch-plan/dismiss", post(night_watch::dismiss))
+        .route("/api/night-watch-plan/close", post(night_watch::close))
+        .route("/api/night-watch-plans", get(night_watch::list))
         .route("/api/files/{id}", get(files::download))
         .route("/api/hub/{tool}", post(fleet::hub))
         .route("/ws", get(ws))
@@ -729,7 +765,7 @@ async fn serve() -> anyhow::Result<()> {
         .layer(axum::middleware::from_fn_with_state(app.clone(), guard::guard));
     let router = no_framing(router).with_state(app);
     println!("Admiralty listening on {} (local: http://{})", addr(), local_addr());
-    axum::serve(listener, router).await?;
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
 }
 
@@ -738,10 +774,11 @@ fn main() -> anyhow::Result<()> {
     let rt = || tokio::runtime::Runtime::new();
     match args.get(1).map(String::as_str) {
         Some("mcp") => { hub::run(args[2].parse()?, args[3].parse()?); Ok(()) }
-        Some("serve") => rt()?.block_on(serve()),
+        Some("serve") => { caller::mark_daemon(); rt()?.block_on(serve()) }
         Some("window") => window::open(),
         _ => {
             // Daemon on a background runtime, window on the main thread (GTK wants it).
+            caller::mark_daemon();
             std::thread::spawn(move || { if let Err(e) = rt().unwrap().block_on(serve()) { eprintln!("daemon: {e}"); } });
             std::thread::sleep(std::time::Duration::from_millis(300));
             window::open()

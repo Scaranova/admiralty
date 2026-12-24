@@ -4,3 +4,5 @@ target/
 ui/icons/classes/
 ui/portraits/
 ui/models/
+tools/token-benchmark/cases/L1-separate/
+tools/token-benchmark/cases/L2-shared/

@@ -99,7 +99,7 @@ fn tools_for(flagship: bool, ladder: bool) -> Value {
                                  "recommended": {"type": "string", "description": "what you will do without an answer, and why, judged by the purpose of the operation and his earlier orders"},
                                  "wait_minutes": {"type": "integer", "description": "how long he has to answer: 15 to 30, default 20"},
                                  "must_answer": {"type": "string", "description": "only for a dangerous decision: why nobody may take it in his place (loss that cannot be recovered, history rewrite, push or publication, secrets, money, other people or machines, something he reserved or forbade). Time lost is no danger"}}), &["question"])},
-        {"name": "request_review", "description": "Full review of your whole branch, once, when the work is finished and committed, before you report it done: four separate read-only passes, then one that tries to disprove each finding; you receive those that survive.",
+        {"name": "request_review", "description": "Full review of your whole branch, when the order asks for it or the change is large or risky: once, when the work is finished and committed, before you report it done: four separate read-only passes, then one that tries to disprove each finding; you receive those that survive.",
          "inputSchema": s(json!({"summary": {"type": "string", "description": "what the branch does, every behaviour change included"},
                                  "tests": {"type": "string", "description": "the tests you ran and their result"}}), &["summary", "tests"])},
         {"name": "checkpoint", "description": "After each meaningful step you COMMITTED in your worktree: an escort reviews just the new commits (the delta since your last checkpoint) and sends you her findings. Keep steps small.",
@@ -133,10 +133,12 @@ fn tools_for(flagship: bool, ladder: bool) -> Value {
          "inputSchema": s(json!({"tool_name": {"type": "string"}, "input": {"type": "object"}}), &["tool_name"])}
     ]);
     if let Some(v) = all.as_array_mut().filter(|_| flagship) {
-        v.push(json!({"name": "night_watch_plan", "description": "After /night-watch: write the Admiral's plan (a title and steps), or change one step (step, state).",
+        v.push(json!({"name": "night_watch_plan", "description": "After /night-watch: write the Admiral's plan (a title and steps), or change one step (step, state). plan: its number, for an earlier one. Give each step its board orders: their ships are shown on it.",
             "inputSchema": s(json!({"title": {"type": "string"}, "steps": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "operation": {"type": "string"},
-                                        "state": {"type": "string"}, "why": {"type": "string"}}, "required": ["text"]}},
-                                    "step": {"type": "integer"}, "state": {"type": "string", "enum": crate::night_watch::STATES}, "why": {"type": "string"}}), &[])}));
+                                        "state": {"type": "string"}, "why": {"type": "string"},
+                                        "orders": {"type": "array", "items": {"type": "integer"}}, "ships": {"type": "array", "items": {"type": "string"}, "description": "only for a step without orders"}}, "required": ["text"]}},
+                                    "orders": {"type": "array", "items": {"type": "integer"}}, "ships": {"type": "array", "items": {"type": "string"}},
+                                    "plan": {"type": "integer"}, "step": {"type": "integer"}, "state": {"type": "string", "enum": crate::night_watch::STATES}, "why": {"type": "string"}}), &[])}));
     }
     if let Some(v) = all.as_array_mut().filter(|_| ladder) {
         v.push(json!({"name": "escalate", "description": "You are stuck on an order of the board: the rest of it runs on a stronger model, when its effort allows. Not for a long order, nor for the findings of a step review.",

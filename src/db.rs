@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, op INTEGER, author T
   body TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, op INTEGER, title TEXT, assignee TEXT,
   status TEXT, note TEXT, author TEXT);
+CREATE TABLE IF NOT EXISTS retired_orders(id INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS pins(msg INTEGER PRIMARY KEY, op INTEGER, by TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS sessions(ship INTEGER, op INTEGER, session_id TEXT, PRIMARY KEY(ship, op));
 CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY AUTOINCREMENT, op INTEGER, ship INTEGER, what TEXT, disturbed_by TEXT,
@@ -111,6 +112,7 @@ CREATE TABLE IF NOT EXISTS session_totals(session TEXT, model TEXT, input INTEGE
 CREATE TABLE IF NOT EXISTS compactions(id INTEGER PRIMARY KEY, at INTEGER, ship INTEGER, op INTEGER, model TEXT, why TEXT,
   before INTEGER, after INTEGER, ms INTEGER, debt REAL, price REAL);
 CREATE TABLE IF NOT EXISTS night_watch_plan(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT);
+CREATE TABLE IF NOT EXISTS night_watch_plans(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT);
 ";
 
 // The fleet: real WWII Imperial Japanese Navy ships, in the roles they held.
@@ -158,6 +160,7 @@ impl Db {
                     "ALTER TABLE messages ADD COLUMN calls INTEGER",
                     "ALTER TABLE operations ADD COLUMN folder TEXT DEFAULT ''",
                     "ALTER TABLE tasks ADD COLUMN think TEXT DEFAULT ''",
+                    "ALTER TABLE tasks ADD COLUMN selfdone INTEGER DEFAULT 0",
                     "CREATE TABLE IF NOT EXISTS knowledge(id INTEGER PRIMARY KEY, repo TEXT, fact TEXT, files TEXT, sha TEXT, author TEXT, at INTEGER)",
                     "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))",
                     "CREATE TABLE IF NOT EXISTS retired(id INTEGER PRIMARY KEY)",
@@ -166,6 +169,13 @@ impl Db {
                     "CREATE INDEX IF NOT EXISTS messages_of ON messages(op, author, kind, id)"] {
             let _ = c.execute(sql, []);
         }
+        // Orders of older versions: those handed to a ship are under way.
+        if c.execute("ALTER TABLE tasks ADD COLUMN started INTEGER DEFAULT 0", []).is_ok() {
+            c.execute("UPDATE tasks SET started=1 WHERE status='open' AND assignee<>''", [])?;
+        }
+        // The single plan of older versions becomes the first of the list.
+        c.execute_batch("BEGIN; INSERT INTO night_watch_plans(body) SELECT body FROM night_watch_plan WHERE body IS NOT NULL;
+                         DELETE FROM night_watch_plan; COMMIT;")?;
         let n: i64 = c.query_row("SELECT COUNT(*) FROM ships", [], |r| r.get(0))?;
         for (name, class, role, persona, _, _) in SEED {
             c.execute("UPDATE ships SET class=?, role=?, persona=? WHERE name=?", params![class, role, persona, name])?;
@@ -232,6 +242,8 @@ impl Db {
 
     /// Forget an operation's conversation: messages, tasks and the ships' sessions.
     pub fn clear_operation(&self, op: i64) -> Result<()> {
+        // Order numbers are never given twice: a night watch plan may still link to these.
+        self.0.execute("INSERT OR IGNORE INTO retired_orders(id) SELECT id FROM tasks WHERE op=? ORDER BY id DESC LIMIT 1", [op])?;
         // "Always" grants belong to this conversation: a later operation with the same number must not inherit them.
         for t in ["messages", "tasks", "sessions", "seen", "approvals", "pins", "runs", "questions", "plans"] {
             self.0.execute(&format!("DELETE FROM {t} WHERE op=?"), [op])?;
@@ -420,21 +432,40 @@ impl Db {
 
     pub fn add_task(&self, op: i64, title: &str, summary: &str, assignee: &str, author: &str, after: &str, effort: &str, think: &str) -> Result<i64> {
         let status = if after.is_empty() { "open" } else { "waiting" };
-        self.0.execute("INSERT INTO tasks(op,title,assignee,status,note,author,after,effort,summary,think) VALUES(?,?,?,?,'',?,?,?,?,?)",
+        self.0.execute("INSERT INTO tasks(id,op,title,assignee,status,note,author,after,effort,summary,think)
+             VALUES(1+max((SELECT COALESCE(max(id),0) FROM tasks),(SELECT COALESCE(max(id),0) FROM retired_orders)),?,?,?,?,'',?,?,?,?,?)",
                        params![op, title, assignee, status, author, after, effort, summary, think])?;
         Ok(self.0.last_insert_rowid())
     }
 
     pub fn tasks(&self, op: i64) -> Result<Vec<serde_json::Value>> {
-        let mut s = self.0.prepare("SELECT id,title,assignee,status,note,author,COALESCE(after,''),COALESCE(effort,''),COALESCE(summary,''),COALESCE(think,'') FROM tasks WHERE op=? ORDER BY id")?;
+        let mut s = self.0.prepare("SELECT id,title,assignee,status,note,author,COALESCE(after,''),COALESCE(effort,''),COALESCE(summary,''),COALESCE(think,''),started,selfdone FROM tasks WHERE op=? ORDER BY id")?;
         let v = s.query_map([op], |r| Ok(serde_json::json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?,
             "assignee": r.get::<_, String>(2)?, "status": r.get::<_, String>(3)?, "note": r.get::<_, String>(4)?,
-            "author": r.get::<_, String>(5)?, "after": r.get::<_, String>(6)?, "effort": r.get::<_, String>(7)?, "summary": r.get::<_, String>(8)?, "think": r.get::<_, String>(9)?})))?.collect::<rusqlite::Result<_>>()?;
+            "author": r.get::<_, String>(5)?, "after": r.get::<_, String>(6)?, "effort": r.get::<_, String>(7)?, "summary": r.get::<_, String>(8)?, "think": r.get::<_, String>(9)?, "started": r.get::<_, i64>(10)?, "selfdone": r.get::<_, bool>(11)?})))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
 
+    /// Its ship has taken the open order up, at `at`. False: she had already, or it is not open.
+    pub fn start_task(&self, op: i64, id: i64, at: i64) -> Result<bool> {
+        Ok(self.0.execute("UPDATE tasks SET started=? WHERE id=? AND op=? AND status='open' AND started=0", params![at, id, op])? > 0)
+    }
+
+    /// The assignee of an order, whatever its operation, and whether it is under way; None: there is no such order.
+    pub fn order(&self, id: i64) -> Result<Option<(String, bool)>> {
+        let mut s = self.0.prepare("SELECT COALESCE(assignee,''), status='open' AND started>0 FROM tasks WHERE id=?")?;
+        let found = s.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.next();
+        Ok(found.transpose()?)
+    }
+
+    /// Its ship closed an order another gave, who is not yet reminded of the plan step (`value` true), or has been.
+    pub fn set_self_closed(&self, op: i64, id: i64, value: bool) -> Result<()> {
+        self.0.execute("UPDATE tasks SET selfdone=? WHERE id=? AND op=?", params![value, id, op])?;
+        Ok(())
+    }
+
     pub fn reassign_task(&self, op: i64, id: i64, assignee: &str) -> Result<usize> {
-        Ok(self.0.execute("UPDATE tasks SET assignee=? WHERE id=? AND op=? AND status<>'done'", params![assignee, id, op])?)
+        Ok(self.0.execute("UPDATE tasks SET started=0, assignee=? WHERE id=? AND op=? AND status<>'done'", params![assignee, id, op])?)
     }
 
     pub fn set_task_status(&self, op: i64, id: i64, status: &str) -> Result<()> {
@@ -470,14 +501,23 @@ impl Db {
         Ok(self.0.last_insert_rowid())
     }
 
-    /// (id, fact, files, commit, author) of a repository.
-    pub fn facts(&self, repo: &str) -> Result<Vec<(i64, String, String, String, String)>> {
-        let mut s = self.0.prepare("SELECT id,fact,files,sha,author FROM knowledge WHERE repo=? ORDER BY id")?;
-        let v = s.query_map([repo], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<rusqlite::Result<_>>()?;
+    /// (id, fact, files, commit, author, general) of a repository, with the general facts (repo '*').
+    pub fn facts(&self, repo: &str) -> Result<Vec<(i64, String, String, String, String, bool)>> {
+        let mut s = self.0.prepare("SELECT id,fact,files,sha,author,repo='*' FROM knowledge WHERE repo=? OR repo='*' ORDER BY id")?;
+        let v = s.query_map([repo], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
 
-    pub fn forget_fact(&self, id: i64) -> Result<usize> { Ok(self.0.execute("DELETE FROM knowledge WHERE id=?", [id])?) }
+    /// A ship's delete: a fact of her own repository, never a general one.
+    pub fn forget_fact(&self, id: i64, repo: &str) -> Result<usize> {
+        Ok(self.0.execute("DELETE FROM knowledge WHERE id=? AND repo=? AND repo<>'*'", params![id, repo])?)
+    }
+
+    /// The Admiral's delete, of any fact: (repo, fact, author) of what was deleted.
+    pub fn strike_fact(&self, id: i64) -> Result<Option<(String, String, String)>> {
+        Ok(self.0.query_row("DELETE FROM knowledge WHERE id=? RETURNING repo,fact,author", [id],
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?)
+    }
 
     /// The state of a paused fleet (see pause.rs); none when it is at work.
     pub fn pause(&self) -> Result<Option<String>> {
@@ -501,16 +541,24 @@ impl Db {
         Ok(())
     }
 
-    /// The plan of the Admiral's last /night-watch (see night_watch.rs), until he dismisses it.
-    pub fn night_watch_plan(&self) -> Result<Option<String>> {
-        Ok(self.0.query_row("SELECT body FROM night_watch_plan", [], |r| r.get(0)).optional()?)
+    /// The plans of the Admiral's /night-watch calls (see night_watch.rs), the oldest first: (number, body).
+    pub fn night_watch_plans(&self) -> Result<Vec<(i64, String)>> {
+        let mut q = self.0.prepare("SELECT id, body FROM night_watch_plans ORDER BY id")?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn set_night_watch_plan(&self, body: Option<&str>) -> Result<()> {
-        match body {
-            Some(b) => self.0.execute("INSERT OR REPLACE INTO night_watch_plan(id,body) VALUES(1,?)", [b])?,
-            None => self.0.execute("DELETE FROM night_watch_plan", [])?,
-        };
+    pub fn last_night_watch_plan(&self) -> Result<Option<(i64, String)>> {
+        Ok(self.0.query_row("SELECT id, body FROM night_watch_plans ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    pub fn add_night_watch_plan(&self, body: &str) -> Result<i64> {
+        self.0.execute("INSERT INTO night_watch_plans(body) VALUES(?)", [body])?;
+        Ok(self.0.last_insert_rowid())
+    }
+
+    pub fn set_night_watch_plan(&self, n: i64, body: &str) -> Result<()> {
+        self.0.execute("UPDATE night_watch_plans SET body=? WHERE id=?", params![body, n])?;
         Ok(())
     }
 
@@ -670,6 +718,40 @@ mod tests {
         // One-shots have no session: each total is its own.
         for _ in 0..2 { db.add_spending(&turn("", false, &[("haiku", 7, 0, 0.02)])).unwrap(); }
         assert_eq!(rows(&db)[4..], [t("haiku", 7, 0, 0.02, 2), t("haiku", 7, 0, 0.02, 2)]);
+    }
+
+    #[test]
+    fn an_order_is_under_way_until_done_and_starts_anew_with_another_ship() {
+        let path = std::env::temp_dir().join(format!("admiralty-started-{}.db", std::process::id()));
+        let path = path.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        let db = Db::open(path).unwrap();
+        let add = |who: &str, after: &str| db.add_task(1, "t", "", who, "Nagato", after, "", "").unwrap();
+        let (a, b, c) = (add("Mutsu", ""), add("Mutsu", "1"), add("", ""));
+        let started = |db: &Db| db.tasks(1).unwrap().iter().map(|t| t["started"].as_i64().unwrap()).collect::<Vec<_>>();
+        assert!(db.start_task(1, a, 5).unwrap() && !db.start_task(1, a, 9).unwrap(), "the first start counts");
+        assert!(!db.start_task(1, b, 5).unwrap(), "it waits for another");
+        assert_eq!(started(&db), [5, 0, 0]);
+        db.reassign_task(1, a, "Atago").unwrap();
+        assert_eq!(started(&db), [0, 0, 0]);
+        // A database of an older version: what a ship had been given is under way.
+        db.0.execute_batch("ALTER TABLE tasks DROP COLUMN started").unwrap();
+        drop(db);
+        assert_eq!(started(&Db::open(path).unwrap()), [1, 0, 0]);
+        assert_eq!(started(&Db::open(path).unwrap()), [1, 0, 0]);
+        let _ = (c, std::fs::remove_file(path));
+    }
+
+    #[test]
+    fn an_order_number_is_never_given_twice() {
+        let db = Db::open(":memory:").unwrap();
+        let add = |op: i64| db.add_task(op, "t", "", "Mutsu", "Nagato", "", "", "").unwrap();
+        assert_eq!((add(1), add(2), add(2)), (1, 2, 3));
+        db.clear_operation(2).unwrap();
+        assert_eq!(add(1), 4);
+        db.delete_operation(1).unwrap();
+        assert_eq!(add(2), 5);
+        assert!(db.order(3).unwrap().is_none());
     }
 
     #[test]

@@ -424,16 +424,20 @@ class Suite(unittest.TestCase):
             self.assertIn("the harness failed", self.records()[-1]["invalid"][0])
 
     def test_only_a_run_of_the_same_kind_is_skipped(self):
-        case, setting = fixture.cases()["1"], {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest", "tmp": "open"}
+        case, setting = fixture.cases()["1"], {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest", "tmp": "open", "output": "open"}
         build = {"commit": "abc", "sha256": "x", "switches": {}}
         item = {"case": case, "side": "after", "setting": setting, "identity": tb.identity(build)}
         run = {"case": case["name"], "side": "after", "setting": setting, "build": build, "status": "finished", "invalid": [], "passed": False}
         self.assertEqual(tb.remaining([item], [run]), [])
         self.assertEqual(len(tb.remaining([item] * 3, [run])), 2)
         for change in ({"setting": setting | {"model": "n"}}, {"setting": setting | {"effort": "f"}}, {"setting": setting | {"claude": "2.2"}},
-                       {"setting": setting | {"case": "other"}}, {"setting": {k: v for k, v in setting.items() if k != "tmp"}}, {"build": build | {"commit": "abd"}}, {"build": build | {"switches": {"ADMIRALTY_X": "1"}}},
+                       {"setting": setting | {"case": "other"}}, {"setting": {k: v for k, v in setting.items() if k != "tmp"}}, {"setting": {k: v for k, v in setting.items() if k != "output"}}, {"build": build | {"commit": "abd"}}, {"build": build | {"switches": {"ADMIRALTY_X": "1"}}},
                        {"side": "before"}, {"case": "2-bugfix"}, {"invalid": ["bad"]}, {"status": "error"}):
             self.assertEqual(len(tb.remaining([item], [run | change])), 1, change)
+        # The output folder is the ships': a plain run from before it was opened still stands.
+        closed = {k: v for k, v in setting.items() if k != "output"}
+        plain = {"side": "plain", "identity": None}
+        self.assertEqual(tb.remaining([item | plain], [run | {"side": "plain", "build": None, "setting": closed}]), [])
 
 
 class Tables(unittest.TestCase):
@@ -466,6 +470,20 @@ class Tables(unittest.TestCase):
             text = tb.tables([*runs, self.record("before", 99.0, **change)])
             self.assertIn("2.100 (2.000-2.200)", text, change)
             self.assertIn("99.000", text)
+
+    def test_a_plain_run_is_compared_whether_the_output_folder_was_open_or_not(self):
+        opened = lambda r: r | {"setting": r["setting"] | {"output": "open"}}
+        after, plain, before = self.three()[:3], self.three()[3:6], self.three()[6:]
+        text = tb.tables([*map(opened, after), *plain, *before])
+        shut, free = sorted(text.split("## claude")[1:], key=lambda part: "output folder closed" not in part.splitlines()[0])
+        self.assertIn("output folder closed", shut.splitlines()[0])
+        self.assertNotIn("output folder closed", free.splitlines()[0])
+        self.assertIn("|  | plain | before abc |", shut)
+        self.assertIn("|  | plain | after abc |", free)
+        alone = tb.tables([*map(opened, plain[:1]), *plain[1:]])
+        self.assertEqual(alone.count("## claude"), 1)
+        self.assertNotIn("output folder closed", alone)
+        self.assertIn("1.100 (1.000-1.200)", alone)
 
     def test_invalid_runs_and_probes_without_their_mechanism_stay_out(self):
         text = tb.tables([*self.three(), self.record("plain", 99.0, invalid=["bad"])])
@@ -994,7 +1012,7 @@ class Builds(unittest.TestCase):
 
 class Results(unittest.TestCase):
     """What stands as a result and what is done again (decision.md, "Runs that do not finish")."""
-    SETTING = {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest", "tmp": "open"}
+    SETTING = {"model": "m", "effort": "e", "models": tb.MODELS, "claude": "2.1", "case": "digest", "tmp": "open", "output": "open"}
 
     def made(self, status, invalid=(), **more):     # not "run": that is TestCase's own, which runs the tests
         return {"id": status, "case": "1", "side": "plain", "build": None, "setting": self.SETTING, "status": status, "reason": "",

@@ -181,7 +181,12 @@ def users_defaults() -> dict:
 def setting_of(case: dict, auto: bool, options, version: str) -> dict:
     """Runs are put together, compared or skipped as done only when all of this is the same."""
     return {"model": "free choice" if auto else options.model, "effort": "free choice" if auto else options.effort,
-            "models": MODELS, "claude": version, "case": fixture.digest(case), "user": users_defaults(), "stage": options.stage, "tmp": "open"}
+            "models": MODELS, "claude": version, "case": fixture.digest(case), "user": users_defaults(), "stage": options.stage, "tmp": "open", "output": "open"}
+
+
+def without_output(setting: dict) -> dict:
+    """For a plain session, which never uses the output folder: whether that was open to the ships makes no other run of it."""
+    return {k: v for k, v in setting.items() if k != "output"}
 
 
 def is_free(case: dict, base: str, auto: bool) -> bool:
@@ -301,6 +306,9 @@ class Job:
             target.chmod(0o755)
         # /tmp as on a normal machine: models write their scripts there, and a refusal costs a call and the script again.
         open_to_all = [str(p) for p in (self.repo, self.work / "home", self.tmp, SHARED)]
+        if build is not None:       # the operations' output folders, which a ship is told to write to; it must exist to be opened
+            (output := self.work / "data/output").mkdir(parents=True)
+            open_to_all.append(str(output))
         restore = {k: os.environ[k] for k in ("HOME", "DBUS_SESSION_BUS_ADDRESS") if k in os.environ}
         conf = {
             "claude": self.claude, "procs": str(self.results / "procs"), "collector": self.collector.url, "pin": self.pin, "models": MODELS,
@@ -517,7 +525,7 @@ def kept(r: dict) -> bool:
 def remaining(plan: list[dict], runs: list[dict]) -> list[dict]:
     """The planned runs without their result: a kept run of the same case, build and setting stands for one planned run,
     whether it passed or not. Others are done again; what they left is kept."""
-    key = lambda case, side, setting, build: json.dumps([case, side, setting, build], sort_keys=True)
+    key = lambda case, side, setting, build: json.dumps([case, side, without_output(setting) if side == "plain" else setting, build], sort_keys=True)
     done = Counter(key(r["case"], r["side"], r["setting"], identity(r["build"])) for r in runs if kept(r))
     left = []
     for item in plan:
@@ -892,16 +900,19 @@ def group_tables(group: list[dict]) -> list[str]:
 def tables(runs: list[dict]) -> str:
     valid = [r for r in runs if kept(r)]     # no other run is in any figure
     settings: dict = {}
-    for r in valid:
+    for r in sorted(valid, key=lambda r: r["side"] == "plain"):     # the ships' runs make the groups, a plain run joins each it can be compared with
         same = {k: v for k, v in r["setting"].items() if k != "case"}
-        settings.setdefault(json.dumps(same, sort_keys=True), []).append(r)
+        homes = [t for t in settings if without_output(json.loads(t)) == without_output(same)] if r["side"] == "plain" else []
+        for text in homes or [json.dumps(same, sort_keys=True)]:
+            settings.setdefault(text, []).append(r)
     out = ["Median (lowest-highest) of the valid runs that finished, passed or not. A run stopped by a time, spend or message limit counts as failed, and its cost "
            "and time at the stop are lower bounds in the medians and in `USD spent per success`. Other stops are in no figure. "
            "A change is marked when the runs of the two sides overlap, or are fewer than three.", ""]
     for text, group in sorted(settings.items()):
         s = json.loads(text)
         user = ", ".join(f"{k} {v or 'not set'}" for k, v in (s.get("user") or {}).items())
-        out += [f"## {s['model']}, effort {s['effort']}, Claude Code {s['claude']}" + (f", stage {s['stage']}" if s.get("stage") else "") + ("" if s.get("tmp") else ", /tmp closed to the runs"), "",
+        out += [f"## {s['model']}, effort {s['effort']}, Claude Code {s['claude']}" + (f", stage {s['stage']}" if s.get("stage") else "") + ("" if s.get("tmp") else ", /tmp closed to the runs")
+                + ("" if s.get("output") or all(r["side"] == "plain" for r in group) else ", output folder closed to the fleet"), "",
                 "Aliases and helpers: " + ", ".join(f"{a} = {m}" for a, m in s["models"].items()) + "." + (f" The user's own settings: {user}." if user else ""), ""]
         fleets = sorted({json.dumps(r["fleet"]) for r in group if r.get("fleet")})
         if len(fleets) > 1:

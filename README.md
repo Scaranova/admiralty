@@ -34,15 +34,16 @@ a web UI, and an optional desktop window.
   the ship that receives the last one is reminded to wrap up; at 75 you are notified. Nothing is blocked.
 - Battleships and destroyers work in their own git worktree and branch; you merge them from the UI.
 - `checkpoint`: after each committed step, an escort reviews the new diff while the author goes on.
-- `request_review`: before a ship reports her work done, her branch goes through four read-only review passes
-  (security, correctness, load, project rules), each in a fresh Claude Code process, then a fifth pass tries to
-  disprove every finding. A failed pass is reported as not covered, never as clean.
+- `request_review`: before a ship reports a large or risky change done, or when the order asks for it, her branch goes
+  through four read-only review passes (security, correctness, load, project rules), each in a fresh Claude Code
+  process, then a fifth pass tries to disprove every finding. A failed pass is reported as not covered, never as clean.
+  A small job is not reviewed this way: the ship tests it, and says in her report that no full review ran.
 - **Effort per order and per ship**: besides the model (effort light/standard/deep), an order or a message can carry
   `think` — how hard the assignee thinks (Claude Code's `--effort`: low, medium, high, xhigh, max). By default it
   follows the effort (light→low, standard→medium, deep→high). A ship tunes her own with `set_effort`; the flagship and
   the battleships tune the others', watching each ship's model and effort and the Admiral's plan usage in
   `fleet_status`. A running session switches with `/effort`, no restart. The stage card and the order board show it.
-- **Live portraits** (🎭): the stage portraits are puppets. The picture is cut into strips that move on their own: the
+- **Live portraits**: the stage portraits are puppets. The picture is cut into strips that move on their own: the
   head sways, leans toward the cursor and nods, the chest breathes. Eyelids blink over the painting, the mouth moves
   while a message arrives, and a finished order or a proven fix makes her smile and blush. A state without its own
   picture gets drawn effects (zZ, thinking dots, sparks, a sweat drop). Eyes and mouth come from an optional
@@ -52,7 +53,7 @@ a web UI, and an optional desktop window.
   plus shared effect sprites, and `import.py`, which aligns each edit on the base and keeps only what changed as a
   layer. The page then blends those layers live: blinks, gaze following the cursor, speech, smiles, worry, focus.
 - **Folders**: operations can be stored in folders that fold in the sidebar (click to unfold; drag an operation onto a
-  folder, or use its 📁 button). The flagship and the battleships manage them: move, rename, merge or dissolve folders,
+  folder, or use its folder button). The flagship and the battleships manage them: move, rename, merge or dissolve folders,
   rename, reopen, close or delete operations. A ship asked to open an operation first offers the Admiral the folder
   that fits best.
 - **Messages during a turn**: what reaches a busy ship waits for the end of her turn, then comes as one message
@@ -74,18 +75,23 @@ a web UI, and an optional desktop window.
   opens it full screen (Esc or a click beside it closes, ← → go through the channel's pictures, a click on a large
   one shows it at full size). The type is read from the file's bytes; SVG and anything else stay downloads. A ship can send up to 10
   files in one message (`paths`): pictures show as a gallery, the others as download boxes; all are copied or none.
-- **Pins**: 📌 Pins in the header opens the channel's pinned messages, newest first; a click jumps to the message (a
-  folded thread opens). Pin or unpin any message from its 📌 button. Ships pin with `pin_message` (or `send_file` with
+- **Pins**: Pins in the header opens the channel's pinned messages, newest first; a click jumps to the message (a
+  folded thread opens). Pin or unpin any message from its Pin button. Ships pin with `pin_message` (or `send_file` with
   `pin: true`) and read them back with `list_pins`, e.g. "at every big step, send a screenshot of the app and pin it".
-- **Threads** (🧵, compact mode): everything said for one of the Admiral's orders (the flagship's answer, her
+- **Threads** (compact mode): everything said for one of the Admiral's orders (the flagship's answer, her
   orders to other ships, their replies and reports) folds under the first answer. Folded, it shows the number of
   answers and who answered; a click unfolds it. Questions and permission requests stay in the main line.
-- **Order board** (📋 Orders): the operation's orders in Waiting / Open / Under way / Done columns, with their
+- **Order board** (Orders): the operation's orders in Waiting / Open / Under way / Done columns, with their
   assignee, effort and dependencies. Reassign an order from its card; drop it on Done to close it.
 - **A model per order, not per ship**: whoever posts an order gives an effort (`light` → Haiku, `standard` → Sonnet,
   `deep` → Opus, or the ship's own top model). The ship keeps her role and switches model for that order inside her
   session (`/model`), so her context stays. What other ships write to her while the order is open is worked on that model
   too, also after a compaction; your own messages, and orders without an effort, use her own. The card shows the model in use.
+- **As many ships as the job has separate parts**: the ship in command gives all of a job to one ship when its parts
+  read the same files, however long it is, and to several at once when they read different ones. She looks at it first only
+  when it names several things or a whole area. A report that gives what you asked for, with its checks and their results,
+  ends the job. What this rests on:
+  [the crew test](tools/crew-test/RESULTS.md).
 - **Shared knowledge** per repository: ships `recall` what the fleet already learned (where things are, how to build
   and test, traps) before exploring, and `remember` new facts with the files they rest on. A fact is shown as stale
   once one of those files changed. `/knowledge [query]` lists them.
@@ -95,6 +101,10 @@ a web UI, and an optional desktop window.
 
 **Permissions**
 - Ships edit files in the fleet's worktrees of the operation's repository without asking.
+- The same holds for the operation's output folder, `output/op<number>` next to the database: reports, scripts and
+  results that do not belong in the repository. Admiralty names it, a ship cannot choose another. Its shell writes are
+  asked for again while something in it leads out (a link, a hard link) or it holds more than 20,000 files; the request
+  says which. It is kept when the operation is deleted.
 - Shell commands are the ship's own decision, except those that look destructive or reach outside the work (deleting,
   killing, `git push` or history rewriting, system installs, secrets, other machines, writing elsewhere): these are
   asked for as below. `src/risk.rs` holds the lists. It reads the command's text, so it catches mistakes; it is not a
@@ -110,9 +120,15 @@ a web UI, and an optional desktop window.
   delivered, questions still waiting). Messages sent meanwhile wait for the resume.
 - Plan usage in the side panel (5-hour window and week). Click it for gauges: tokens per minute, tokens written,
   share of the 5-hour window left, and its pace ("holds until the reset" or "empty at 16:40").
-- Operations plan, beside the plan usage: it appears when you use `/night-watch`. The flagship writes the main steps and updates
-  them; each shows its operation (click to open it) and its state, with the progress of the whole. It stays until you
-  dismiss it, and the next `/night-watch` replaces it. While it holds, only a step's report or the final report calls him: the rest stays in its channel, without badge, sound or notification. A plan that ends with a blocked step stays quiet until you write.
+- Order board (**Orders** in a channel's header): waiting, open, under way (from the moment its ship takes it up until it is
+  done, also while she waits for a run or a review) and done.
+- Operations plans, at the foot of the order board: each `/night-watch` opens its own, with the channel and time of the call.
+  The ship who got it writes the main steps and updates them. A plan is drawn as a train line, one station a step: green up to
+  a step that is done, with a white check, yellow into one in progress, with the ships working on it (those of its board orders under way); click a station to open its operation. The plans of
+  the open channel come first. Plans are folded and closed one by one (a closed one can be opened again), and are kept across
+  restarts; a phone shows one at a time. While the last one holds, only a step's report or the final report calls you: the
+  rest stays in its channel, without badge, sound or notification. A plan that ends with a blocked step stays quiet until
+  you write; closing the last plan ends its watch.
 - Ships see the same plan usage, so you can tell the flagship to stay under a given share.
 - Token economy: ships load only the fleet hub MCP server; each keeps one session per operation (prompt cache);
   long histories are compacted automatically; cheap models for cheap roles. Messages between ships are not limited: they
@@ -148,7 +164,9 @@ Type your first order on the home page: an operation is created and the flagship
 
 ## Versions
 
-The program itself shows no version number: these names stand for commits.
+The program shows its version and the commit it was built from at the foot of the left sidebar and in `/status` (a `+`
+after the commit: the tree had uncommitted changes). To raise the version, change `version` in `Cargo.toml` and build.
+Before 1.2.1 the program showed none: these names stand for commits.
 
 - **1.0.0** (`c7d8764`, tag `before-1.2.0`): the chat, the fleet and its order board, reviews, permissions judged by risk.
 - **1.1.0** (`3a60295`): tokens, cost and time of every turn in the database, a stricter risk rule, fixes to permission
@@ -166,6 +184,18 @@ The program itself shows no version number: these names stand for commits.
 - **1.3.0** (included, not enabled: no benefit proven): 1.2.0 with flexible effort and models. An order of the board starts at most one model
   below the one its effort allows, and climbs to it when the ship says she is stuck or a second full review still has findings.
   In its trial of 12 runs, the feature job was finished in 0 of 3 runs with it on, against 3 of 3 with it off.
+
+- **1.2.1**:
+  - a new look for the chat and the office: night navy and brass, signal flags, line icons (colours and sizes in `ui/theme.css`);
+  - in the message box, `#` lists the operations and makes their names links, and each channel keeps its own draft, marked ✎ in the list;
+  - an operations plan for each `/night-watch`, drawn as a train line under the orders, with the ships on each step in progress: a new call no longer replaces the one before;
+  - the order board shows what is under way also between a ship's turns, and follows restarts and reconnections;
+  - full reviews in proportion: when the order asks, when the change is large or risky, or in doubt;
+  - in the office, a "Back to chat" button, and every ship always in sight: idle ones stroll about;
+  - a ship in command who only manages (she gives out all work, so your next message does not wait) and calls as many ships as
+    the job has separate parts; an output folder for each operation; a report that says when its order is still open;
+  - `/remember` and `/forget` for the shared knowledge, and ships who can no longer delete another repository's facts;
+  - the version shown.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 
@@ -192,6 +222,8 @@ Type `/` in the chat. Direct commands are answered by the daemon and wake no shi
 | `/status` | who is doing what, in every operation, and the plan usage |
 | `/orders` | the order board of this channel |
 | `/knowledge [query]` | what the ships learned about this channel's repository |
+| `/remember [--all] <fact>` | add a fact of your own for this channel's repository, `--all` for every one (yours alone) |
+| `/forget <id>` | delete any fact of the shared knowledge and show its text (yours alone) |
 | `/recall <@Ship … \| all>` | stop ships of this channel; they resume on their next order |
 | `/close [#operation … \| all]` | close operations |
 | `/pause`, `/resume` | stop the whole fleet and save where it stands; take it up again |
@@ -208,12 +240,42 @@ Standing orders are markdown files (`commands/`):
 | `/recon <question>` | a side question to a read-only Haiku process; nobody is interrupted |
 | `/council <question>` | two carriers answer separately, the flagship confronts them |
 | `/debrief` | done, decided, left open; stored as the operation's brief |
-| `/night-watch [what]` | the ships work on to the end without you: they decide themselves, wait out the usage limits, report once; the plan shows in the side panel |
+| `/night-watch [what]` | the ships work on to the end without you: they decide themselves, wait out the usage limits, report once; the plan shows under the channel's orders |
 
 Add your own in `~/.config/admiralty/commands/<name>.md` (or `ADMIRALTY_COMMANDS`); the same name replaces a
 built-in one. Header fields: `description`, `usage` (starts with `<` when an argument is required), `to` (flagship, a
 ship or a role), `opens: operation`, `hold: fleet`, `mode: recon | council`. The body may use `$ARGUMENTS` and `$CHAT`
 (the channel's last messages). `/help plan` shows a complete example.
+
+### Shared knowledge by hand
+
+`/remember` and `/forget` let you write the knowledge the ships share, for example to plant a harmless canary and see
+which ships obey it. Your facts show the author `Admiral (manual)`, and `--all` makes a general one (repository `*`)
+that `recall` and `/knowledge` return everywhere. A fact holds at most 2,000 characters. Ships save facts for their
+current repository only, and cannot delete general facts or those of another repository. A fact is data: it grants no
+permission and approves no plan. `recall` returns at most 8 facts that share a word with the ship's query, so a ship
+sees a fact only when what she looks up matches it.
+
+**What this does not protect.** Admiralty has no login. The daemon refuses these two commands when the request comes from
+a process a ship started (it reads in `/proc` who holds the other end of the connection), also a script written first
+and run later from her shell, or a git hook she wrote and the daemon's own git runs: of all that the daemon starts, only
+its window is yours. The ships' `remember` and `forget_fact` tools are checked the same way, so that a script cannot
+call them in another ship's name. A ship that sets out to get round it can:
+- start a process that is detached from hers and stripped of her mark (`env -u ADMIRALTY_CREW setsid -f …`) or with
+  another ship's mark written over it, or have one started by the system (`systemd-run`, `at`, cron). Such a process can
+  use your commands, or the two tools in another ship's name;
+- write the database file directly, author included: the file belongs to the same user. A script that does so is not
+  seen by the permission check;
+- drive a browser of yours that is already open, or act from another machine or another user's account. When the daemon
+  listens beyond loopback, a container with its own network counts as another machine.
+
+So `Admiral (manual)` tells your facts from the ships' in ordinary work; it is not proof against a hostile ship. The same
+holds for the rest of the page's API (orders in your name, permission answers) and of the ships' tools, which have no
+such check. Closing this needs a login for the page. Where there is no `/proc` (macOS), nothing is refused at all.
+
+A ship can delete a fact you saved without `--all` when it belongs to her repository: for one that must stay, such as a
+canary, use `--all`. From another program of yours the two commands are refused when it was started by a ship or by the
+daemon (for example a browser a ship opened), or when it cannot be told apart (an SSH tunnel).
 
 ## The fleet
 

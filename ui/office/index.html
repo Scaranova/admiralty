@@ -5,24 +5,26 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Admiralty — Headquarters</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="../theme.css">
 <link rel="stylesheet" href="office.css">
 <script type="importmap">
 {"imports":{"three":"/office/vendor/three.module.js","three/addons/":"/office/vendor/addons/"}}
 </script>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-find" viewBox="0 0 24 24"><path d="M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13ZM15.500 15.500 20 20"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.500 1.500h-15L6 17ZM10.500 21h3M12 5V3"/></symbol><symbol id="i-board" viewBox="0 0 24 24"><path d="M4 5h4.500v14H4zM10 5h4.500v9H10zM16 5h4v6h-4z"/></symbol><symbol id="i-light" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM12 4v16M15 7v10M18 9.500v5"/></symbol><symbol id="i-motion" viewBox="0 0 24 24"><path d="M3 9c3-3 6 3 9 0s6 3 9 0M3 15c3-3 6 3 9 0s6 3 9 0"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="M10 5 3 12l7 7M3 12h18"/></symbol></svg>
 <canvas id="scene" tabindex="0" aria-label="Isometric view of the naval headquarters"></canvas>
 <div id="hud">
   <header id="topbar">
-    <strong>⚓ Headquarters</strong>
+    <a class="btn" id="hud-leave" href="/" aria-label="Leave the office, back to the chat"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg>Back to chat</a>
+    <strong>Headquarters</strong>
     <span id="hud-usage" title="Plan usage"><span class="gauge" aria-hidden="true" hidden><i></i></span><span class="pct"></span></span>
     <nav aria-label="Headquarters">
-      <button type="button" id="hud-fleet" aria-controls="drawer" aria-expanded="false" aria-keyshortcuts="/" aria-label="Fleet: find a ship or an operation" title="Fleet ( / )">🔍<span class="t"> Fleet</span></button>
-      <button type="button" id="hud-alerts" aria-controls="drawer" aria-expanded="false" aria-keyshortcuts="n" title="Awaiting you ( n )">🔔<span id="hud-count"></span></button>
-      <button type="button" id="hud-orders" aria-controls="drawer" aria-expanded="false" aria-keyshortcuts="b" aria-label="Order board" title="Order board ( b )">📋<span class="t"> Orders</span></button>
-      <button type="button" id="hud-light"></button>
-      <button type="button" id="hud-motion"></button>
-      <a class="btn" href="/" aria-label="Chat view">💬<span class="t"> Chat view</span></a>
+      <button type="button" id="hud-fleet" aria-controls="drawer" aria-expanded="false" aria-keyshortcuts="/" aria-label="Fleet: find a ship or an operation" title="Fleet ( / )"><svg class="i" aria-hidden="true"><use href="#i-find"/></svg><span class="t">Fleet</span></button>
+      <button type="button" id="hud-alerts" aria-controls="drawer" aria-expanded="false" aria-keyshortcuts="n" title="Awaiting you ( n )"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg><span id="hud-count"></span></button>
+      <button type="button" id="hud-orders" aria-controls="drawer" aria-expanded="false" aria-keyshortcuts="b" aria-label="Order board" title="Order board ( b )"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg><span class="t">Orders</span></button>
+      <button type="button" id="hud-light"><svg class="i" aria-hidden="true"><use href="#i-light"/></svg><span></span></button>
+      <button type="button" id="hud-motion"><svg class="i" aria-hidden="true"><use href="#i-motion"/></svg><span></span></button>
     </nav>
   </header>
   <p id="hud-status" role="status"></p>

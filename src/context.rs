@@ -125,7 +125,9 @@ pub async fn for_delivery(app: &App, to: &Ship, o: &Operation, joined: bool, fro
     let (n, chars) = if joined { (MISSED_TAIL, MISSED_CHARS) } else { (NEWCOMER_TAIL, CHAT_CHARS) };
     let tail: Vec<String> = news[news.len().saturating_sub(n)..].iter().map(|m| line(m, &ships, chars)).collect();
     if let Some(m) = msgs.last() { db.set_seen(to.id, o.id, m.id)?; }
+    let named = named_operations(text, &db.operations()?, o.id);
     let mut parts = vec![];
+    if !named.is_empty() { parts.push(named); }
     if !standing.is_empty() { parts.push(standing); }
     if !tail.is_empty() {
         parts.push(format!("{}\n{}", if joined { "Said in this channel since your last message" } else { "Last messages of the channel" }, tail.join("\n")));
@@ -133,9 +135,75 @@ pub async fn for_delivery(app: &App, to: &Ship, o: &Operation, joined: bool, fro
     Ok(if parts.is_empty() { String::new() } else { block(&parts.join("\n\n")) })
 }
 
+/// The text without its code, as the page reads it: fenced blocks, then pairs of backticks on one line. A backtick left
+/// alone is text. Code leaves a NUL behind, so that a # against it stays no mention.
+fn without_code(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((i, j)) = rest.find("```").and_then(|i| rest[i + 3..].find("```").map(|j| (i, i + 3 + j + 3))) {
+        out.push_str(&rest[..i]);
+        out.push('\0');
+        rest = &rest[j..];
+    }
+    out.push_str(rest);
+    out.split('\n').map(|line| {
+        let mut parts: Vec<&str> = line.split('`').collect();
+        let mut kept = parts.remove(0).to_string();
+        while !parts.is_empty() {
+            if parts.len() > 1 && !parts[0].is_empty() { parts.remove(0); kept.push('\0'); kept.push_str(parts.remove(0)); }
+            else { kept.push('`'); kept.push_str(parts.remove(0)); }
+        }
+        kept
+    }).collect::<Vec<_>>().join("\n")
+}
+
+/// One line on the other operations a message names with #, for read_operation. A reference only: it wakes nobody there.
+/// Names are matched as the page does it (`opNames`): the longest that fits, then the open one, then the newest.
+fn named_operations(text: &str, ops: &[Operation], here: i64) -> String {
+    let text = without_code(text).to_lowercase();
+    let part = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    let mut found: Vec<&Operation> = vec![];
+    for (i, _) in text.match_indices('#') {
+        // Bold, italics and strikethrough may stand against the #.
+        let before = &text[..i];
+        if before.trim_end_matches(['*', '_', '~']).chars().next_back().is_some_and(|c| !c.is_whitespace() && c != '(') { continue; }
+        let rest = &text[i + 1..];
+        let italic = before.rsplit('\n').next().is_some_and(|line| line.match_indices('_')
+            .any(|(j, _)| line[..j].chars().next_back().is_none_or(|c| c.is_whitespace() || c == '(')));
+        let ends = |after: &str| match after.strip_prefix('_') {
+            Some(more) if italic => !more.starts_with(part),
+            _ => !after.starts_with(part),
+        };
+        let best = ops.iter().filter(|o| o.kind == "op" && !o.name.is_empty()
+                && rest.strip_prefix(&o.name.to_lowercase()).is_some_and(ends))
+            .max_by_key(|o| (o.name.len(), o.status != "done", o.id));
+        if let Some(o) = best.filter(|o| o.id != here && !found.iter().any(|f| f.id == o.id)) { found.push(o); }
+    }
+    if found.is_empty() { return String::new(); }
+    let list: Vec<String> = found.iter().take(5)
+        .map(|o| format!("#{} (id {}, {})", o.name, o.id, if o.status == "done" { "closed" } else { "open" })).collect();
+    format!("Operations named, for reference only (read_operation): {}", list.join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_tells_which_operations_it_names() {
+        let op = |id: i64, name: &str, status: &str| Operation { id, name: name.into(), kind: "op".into(), flagship: 1,
+            workdir: "/".into(), status: status.into(), folder: String::new() };
+        let ops = [op(5, "fix", "active"), op(4, "fix bug", "done"), op(3, "Été-2", "active"), op(2, "fix", "done"), op(1, "46", "active")];
+        let said = |t: &str| named_operations(t, &ops, 1);
+        assert_eq!(said("see #fix bug and #été-2."), "Operations named, for reference only (read_operation): #fix bug (id 4, closed), #Été-2 (id 3, open)");
+        assert_eq!(said("(#FIX) #fix"), "Operations named, for reference only (read_operation): #fix (id 5, open)");
+        for one in ["**#fix**", "~~#fix~~", "_#fix_", "_see #fix_.", "a ` alone, then #fix", "`a` and `b\n#fix"] {
+            assert_eq!(said(one), "Operations named, for reference only (read_operation): #fix (id 5, open)", "{one}");
+        }
+        for none in ["a**#fix", "#fix_", "`a`#fix", "# fix", "## fix", "a#fix", "#fixes", "#fix-2", "#1f4e79", "`#fix`", "```\n#fix\n```", "#46"] {
+            assert_eq!(said(none), "", "{none}"); // #46 is this very operation
+        }
+    }
 
     fn m(id: i64, author: &str, kind: &str, body: &str) -> Message {
         Message { id, op: 1, author: author.into(), kind: kind.into(), body: body.into(), at: 0, thread: 0, calls: None }
