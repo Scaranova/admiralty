@@ -3,6 +3,8 @@
 The same task given to a plain Claude Code session (`plain`), to Admiralty as it was (`before`, commit 3e5c143) and to Admiralty with the
 efficiency council's changes (`after`): tokens, API-equivalent cost, time, and whether the work is right.
 
+**Results of 24 December 2026: `results/REPORT.md`**, with the figures of every run in `results/runs.csv`.
+
     ./tb.py build                                  clean builds of the versions in builds.json, once
     ./tb.py cases                                  the cases and their limits
     ./tb.py run 2 plain                            one run of case 2 without Admiralty; spends tokens
@@ -227,8 +229,8 @@ cache, the processor.
 
 ## Limits of the benchmark
 
-- Seen on the installed CLI only against the stand-in API: compaction events, permission requests over stdio, subagents, the
-  confinement. No real run has been made yet.
+- Case 5's turns follow each other within seconds: a compaction that waits for the prompt cache to run out, and the five-minute cache
+  itself, are not tested with a real pause.
 - A prompt cache can still be warm from the run before or from other sessions on the account. The suite starts with another
   side from case to case and from run to run; it does not remove the effect. Cache writes use the lifetime each side chooses.
 - Other work on the machine or the account changes times. Run it when the fleet is quiet.
