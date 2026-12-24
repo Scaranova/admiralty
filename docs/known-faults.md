@@ -29,5 +29,5 @@ make the flagship split work, and no gain in speed or tokens showed. Not tested:
 engaged. The code stays on the branch `admiralty/op7-crew` (`a65b1df`); the figures are in
 `tools/token-benchmark/results/CREW.md` on `admiralty/op4-crew-test` (`cb5de9f`). Neither is merged.
 
-A narrower rule replaced it the same day: one ship for the whole job unless the parts share hardly any reading. It was
-tested on large orders, where the flagship did split work: [tools/crew-test/RESULTS.md](../tools/crew-test/RESULTS.md).
+Another rule replaced it the same day: one ship when the parts of a job read the same files, several at once when they read
+different ones. How it came about, and what was measured: [tools/crew-test/RESULTS.md](../tools/crew-test/RESULTS.md).

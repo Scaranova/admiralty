@@ -86,8 +86,9 @@ a web UI, and an optional desktop window.
   `deep` → Opus, or the ship's own top model). The ship keeps her role and switches model for that order inside her
   session (`/model`), so her context stays. What other ships write to her while the order is open is worked on that model
   too, also after a compaction; your own messages, and orders without an effort, use her own. The card shows the model in use.
-- **One ship for a whole job**: the ship in command looks at the size of a job, then gives all of it to one ship,
-  however long; another joins only for a part that shares hardly any reading with the rest. What this rests on:
+- **As many ships as the job has separate parts**: the ship in command looks at a job, then gives all of it to one ship
+  when its parts read the same files, however long it is, and to several at once when they read different ones. A report
+  that gives what you asked for ends the job. What this rests on:
   [the crew test](tools/crew-test/RESULTS.md).
 - **Shared knowledge** per repository: ships `recall` what the fleet already learned (where things are, how to build
   and test, traps) before exploring, and `remember` new facts with the files they rest on. A fact is shown as stale

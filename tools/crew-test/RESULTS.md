@@ -29,11 +29,22 @@ One large order, a full audit, took 1.0.0 16 min 43 s and about $8, with the fla
 
 ## The rule
 
-In the instructions of the ship in command (`IN_COMMAND` in `src/agent.rs`): look at the size of the job, then give all of
-it to one ship; another only for a part that shares hardly any reading and saves time worth her price; no carrier for long
-reading or writing; a worktree is no reason to take another ship.
+In the instructions of the ship in command (`IN_COMMAND` in `src/agent.rs`). It changed twice on 24 December 2026.
 
-## Before (`389bd1e`) and after
+**First version (`885c322`)**, measured in the table below: look at the size of the job, then give all of it to one ship;
+another only for a part that shares hardly any reading and saves time worth her price; no carrier for long reading or
+writing; a worktree is no reason to take another ship.
+
+**Now (`a14da53`, last sentence `3a3416d`)**:
+
+- One ship for all of it when its parts read the same files or follow one another.
+- As many ships at once as there are parts when these read different files and each is minutes of work.
+- Sonnet (`standard`) for work whose result can be checked, also when it is large; Haiku (`light`) for small exact jobs.
+- A report that gives what was asked ends the job: no second pass over finished work.
+
+The table below does not measure this version.
+
+## Before (`389bd1e`) and after the first version (`885c322`)
 
 | Order | | Ships, per run | They would work on | Seconds to the choice | USD to the choice |
 |---|---|---|---|---|---|
@@ -51,4 +62,4 @@ The model follows the order's effort: `deep` puts a Sonnet ship on Opus, and a c
 - Three orders, three runs each, one flagship model. The audit that raised the question was not run.
 - One ship on a job of this size may take longer than several. How long, how much it costs and how good the result is
   remains to be measured on finished work.
-- Between 885c322, which these runs measured, and the end of the branch, the instructions did not change.
+- The runs measured the first version of the rule, not the present one.

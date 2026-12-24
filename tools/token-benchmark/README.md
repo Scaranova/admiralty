@@ -46,6 +46,10 @@ by a supervisor, `p2` a message without an effort that reaches a ship in the mid
 choice: under a pin nothing can change), `p3` two step reviews in a row. Their texts name a ship and a tool, which the six cases never
 do. Each run says whether its mechanism was met; a run where it was not is left out of the medians.
 
+**Large cases** (series `large`), to judge how a flagship splits work: `L1`, four libraries that share no reading, each to review and
+document; `L2`, five documents and a fault list on one library of 2,676 lines. Seeded faults: 12 in L1 (9 needed), 6 in L2 (4 needed). The
+sources are changed copies of Python's standard library, so they are not in the repository: `python3 large_cases.py` writes them first.
+
 **Cases with orders** (`F2` to `F5`, series `flex`) compare two builds that choose the models themselves, to judge a change of that choice
 (`builds.json`: `poc` is `after` and one more switch). They are always run with the free choice on a build. The task goes to the flagship, who is told
 to hand it out as orders on the board to ships the text names; no text names a model or an effort. F2: case 3, built by Yukikaze and reviewed by
