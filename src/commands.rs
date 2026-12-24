@@ -190,7 +190,7 @@ async fn orders(app: &App, o: &Operation) -> anyhow::Result<String> {
     let tasks = app.db.lock().await.tasks(o.id)?;
     if tasks.is_empty() { return Ok("No order on the board.".into()); }
     let t = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
-    Ok(tasks.iter().map(|x| format!("- {} {}. {}{}{}{}", match x["status"].as_str() { Some("done") => "✅", Some("waiting") => "⏳", _ => "▶" },
+    Ok(tasks.iter().map(|x| format!("- {} {}. {}{}{}{}", match x["status"].as_str() { Some("done") => "✅", Some("waiting") => "⏳", _ if crate::fleet::under_way(x) => "▶", _ => "○" },
         x["id"], t(x, "title"), if t(x, "assignee").is_empty() { String::new() } else { format!(" → @{}", t(x, "assignee")) },
         if x["status"] == "waiting" { format!(" (after {})", t(x, "after")) } else { String::new() },
         if t(x, "note").is_empty() { String::new() } else { format!(" · {}", t(x, "note")) })).collect::<Vec<_>>().join("\n"))

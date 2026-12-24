@@ -46,21 +46,37 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .box2 .uh .arr{font-size:14px;line-height:1;color:var(--gold);transition:transform .2s}.box2.open .uh .arr{transform:rotate(90deg)}
 #uref,.px{order:2;background:none;border:0;color:var(--ink2);padding:0 2px;font-size:var(--f2);line-height:1.2;font-weight:400}#uref:hover,.px:hover{background:none;color:var(--ink)}
 .box2 .row{display:flex;justify-content:space-between}.box2 .row i{font-style:normal;color:var(--ink2)}
-.box2 .bar{height:4px;background:var(--line);border-radius:2px;margin:4px 0 8px;overflow:hidden}.box2 .bar b{display:block;height:100%;border-radius:2px}.plan .bar{display:flex}.plan .bar b{border-radius:0}
+.box2 .bar{height:4px;background:var(--line);border-radius:2px;margin:4px 0 8px;overflow:hidden}.box2 .bar b{display:block;height:100%;border-radius:2px}
 /* The panel unfolds and pushes the lists down. */
 #upanel,.fpanel{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}.box2.open #upanel,.box2.open .fpanel{grid-template-rows:1fr}
 #upanel>div,.fpanel>div{overflow:hidden;min-height:0;visibility:hidden;transition:visibility .3s}.box2.open #upanel>div,.box2.open .fpanel>div{visibility:visible}
-.plan .cur{color:var(--ink2);overflow-wrap:anywhere}.plan .cur b{color:var(--ink);font-weight:400}.plan.open .cur:not(.end){display:none}.plan .ttl{color:var(--ink);font-weight:600;margin-bottom:4px;overflow-wrap:anywhere}.plan .fs .tx{overflow-wrap:anywhere}
+.plan .cur{color:var(--ink2);overflow-wrap:anywhere}.plan .cur b{color:var(--ink);font-weight:400}.plan.open .cur:not(.end){display:none}.plan .ttl{color:var(--ink);font-weight:600;margin-bottom:4px;overflow-wrap:anywhere}
 .plan .uh::before{content:"";order:-1;width:14px;height:11px;border-radius:1px;background:var(--flag-p)}
 .plan .from{font-size:var(--f0);color:var(--ink2);margin-bottom:4px;overflow-wrap:anywhere}
-/* Many plans scroll among themselves: the lists below stay in reach. */
-#pboxes{max-height:50vh;overflow-y:auto}
+/* A plan as a train line: a station for each step. The stretch into a station has the colour of its step: green once
+   done, yellow while in progress. The green runs through first, then the station turns green with its white check. */
+.line{--n:1;list-style:none;margin:10px 0 2px;padding:0;display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));isolation:isolate}
+.stn{position:relative;min-width:0}
+.seg{position:absolute;top:11px;left:-50%;width:100%;height:4px;background:var(--line2);transition:background-color .8s}
+.seg::after{content:"";position:absolute;inset:0;background:var(--done);transform:scale(0,1);transform-origin:0 0}
+.seg.going{background-color:var(--going)}.seg.done::after{transform:none;transition:transform .8s ease}
+.seg.out{background:repeating-linear-gradient(90deg,var(--line2) 0 5px,#0000 5px 10px)}
+.stn:first-child .seg.in,.seg.next{display:none}
+.stn button{display:block;width:100%;margin:0;padding:0 6px 6px;background:none;border:0;border-radius:var(--r2);color:var(--ink);font:inherit;text-align:center;cursor:pointer;overflow-wrap:anywhere}
+.stn button:hover:enabled .tx{text-decoration:underline}.stn button:disabled{cursor:default;opacity:1}
+.stn .dot{position:relative;z-index:1;display:block;width:26px;height:26px;margin:0 auto 6px;border:3px solid var(--line2);border-radius:50%;background:var(--panel);color:var(--ink2);font-size:12px;font-weight:700}
+.stn .dot i{position:absolute;inset:0;display:grid;place-items:center;font-style:normal;line-height:1}.stn .dot .ck{opacity:0;color:#fff;font-size:14px}
+.stn.done .dot{background:var(--done);border-color:var(--done);transition:background-color .25s .7s,border-color .25s .7s}.stn.done .mk{opacity:0}.stn.done .ck{opacity:1;transition:opacity .25s .7s}
+.stn.going .dot{background:var(--going);border-color:var(--going);color:var(--on-gold);animation:going 2s ease-out infinite}
+.stn.blocked .dot{background:var(--panel);border-color:var(--red);color:var(--red)}.stn.out .dot{border-style:dashed}.stn.out .tx{color:var(--ink2)}
+@keyframes going{0%{box-shadow:0 0 0 0 #f0c63c88}70%,100%{box-shadow:0 0 0 9px #f0c63c00}}
+.stn .tx{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}.stn .sub{display:block;font-size:var(--f0);color:var(--ink2)}.stn .sub b{color:var(--c);font-weight:400}
+.line.vert{grid-template-columns:minmax(0,1fr)}.vert .stn button{display:grid;grid-template-columns:26px minmax(0,1fr);gap:0 10px;padding:0 0 14px;text-align:left}.vert .stn .tx{display:block}
+.vert .seg{left:11px;width:4px}.vert .seg.in{top:0;height:13px}.vert .seg.next{display:block;top:13px;height:auto;bottom:0}
+.vert .seg::after{transform:scale(1,0)}.vert .seg.done::after{transform:none}.vert .seg.next.done::after{transition-duration:.7s}.vert .seg.in.done::after{transition:transform .1s .7s}
+.vert .seg.out{background:repeating-linear-gradient(var(--line2) 0 5px,#0000 5px 10px)}
 #ptabs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:var(--f0);color:var(--ink2);margin-bottom:6px}#ptabs:empty{display:none}
 #ptabs button{padding:1px 8px;font-size:var(--f0);font-weight:400;background:var(--panel);border:1px solid var(--line);color:var(--ink)}#ptabs button.on{border-color:var(--gold);color:var(--gold)}#ptabs button.shut{border-style:dashed;color:var(--ink2)}
-.fs{display:grid;grid-template-columns:16px minmax(0,1fr);width:100%;margin:0;padding:6px 2px;background:none;border:0;border-top:1px solid var(--line);border-radius:0;color:var(--ink);font:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
-.fs:hover:enabled{background:var(--panel2)}.fs:disabled{cursor:default;opacity:1}.fs:disabled:hover{background:none}
-.fs .mk{color:var(--c)}.fs .sub{display:block;font-size:var(--f0);color:var(--ink2)}.fs .sub b{color:var(--c);font-weight:400}
-.fs.done .tx{color:var(--ink2)}
 .plate{margin-top:6px;padding:8px 6px;border-radius:var(--r2);border:1px solid #20262c;background:linear-gradient(160deg,#59636b,#3f484f 55%,#343c43);box-shadow:inset 0 1px 0 #ffffff26,inset 0 -2px 6px #0007}
 .plate svg{display:block;width:100%;height:auto}.duo{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
 .log2{margin-top:8px;font-size:var(--f0);color:var(--ink2)}.log2 b{color:var(--ink);font-weight:600}
@@ -174,7 +190,10 @@ form button{display:flex;align-items:center;gap:8px;height:40px;padding:0 16px}
 #mention .d{color:var(--ink2);font-size:var(--f1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mention .u{color:var(--ink2)}
 #mention div{padding:6px 10px;border-radius:var(--r2);cursor:pointer;display:flex;gap:8px;align-items:center}#mention div.on,#mention div:hover{background:var(--panel2)}
 /* ---- Order board: the operation's orders by state; drop one on Done to close it. */
-#board{position:absolute;inset:0;z-index:25;overflow:auto;padding:16px;display:grid;grid-template-columns:repeat(4,minmax(170px,1fr));gap:12px;align-items:start;background:var(--bg)}
+#board{position:absolute;inset:0;z-index:25;display:flex;flex-direction:column;background:var(--bg)}
+#cols{flex:1;min-height:0;overflow:auto;padding:16px;display:grid;grid-template-columns:repeat(4,minmax(170px,1fr));gap:12px;align-items:start}
+/* The plans, at the foot: many of them scroll among themselves, the orders stay in reach. */
+#plans{flex:none;max-height:55%;overflow-y:auto;padding:12px 16px 2px;border-top:1px solid var(--line);background:var(--deck)}
 .col{min-width:0;background:var(--deck);border:1px solid var(--line);border-radius:var(--r3);padding:10px;min-height:140px}
 .col h3{display:flex;margin:0 2px 8px;font-size:var(--f2);font-weight:600}.col h3 i{font-style:normal;font-weight:400;margin-left:auto;color:var(--ink2)}
 .col.over{outline:2px dashed var(--gold);outline-offset:-3px}
@@ -215,7 +234,7 @@ form button{display:flex;align-items:center;gap:8px;height:40px;padding:0 16px}
   #stage .info,#stage .card>div:not([class]){display:none}#stage .card .st{max-width:140px;font-size:var(--f0);text-align:left}
   #log{padding:10px 12px}
   .acts,.thr,.notice{margin-left:0}
-  #board{grid-template-columns:1fr;padding:12px}
+  #cols{grid-template-columns:minmax(0,1fr);padding:12px}#plans{padding:10px 12px 0}
   form{margin:0 8px 8px}#typing{padding:2px 14px 0}form button .t{display:none}form button{width:44px;padding:0;justify-content:center}
   #mention{left:8px;bottom:70px;max-width:calc(100% - 16px)}
   textarea,input{font-size:16px}  /* below 16px, phones zoom on focus */
@@ -237,7 +256,6 @@ body.embed header{min-height:0;padding:4px 8px}body.embed #tools{width:100%}
       <div class="plate"><svg id="g-rate"></svg><div class="duo"><svg id="g-out"></svg><svg id="g-fuel"></svg></div></div>
       <div class="log2" id="ulog"></div>
     </div></div></div>
-  <div id="plans" hidden><div id="ptabs"></div><div id="pboxes"></div></div>
   <a class="item" href="office/"><svg class="i" aria-hidden="true"><use href="#i-office"/></svg>Isometric office</a>
   <div class="item" id="newop" role="button" tabindex="0"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New operation</div>
   <h2>Operations</h2><div id="ops"></div>
@@ -246,11 +264,11 @@ body.embed header{min-height:0;padding:4px 8px}body.embed #tools{width:100%}
   <p id="ver" hidden></p>
 </aside>
 <main>
-  <header><button class="ghost" id="menu" title="Operations" aria-label="Operations"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button><span id="title">Naval base — awaiting orders</span><span id="tools" hidden><button class="ghost" id="pinbtn" title="Pinned messages of this channel"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span class="t">Pins</span><span class="n"></span></button><button class="ghost" id="livebtn" title="Live portraits: the ships move, blink, look at the cursor and talk"><svg class="i" aria-hidden="true"><use href="#i-live"/></svg><span class="t">Live</span></button><button class="ghost" id="thrbtn" title="Compact mode: the answers to an order fold under it"><svg class="i" aria-hidden="true"><use href="#i-threads"/></svg><span class="t">Threads</span></button><button class="ghost" id="boardbtn" title="The orders of this operation, by state"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg><span class="t">Orders</span></button><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays"><svg class="i" aria-hidden="true"><use href="#i-compact"/></svg><span class="t">Compact</span></button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context"><svg class="i" aria-hidden="true"><use href="#i-clear"/></svg><span class="t">Clear</span></button><button class="ghost" id="del" title="Delete this channel"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg><span class="t">Delete</span></button></span></header>
+  <header><button class="ghost" id="menu" title="Operations" aria-label="Operations"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button><span id="title">Naval base — awaiting orders</span><span id="tools" hidden><button class="ghost" id="pinbtn" title="Pinned messages of this channel"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span class="t">Pins</span><span class="n"></span></button><button class="ghost" id="livebtn" title="Live portraits: the ships move, blink, look at the cursor and talk"><svg class="i" aria-hidden="true"><use href="#i-live"/></svg><span class="t">Live</span></button><button class="ghost" id="thrbtn" title="Compact mode: the answers to an order fold under it"><svg class="i" aria-hidden="true"><use href="#i-threads"/></svg><span class="t">Threads</span></button><button class="ghost" id="boardbtn" title="The orders of this channel, by state, and the operations plan"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg><span class="t">Orders</span></button><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays"><svg class="i" aria-hidden="true"><use href="#i-compact"/></svg><span class="t">Compact</span></button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context"><svg class="i" aria-hidden="true"><use href="#i-clear"/></svg><span class="t">Clear</span></button><button class="ghost" id="del" title="Delete this channel"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg><span class="t">Delete</span></button></span></header>
   <div id="paused" hidden><span></span><button>Resume</button></div>
   <div id="onlybar" hidden><span></span><button class="ghost" type="button"></button></div>
   <div id="wdbar">Home port <input id="wd"></div>
-  <div id="pane"><div id="pins" hidden></div><button id="tobottom" hidden title="Back to the latest messages">↓ <span class="lbl">Latest</span><span class="n"></span></button><div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div><div id="stage"></div><div id="board" hidden></div></div>
+  <div id="pane"><div id="pins" hidden></div><button id="tobottom" hidden title="Back to the latest messages">↓ <span class="lbl">Latest</span><span class="n"></span></button><div id="log"><div class="sys">Admiral, give your first order: the operation will be created and the flagship will take command.</div></div><div id="stage"></div><div id="board" hidden><div id="cols"></div><div id="plans" hidden><div id="ptabs"></div><div id="pboxes"></div></div></div></div>
   <div id="typing"></div><div id="mention"></div><form id="f"><textarea id="t" placeholder="Orders to the fleet… (@Name for a specific ship, / for commands)"></textarea><button aria-label="Send"><span class="t">Send</span><svg class="i" aria-hidden="true"><use href="#i-send"/></svg></button></form>
 </main>
 <script src="rig.js"></script>
@@ -337,7 +355,7 @@ async function load(){const d=await api('/api/snapshot'),before=S.ops
   S.service=d.service||{};S.thinks={};(d.thinks||[]).forEach(x=>S.thinks[`${x.ship}:${x.op}`]=x.think);S.models={};(d.models||[]).forEach(x=>S.models[`${x.ship}:${x.op}`]=x.model);S.briefs=d.briefs||{};d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
   if(!$('wd').value)$('wd').value=d.home;S.shells={};(d.shells||[]).forEach(x=>S.shells[`${x.ship}:${x.op}`]=x.shells)
   const k=d.tokens||{};S.tok=k.recent||[];S.total=k.totals||{};S.plan=k.plan||[]
-  paused(d.paused);usage(d.usage);$('ver').textContent=d.version||'';$('ver').hidden=!d.version;S.ready=true;S.plans=d.night_watch_plans;finPlan();gauges();side();stage()
+  paused(d.paused);usage(d.usage);$('ver').textContent=d.version||'';$('ver').hidden=!d.version;S.ready=true;S.plans=d.night_watch_plans;finPlan();gauges();side();stage();board(true)
   if(EMBED&&S.cur&&!op())gone()}  // deleted elsewhere: no composer whose sends would fail
 function paused(at){$('paused').hidden=!at;if(at)$('paused').firstChild.textContent=`Fleet paused since ${new Date(at).toLocaleString([],{dateStyle:'short',timeStyle:'short'})}. Your messages wait until you resume.`}
 function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)return
@@ -347,7 +365,7 @@ function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)retur
   $('ubars').innerHTML=row('five_hour','5-hour window')+row('seven_day','Week')
   $('uat').textContent=new Date(u.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}
 // ---- The operations plans, one for each /night-watch: what its ship set herself. All their text comes from ships.
-const FIN={waiting:['○','var(--ink2)'],'in progress':['▶','var(--warn)'],done:['✓','var(--ok)'],blocked:['■','var(--red)'],'left out':['–','var(--ink2)']}
+const FIN={waiting:['wait','○','var(--ink2)'],'in progress':['going','▶','var(--going)'],done:['done','✓','var(--ok)'],blocked:['blocked','!','var(--red)'],'left out':['out','–','var(--ink2)']}
 const FINISHED=s=>s.state==='done'||s.state==='left out'
 const ALL_FINISHED=p=>p.steps.length>0&&p.steps.every(FINISHED)
 // Which are folded stays in this browser; a phone shows one at a time.
@@ -357,22 +375,25 @@ function planBox(p,newest){const v=p.steps,n=v.filter(s=>s.state==='done').lengt
   const now=v.find(s=>s.state==='blocked')||v.find(s=>s.state==='in progress')||v.find(s=>!FINISHED(s)),open=!!(FOLDS[p.n]??(p.n===newest?1:0))
   const from=S.ops.find(o=>o.id===p.op),where=from?.kind==='dm'?'direct line':from?ANCHOR+esc(from.name):p.name?esc(p.name)+' (deleted)':''
   const when=new Date(p.at).toLocaleString([], {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
-  const steps=v.map((s,i)=>{const[mark,c]=FIN[s.state]||FIN.waiting,o=S.ops.find(o=>o.id===s.op)
+  const fin=s=>FIN[s.state]||FIN.waiting,vert=$('board').clientWidth-64<v.length*120
+  const steps=v.map((s,i)=>{const[cls,mark,c]=fin(s),o=S.ops.find(o=>o.id===s.op),next=v[i+1]
     const at=!o?`${esc(s.name)} (deleted)`:o.kind==='dm'?'direct line':ANCHOR+esc(o.name)
-    return `<button type="button" class="fs ${s.state==='done'?'done':''}" style="--c:${c}" ${o?`data-to="${o.id}" title="Open ${o.kind==='dm'?'the direct line':'#'+esc(o.name)}"`:'disabled'}><span class="mk" aria-hidden="true">${mark}</span><span><span class="tx">${i+1}. ${esc(s.text)}</span><span class="sub">${at} · <b>${esc(s.state)}${s.why?': '+esc(s.why):''}</b></span></span></button>`}).join('')
-  return `<div class="box2 plan ${open?'open':''}" data-key="${p.n}" data-n="${p.n}"><div class="uh" role="button" tabindex="0" aria-expanded="${open}" title="Show or hide the steps"><span class="arr">▸</span>Plan ${p.n}<button type="button" class="px" title="Close this plan" aria-label="Close plan ${p.n}">✕</button><span>${all?'✓ finished':v.length?`${n} of ${v.length}`:''}</span></div>`
+    return `<li class="stn ${cls}" style="--c:${c}"><i class="seg in ${cls}"></i>${next?`<i class="seg next ${fin(next)[0]}"></i>`:''}<button type="button" ${o?`data-to="${o.id}"`:'disabled'} title="${esc(s.text)}"><span class="dot" aria-hidden="true"><i class="mk">${mark==='✓'?'':mark}</i><i class="ck">✓</i></span><span><span class="tx">${i+1}. ${esc(s.text)}</span><span class="sub">${at} · <b>${esc(s.state)}${s.why?': '+esc(s.why):''}</b></span></span></button></li>`}).join('')
+  return `<div class="box2 plan ${open?'open':''}" data-key="${p.n}" data-n="${p.n}"><div class="uh" role="button" tabindex="0" aria-expanded="${open}" title="Show or hide the steps"><span class="arr">▸</span>Plan ${p.n}<button type="button" class="px" title="Close this plan" aria-label="Close plan ${p.n}">✕</button><span>${all?'✓ finished':v.length?said:''}</span></div>`
     +`<div class="from">${where}${where?' · ':''}${when}</div>`+(p.title?`<div class="ttl">${esc(p.title)}</div>`:'')
-    +(v.length?`<div class="bar" role="progressbar" aria-label="Plan progress" aria-valuemin="0" aria-valuemax="${v.length}" aria-valuenow="${n}" aria-valuetext="${said}" title="${said}"><b style="width:${100*n/v.length}%;background:var(--ok)"></b><b style="width:${100*going/v.length}%;background:var(--gold)"></b></div>`:'')
     +(all?`<div class="cur end"><b>✓ All steps are ${out?`finished, ${out} left out`:'done'}.</b></div>`:!v.length?`<div class="cur end">${esc(ship(p.ship)?.name||'The flagship')} has not written the plan yet.</div>`
       :`<div class="cur">${esc(now.state)}: <b>${esc(now.text)}</b></div>`)
-    +`<div class="fpanel"><div>${steps}</div></div></div>`}
-function finPlan(){const list=[...S.plans||[]].reverse();$('plans').hidden=!list.length
+    +`<div class="fpanel"><div><ol class="line${vert?' vert':''}" style="--n:${v.length||1}" aria-label="${said}">${steps}</ol></div></div></div>`}
+// The plans of the open channel come first, then the others, the newest first.
+const HERE=p=>p.op===S.cur||p.steps.some(s=>s.op===S.cur)
+function finPlan(){const all=[...S.plans||[]].reverse(),list=[...all.filter(HERE),...all.filter(p=>!HERE(p))];$('plans').hidden=!list.length
   const shown=list.filter(p=>!p.closed),newest=shown[0]?.n,sel=shown.find(p=>p.n===S.psel)?.n??newest
   const chip=(p,cls)=>`<button type="button" class="${cls}" data-key="${p.n}" data-n="${p.n}" title="${esc(p.title||p.name||'')}">${p.closed?'↺ ':''}Plan ${p.n}</button>`
   const tabs=PHONE.matches?(list.length>1||!shown.length?list.map(p=>chip(p,p.closed?'shut':p.n===sel?'on':'')):[]):list.filter(p=>p.closed).map(p=>chip(p,'shut'))
   draw($('ptabs'),(tabs.length&&!PHONE.matches?'<span data-key="h">Closed:</span>':'')+tabs.join(''))
   draw($('pboxes'),shown.filter(p=>!PHONE.matches||p.n===sel).map(p=>planBox(p,newest)).join(''))}
 PHONE.addEventListener('change',finPlan)
+new ResizeObserver(finPlan).observe($('board'))  // across or down, by the room there is
 // ---- Gauges: engine-room dials of the 1940s, brass on grey paint.
 // Each dial holds one moving value; needle and figure are both drawn from it, so that they always agree.
 // A travel lasts as long as the refresh interval, plus a hair so that a late timer leaves no pause.
@@ -563,18 +584,29 @@ const head=t=>{const x=shortHex((t.summary||'').trim()||t.title.trim().split(/\n
 const digest=(x,h)=>{let t=shortHex(String(x||'').replace(/\s+/g,' ').trim());if(h&&t.startsWith(h))t=t.slice(h.length).replace(/^[\s:.,;—-]+/,'')
   const m=t.match(/^(.+?[.!?])(\s+.+?[.!?])?(\s|$)/);t=m?(m[1]+(m[2]||'')):t;return t.length>200?t.slice(0,199).trimEnd()+'…':t}
 const COLS=[['waiting','Waiting'],['open','Open'],['under','Under way'],['done','Done']]
-async function board(fetchIt){if(!S.board||!S.cur)return;if(fetchIt)S.tasks=await api(`/api/operations/${S.cur}/tasks`)
-  const col=t=>t.status==='open'&&['thinking','working'].includes(stOf(S.ships.find(x=>x.name===t.assignee)?.id,S.cur).state)?'under':t.status
-  const sel=t=>`<select data-re="${t.id}" title="Reassign">${S.ships.map(x=>`<option${x.name===t.assignee?' selected':''}>${esc(x.name)}</option>`).join('')}</select>`
+// Under way is what the daemon noted when the order reached its ship, not whether she is in a turn right now: she may wait
+// for a run or a review. An answer that a later one or another channel has overtaken is dropped.
+let asks=0
+const hand=t=>S.ships.find(x=>x.name.toLowerCase()===String(t.assignee||'').replace(/^@/,'').toLowerCase())
+async function board(fetchIt){if(!S.board||!S.cur)return
+  if(fetchIt){const cur=S.cur,n=++asks,got=await api(`/api/operations/${cur}/tasks`).catch(()=>null)
+    if(!got||n!==asks||cur!==S.cur)return
+    S.tasks=got;S.tasksOf=cur}
+  if(S.tasksOf!==S.cur)S.tasks=[]
+  const col=t=>t.status==='open'&&t.started?'under':t.status
+  const sel=t=>`<select data-re="${t.id}" title="Reassign">${hand(t)?'':'<option value="">—</option>'}${S.ships.map(x=>`<option${x===hand(t)?' selected':''}>${esc(x.name)}</option>`).join('')}</select>`
   // Folded: one line. Unfolded: a few lines, still a digest; the whole text stays in the tooltip.
-  const card=t=>{const a=S.ships.find(x=>x.name===t.assignee),on=S.unfold?.has(t.id),d=t.status==='done'
+  const card=t=>{const a=hand(t),on=S.unfold?.has(t.id),d=t.status==='done'
     return `<div class="tk${d?' done':''}${on?' on':''}" data-id="${t.id}" ${d?'':`draggable="true" data-tk="${t.id}"`} style="--c:${esc(a?.color||'#58a6ff')}" title="${esc(t.title)}">
-    <div class="l1"><span class="n">#${t.id}</span><b class="hd">${esc(head(t))}</b><span class="who">${esc(t.assignee||'—')}</span></div>
+    <div class="l1"><span class="n">#${t.id}</span><b class="hd">${esc(head(t))}</b><span class="who">${esc(a?.name||t.assignee||'—')}</span></div>
     ${on?`${digest(t.title,head(t))?`<div class="dg">${esc(digest(t.title,head(t)))}</div>`:''}${t.note?`<div class="note">↳ ${esc(digest(t.note,''))}</div>`:''}
     <div class="m">${d?'':sel(t)}${t.effort?`<span class="ef" title="Rated for ${EFFORT[t.effort]}">${esc(t.effort)}</span>`:''}${t.think?`<span class="ef" title="Effort: how hard she thinks">effort ${esc(t.think)}</span>`:''}${t.after?`<span title="Starts after these orders">after ${esc(t.after)}</span>`:''}<span>by ${esc(t.author)}</span></div>`:''}</div>`}
   const by=Object.fromEntries(COLS.map(([k])=>[k,[]]));(S.tasks||[]).forEach(t=>(by[col(t)]||by.open).push(t))
-  draw($('board'),COLS.map(([k,l])=>`<div class="col" data-col="${k}" data-key="${k}"><h3>${l}<i>${by[k].length}</i></h3>${(k==='done'?by[k].slice().reverse():by[k]).map(card).join('')||'<div class="n" style="font-size:12px;color:var(--ink2)">—</div>'}</div>`).join(''))
-  $('board').querySelectorAll('[data-re]').forEach(x=>x.onchange=()=>api(`/api/operations/${S.cur}/tasks/${x.dataset.re}`,{assignee:x.value}).catch(()=>board(true)))
+  draw($('cols'),COLS.map(([k,l])=>`<div class="col" data-col="${k}" data-key="${k}"><h3>${l}<i>${by[k].length}</i></h3>${(k==='done'?by[k].slice().reverse():by[k]).map(card).join('')||'<div class="n" style="font-size:12px;color:var(--ink2)">—</div>'}</div>`).join(''))
+  // A choice that was refused, or overtaken by another ship's, does not stay in the list.
+  const lead=id=>{const t=(S.tasks||[]).find(t=>t.id===+id);return t&&hand(t)?.name||''}
+  $('board').querySelectorAll('[data-re]').forEach(x=>{if(document.activeElement!==x)x.value=lead(x.dataset.re)
+    x.onchange=()=>{const to=x.value;x.blur();if(to)api(`/api/operations/${S.cur}/tasks/${x.dataset.re}`,{assignee:to}).catch(()=>board(true))}})
   $('board').querySelectorAll('.tk').forEach(x=>x.onclick=e=>{if(e.target.closest('select'))return;const id=+x.dataset.id,u=S.unfold??=new Set();u.has(id)?u.delete(id):u.add(id);board()})
   $('board').querySelectorAll('[data-tk]').forEach(x=>x.ondragstart=e=>e.dataTransfer.setData('text/plain',x.dataset.tk))
   const done=$('board').querySelector('[data-col="done"]')
@@ -592,7 +624,7 @@ function notify(m){if(EMBED||!document.hidden||!callsMe(m))return
   navigator.vibrate?.(200);if(!('Notification'in window)||Notification.permission!=='granted')return
   const who=ship(m.author)?.name||'Admiralty',text=m.kind==='question'?'has a question for you':m.kind==='permission'?'asks for a permission':m.body.slice(0,140)
   new Notification(`${who}`,{body:text,tag:`admiralty-${m.op}`})}
-function refresh(){stage();side();board();$('boardbtn').hidden=op()?.kind!=='op';if(!S.cur&&S.board){S.board=false;$('board').hidden=true}$('tools').hidden=!S.cur;$('wdbar').hidden=!!S.cur||!!S.pendingDm}
+function refresh(){stage();side();board();finPlan();$('boardbtn').hidden=!S.cur;if(!S.cur&&S.board){S.board=false;$('board').hidden=true}$('tools').hidden=!S.cur;$('wdbar').hidden=!!S.cur||!!S.pendingDm}
 // Tool activity folds into one collapsed line per ship between two messages.
 const actSummary=(g,last)=>{const n=g.querySelectorAll('.act').length
   return `⚙ ${esc(ship(g.dataset.ship)?.name||'')} · ${n} action${n>1?'s':''} · ${esc(last)}`}
@@ -770,7 +802,7 @@ document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if
   const b=e.target.closest('[data-perm],[data-answer]');if(!b)return
   if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1',always:b.dataset.always==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
-async function open(id){if(EMBED&&id!==S.cur)EMBED.only=!!ship(EMBED.ship)&&id===EMBED.op&&S.ops.find(o=>o.id===id)?.kind==='op';S.cur=id;S.pins=[];S.pinned=new Set();pinUI();document.body.classList.remove('nav');if(S.board)board(true);S.pendingDm=null;switchBox();S.unread.delete(id);delete S.pings[id];saveUnread();const o=op();$('title').innerHTML=o.kind==='dm'?'Direct line — '+esc(ship(o.flagship).name):ANCHOR+esc(o.name);tell()
+async function open(id){if(EMBED&&id!==S.cur)EMBED.only=!!ship(EMBED.ship)&&id===EMBED.op&&S.ops.find(o=>o.id===id)?.kind==='op';if(id!==S.cur)S.psel=null;S.cur=id;S.pins=[];S.pinned=new Set();pinUI();document.body.classList.remove('nav');if(S.board)board(true);S.pendingDm=null;switchBox();S.unread.delete(id);delete S.pings[id];saveUnread();const o=op();$('title').innerHTML=o.kind==='dm'?'Direct line — '+esc(ship(o.flagship).name):ANCHOR+esc(o.name);tell()
   S.msgs=await api(`/api/operations/${id}/messages`);relog();address();loadPins(true);refresh();$('log').scrollTop=1e9}
 // Lines that act as buttons answer Enter and space, unless they do so by themselves.
 document.addEventListener('keydown',e=>{if(!e.defaultPrevented&&(e.key==='Enter'||e.key===' ')&&e.target.matches?.('[role=button]')){e.preventDefault();e.target.click()}})

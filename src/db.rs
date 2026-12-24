@@ -167,6 +167,10 @@ impl Db {
                     "CREATE INDEX IF NOT EXISTS messages_of ON messages(op, author, kind, id)"] {
             let _ = c.execute(sql, []);
         }
+        // Orders of older versions: those handed to a ship are under way.
+        if c.execute("ALTER TABLE tasks ADD COLUMN started INTEGER DEFAULT 0", []).is_ok() {
+            c.execute("UPDATE tasks SET started=1 WHERE status='open' AND assignee<>''", [])?;
+        }
         // The single plan of older versions becomes the first of the list.
         c.execute_batch("BEGIN; INSERT INTO night_watch_plans(body) SELECT body FROM night_watch_plan WHERE body IS NOT NULL;
                          DELETE FROM night_watch_plan; COMMIT;")?;
@@ -430,15 +434,20 @@ impl Db {
     }
 
     pub fn tasks(&self, op: i64) -> Result<Vec<serde_json::Value>> {
-        let mut s = self.0.prepare("SELECT id,title,assignee,status,note,author,COALESCE(after,''),COALESCE(effort,''),COALESCE(summary,''),COALESCE(think,'') FROM tasks WHERE op=? ORDER BY id")?;
+        let mut s = self.0.prepare("SELECT id,title,assignee,status,note,author,COALESCE(after,''),COALESCE(effort,''),COALESCE(summary,''),COALESCE(think,''),started FROM tasks WHERE op=? ORDER BY id")?;
         let v = s.query_map([op], |r| Ok(serde_json::json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?,
             "assignee": r.get::<_, String>(2)?, "status": r.get::<_, String>(3)?, "note": r.get::<_, String>(4)?,
-            "author": r.get::<_, String>(5)?, "after": r.get::<_, String>(6)?, "effort": r.get::<_, String>(7)?, "summary": r.get::<_, String>(8)?, "think": r.get::<_, String>(9)?})))?.collect::<rusqlite::Result<_>>()?;
+            "author": r.get::<_, String>(5)?, "after": r.get::<_, String>(6)?, "effort": r.get::<_, String>(7)?, "summary": r.get::<_, String>(8)?, "think": r.get::<_, String>(9)?, "started": r.get::<_, i64>(10)?})))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
 
+    /// Its ship has taken the open order up, at `at`. False: she had already, or it is not open.
+    pub fn start_task(&self, op: i64, id: i64, at: i64) -> Result<bool> {
+        Ok(self.0.execute("UPDATE tasks SET started=? WHERE id=? AND op=? AND status='open' AND started=0", params![at, id, op])? > 0)
+    }
+
     pub fn reassign_task(&self, op: i64, id: i64, assignee: &str) -> Result<usize> {
-        Ok(self.0.execute("UPDATE tasks SET assignee=? WHERE id=? AND op=? AND status<>'done'", params![assignee, id, op])?)
+        Ok(self.0.execute("UPDATE tasks SET started=0, assignee=? WHERE id=? AND op=? AND status<>'done'", params![assignee, id, op])?)
     }
 
     pub fn set_task_status(&self, op: i64, id: i64, status: &str) -> Result<()> {
@@ -691,6 +700,28 @@ mod tests {
         // One-shots have no session: each total is its own.
         for _ in 0..2 { db.add_spending(&turn("", false, &[("haiku", 7, 0, 0.02)])).unwrap(); }
         assert_eq!(rows(&db)[4..], [t("haiku", 7, 0, 0.02, 2), t("haiku", 7, 0, 0.02, 2)]);
+    }
+
+    #[test]
+    fn an_order_is_under_way_until_done_and_starts_anew_with_another_ship() {
+        let path = std::env::temp_dir().join(format!("admiralty-started-{}.db", std::process::id()));
+        let path = path.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        let db = Db::open(path).unwrap();
+        let add = |who: &str, after: &str| db.add_task(1, "t", "", who, "Nagato", after, "", "").unwrap();
+        let (a, b, c) = (add("Mutsu", ""), add("Mutsu", "1"), add("", ""));
+        let started = |db: &Db| db.tasks(1).unwrap().iter().map(|t| t["started"].as_i64().unwrap()).collect::<Vec<_>>();
+        assert!(db.start_task(1, a, 5).unwrap() && !db.start_task(1, a, 9).unwrap(), "the first start counts");
+        assert!(!db.start_task(1, b, 5).unwrap(), "it waits for another");
+        assert_eq!(started(&db), [5, 0, 0]);
+        db.reassign_task(1, a, "Atago").unwrap();
+        assert_eq!(started(&db), [0, 0, 0]);
+        // A database of an older version: what a ship had been given is under way.
+        db.0.execute_batch("ALTER TABLE tasks DROP COLUMN started").unwrap();
+        drop(db);
+        assert_eq!(started(&Db::open(path).unwrap()), [1, 0, 0]);
+        assert_eq!(started(&Db::open(path).unwrap()), [1, 0, 0]);
+        let _ = (c, std::fs::remove_file(path));
     }
 
     #[test]

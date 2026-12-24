@@ -457,6 +457,8 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     }
     app.turn.lock().unwrap().insert((ship.id, op), Default::default());
     app.state(ship.id, op, "thinking", "");
+    // An order is under way from the turn that hands it to her until it is done, whatever she waits for in between.
+    crate::fleet::started(&app, op, &crate::fleet::handed_over(text, &open)).await;
     Ok(())
 }
 

@@ -274,6 +274,30 @@ def a_report_with_the_order_still_open_says_so(f):
     assert "still open" not in f.got("Nagato")[-1], f.got("Nagato")[-1]
 
 
+def an_order_is_under_way_until_it_is_done(f):
+    """From the turn that hands it over, also once her turn is over and after a restart; one that waits is not."""
+    n = f.sql("SELECT max(id) FROM tasks")[0][0] or 0
+    busy, queued, later = n + 1, n + 2, n + 3
+    state = lambda: {t["id"]: (t["status"], t["started"] > 0) for t in f.api(f"operations/{f.op}/tasks") if t["id"] > n}
+    f.tell("Nagato", "post_tasks", {"tasks": [
+        {"title": "first\nDO: " + json.dumps([["sleep", 4], ["say", "I wait for a run."]]), "assignee": "Mutsu"},
+        {"title": "second", "assignee": "Mutsu"}, {"title": "third", "assignee": "Atago", "after": [busy]}]}, idle=False)
+    f.until(lambda: state().get(busy) == ("open", True) and later in state())
+    assert state()[queued] == ("open", False), "she has not read it yet"
+    f.until(lambda: state()[queued] == ("open", True))
+    f.idle()
+    want = {busy: ("open", True), queued: ("open", True), later: ("waiting", False)}
+    assert state() == want, state()
+    f.stop()
+    f.start()
+    assert state() == want, state()
+    f.tell("Nagato", "reassign_task", {"id": queued, "assignee": "Atago"})
+    assert "is now yours" in f.got("Atago")[-1] and state()[queued] == ("open", True), state()
+    f.tell("Mutsu", "complete_task", {"id": busy})
+    f.idle()
+    assert state()[busy][0] == "done" and state()[later] == ("open", True), state()
+
+
 def an_open_order_is_told_when_nothing_goes_on(f):
     """@Mutsu waits for @Atago, whom she asked: her order goes on. Once she has the answer and does not close it, its author
     hears that others wait for it, though that turn was not hers; and again when the Admiral spoke last."""
@@ -1572,7 +1596,7 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (a_grant_with_a_note_leaves_the_daemon_answering, {}), (a_grant_with_a_note_leaves_the_daemon_answering, ON),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_report_with_the_order_still_open_says_so, {}), (an_open_order_is_told_when_nothing_goes_on, {}), (an_old_question_does_not_hide_an_open_order, {}), (nobody_is_told_to_close_an_order_in_review, {"FAKE_OFFICER_S": "2"}), (the_output_folder_needs_no_permission, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_report_with_the_order_still_open_says_so, {}), (an_order_is_under_way_until_it_is_done, {}), (an_open_order_is_told_when_nothing_goes_on, {}), (an_old_question_does_not_hide_an_open_order, {}), (nobody_is_told_to_close_an_order_in_review, {"FAKE_OFFICER_S": "2"}), (the_output_folder_needs_no_permission, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 LADDER = {"ADMIRALTY_LADDER": "1"}
 FAULTS = {"FAKE_OFFICER_SAYS": "1. high start:1 broken"}

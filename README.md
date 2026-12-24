@@ -118,9 +118,12 @@ a web UI, and an optional desktop window.
   delivered, questions still waiting). Messages sent meanwhile wait for the resume.
 - Plan usage in the side panel (5-hour window and week). Click it for gauges: tokens per minute, tokens written,
   share of the 5-hour window left, and its pace ("holds until the reset" or "empty at 16:40").
-- Operations plans, beside the plan usage: each `/night-watch` opens its own, with the channel and time of the call. The
-  ship who got it writes the main steps and updates them; each shows its operation (click to open it) and its state, with the
-  progress of the whole. Plans are folded and closed one by one (a closed one can be opened again), and are kept across
+- Order board (**Orders** in a channel's header): waiting, open, under way (from the moment its ship takes it up until it is
+  done, also while she waits for a run or a review) and done.
+- Operations plans, at the foot of the order board: each `/night-watch` opens its own, with the channel and time of the call.
+  The ship who got it writes the main steps and updates them. A plan is drawn as a train line, one station a step: green up to
+  a step that is done, with a white check, yellow into one in progress; click a station to open its operation. The plans of
+  the open channel come first. Plans are folded and closed one by one (a closed one can be opened again), and are kept across
   restarts; a phone shows one at a time. While the last one holds, only a step's report or the final report calls you: the
   rest stays in its channel, without badge, sound or notification. A plan that ends with a blocked step stays quiet until
   you write; closing the last plan ends its watch.
@@ -183,7 +186,8 @@ Before 1.2.1 the program showed none: these names stand for commits.
 - **1.2.1**:
   - a new look for the chat and the office: night navy and brass, signal flags, line icons (colours and sizes in `ui/theme.css`);
   - in the message box, `#` lists the operations and makes their names links, and each channel keeps its own draft, marked ✎ in the list;
-  - an operations plan window for each `/night-watch`: a new call no longer replaces the plan before it;
+  - an operations plan for each `/night-watch`, drawn as a train line under the orders: a new call no longer replaces the one before;
+  - the order board shows what is under way also between a ship's turns, and follows restarts and reconnections;
   - in the office, a "Back to chat" button, and every ship always in sight: idle ones stroll about;
   - a ship in command who only manages (she gives out all work, so your next message does not wait) and calls as many ships as
     the job has separate parts; an output folder for each operation; a report that says when its order is still open;
@@ -233,7 +237,7 @@ Standing orders are markdown files (`commands/`):
 | `/recon <question>` | a side question to a read-only Haiku process; nobody is interrupted |
 | `/council <question>` | two carriers answer separately, the flagship confronts them |
 | `/debrief` | done, decided, left open; stored as the operation's brief |
-| `/night-watch [what]` | the ships work on to the end without you: they decide themselves, wait out the usage limits, report once; the plan shows in the side panel |
+| `/night-watch [what]` | the ships work on to the end without you: they decide themselves, wait out the usage limits, report once; the plan shows under the channel's orders |
 
 Add your own in `~/.config/admiralty/commands/<name>.md` (or `ADMIRALTY_COMMANDS`); the same name replaces a
 built-in one. Header fields: `description`, `usage` (starts with `<` when an argument is required), `to` (flagship, a
