@@ -324,6 +324,9 @@ A desktop hotkey can open the window, e.g. on Hyprland: `bind = SUPER, A, exec, 
 - `/pause` stops every process carrying the `ADMIRALTY_CREW` mark, that is everything a ship started, including a
   long-lived server or `tmux` she may have launched.
 - Sent files are copies kept beside the database until the operation is cleared or deleted.
+- `send_file` refuses secrets (by name, and private keys by content), hidden files, Admiralty's own data, and whatever
+  lies outside the operation's folder, the fleet's worktrees, the output folder and `/tmp`, links followed. It does not
+  look inside archives.
 
 ## How it works
 

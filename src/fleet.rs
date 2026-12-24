@@ -616,7 +616,7 @@ fn leads_out(dir: &str) -> Option<String> {
 
 /// A file tool at work in the fleet's worktrees or an operation's output folder (`dir`): reading, and editing for a ship who accepts edits. Links are
 /// followed. What git or Claude Code would run or obey (.git, .claude, .mcp.json…) is still asked for.
-fn file_in(mode: &str, tool: &str, input: &Value, dir: &str) -> bool {
+pub fn file_in(mode: &str, tool: &str, input: &Value, dir: &str) -> bool {
     let edits = ["Edit", "Write", "NotebookEdit"].contains(&tool);
     if tool != "Read" && !(edits && mode == "acceptEdits") { return false; }
     let path = std::path::Path::new(s(input, if tool == "NotebookEdit" { "notebook_path" } else { "file_path" }));
