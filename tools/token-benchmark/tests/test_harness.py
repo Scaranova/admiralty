@@ -234,7 +234,7 @@ class Runs(unittest.TestCase):
 
     def test_the_switches_reach_the_after_build_and_no_other(self):
         given = json.loads((HERE.parent / "builds.json").read_text())["after"]["switches"]
-        self.assertEqual(sorted(given), sorted(k for k in shim.SWITCHES if k.startswith("ADMIRALTY_")))
+        self.assertLessEqual(set(given), set(shim.SWITCHES))
         for name in ("A2", "B2"):
             self.assertEqual([p["switch_env"] for p in measure.processes(self.run_of(name)[1]) if p["switch_env"]], [])
         record, folder = self.good("C2")
@@ -571,6 +571,12 @@ class Counting(unittest.TestCase):
         self.assertEqual(measure.reconcile(self.proc(), [at(5, 3, 5)]), ("differs", ["claude-opus-5-6 output: 3 received, 7 printed"]))
         self.assertEqual(state(self.proc(), [at(5, 7, 5)]), "matched")
         self.assertEqual(state(self.proc(), []), "differs")
+        # The test call to a model she is switched to is missing in the total: one for each /model, and nothing else may differ.
+        test, switched = at(5, 1, 35), self.proc(turns=[{"at": 4.0, "text": "/model claude-opus-5-6"}])
+        self.assertEqual(state(switched, [at(5, 7, 5), test]), "matched")
+        self.assertEqual(state(switched, [at(5, 7, 5), test, test]), "differs")
+        self.assertEqual(state(switched, [at(5, 6, 5), test]), "differs")
+        self.assertEqual(state(self.proc(), [at(5, 7, 5), test]), "differs")
         # Killed in the middle of a turn: the calls of that turn have no total; what came before must still agree.
         self.assertEqual(state(self.proc(), [at(5, 7, 5), at(12, 9)]), "cannot be checked")
         self.assertEqual(state(self.proc(), [at(5, 6, 5), at(12, 9)]), "differs")

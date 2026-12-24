@@ -28,7 +28,8 @@ import confine
 SWITCH = re.compile(r"^/(model|effort) \S+$")
 # What the daemon under test was given: noted for each process, to show which build had which switches.
 SWITCHES = ("ADMIRALTY_NAMED_NO_START", "ADMIRALTY_SHORT_TOOLS", "ADMIRALTY_ONE_CALL_VERDICT", "ADMIRALTY_COMPACT_ON_ORDER_END",
-            "ADMIRALTY_CACHE_5M", "CLAUDE_CODE_PROMPT_CACHE_TTL")
+            "ADMIRALTY_CACHE_5M", "ADMIRALTY_CACHE_BY_ROLE", "ADMIRALTY_COMPACT_BY_DEBT", "ADMIRALTY_COMPACT_AT_EXPIRY",
+            "ADMIRALTY_LADDER", "ADMIRALTY_SMALL_OUTPUT", "CLAUDE_CODE_PROMPT_CACHE_TTL")
 
 
 def kind_of(args: list[str], env) -> str:
