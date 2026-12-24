@@ -1,8 +1,15 @@
 # Which crew the flagship chooses for a large order
 
-24 December 2026. The real flagship on Opus, every other ship a stand-in that takes her orders and does nothing
-(`run.py`, orders in `orders.json`). A run ends once the crew is chosen, so this measures the choice, **not** the finished
-work, its quality or its total cost. Three runs per order and version.
+24 December 2026. Two kinds of measurement:
+
+- **The choice** (`run.py`, orders in `orders.json`): the real flagship on Opus, every other ship a stand-in that takes her
+  orders and does nothing. A run ends once the crew is chosen, so it says nothing of the finished work, its quality or its
+  total cost. Three runs per order and version.
+- **Finished work** (`tools/token-benchmark`): whole jobs with real ships and checks. One run per case and version.
+
+In short: in the runs made, the flagship no longer split jobs that share their reading (not measured on the present version).
+But the small benchmark cases have become **dearer and slower than on
+1.2.0**, in all five that were run.
 
 ## Why
 
@@ -47,16 +54,18 @@ she looks first only when the order names several things or a whole area, to see
 checks and their results is not gone through again. Why: in the small benchmark cases her own part was 39 % of the cost, much
 of it reading what the ship read as well.
 
-**Now**: full reviews in proportion. `request_review` runs when the order asks for it, when the change is large or risky
-(security, permissions, data or migrations, concurrency, a public interface, many files), and in doubt. A small job whose
-result the ship's tests check has none, and her report says so. **This loosens a rule**: until now a ship in her own worktree
-was to ask for a full review of everything she finished. Why: up to 1.2.0 the flagship did small jobs herself, without a
-review. Since all work goes to a ship, the Sonnet ships of the benchmark asked for one after each change of code, ten lines
-long or three hundred, and it cost more than all the rest of the run.
+**Now (`3f38b2e`, `6cd6813`)**: full reviews in proportion. `request_review` runs when the order asks for it, when the change
+is large or risky (security, permissions, data or migrations, concurrency, a public interface, many files), and in doubt;
+also when the order said no but the change proves large or risky. A small job whose result the ship's tests check has none,
+and her report says so. **This loosens a rule**: until now a ship in her own worktree was to ask for a full review of
+everything she finished. Why: up to 1.2.0 the flagship did small jobs herself, without a review. Since all work goes to a
+ship, the Sonnet ships of the benchmark asked for one after each change of code, ten lines long or three hundred, and it cost
+about as much as all the rest of the run, or more. The same version moves the review processes from the one-hour to the
+ships' five-minute cache, which is cheaper to write.
 
-The table below measures the first version only.
+## The choice, before (`389bd1e`) and after the first version (`885c322`)
 
-## Before (`389bd1e`) and after the first version (`885c322`)
+Later versions were not measured this way.
 
 | Order | | Ships, per run | They would work on | Seconds to the choice | USD to the choice |
 |---|---|---|---|---|---|
@@ -69,9 +78,90 @@ The table below measures the first version only.
 
 The model follows the order's effort: `deep` puts a Sonnet ship on Opus, and a carrier on Fable.
 
+## Finished work: the six benchmark cases
+
+USD at list prices. New figures are **one run each**, those of 1.1.0, 1.2.0 and plain Claude Code medians of stored runs.
+The two tables have different models: compare within a table only.
+
+**Free model choice** (Opus flagship, the ships on the model of their order), against 1.2.0 (`cc538ac`) with the same free choice,
+median of 3:
+
+| Case | 1.2.0 | `fbaccb2`, full review of every change | `6cd6813`, reviews in proportion and on the five-minute cache |
+|---|---|---|---|
+| 1 question | $0.127, 14 s | $0.281, 65.6 s, passed | not run |
+| 2 bug fix | $0.136, 15 s | over $0.574, stopped | **$0.242, 179.8 s, passed** |
+| 3 feature | $0.317, 57 s | over $0.904, stopped | **$0.769, 117.9 s, passed** |
+| 4 review | $0.218, 28 s | $0.316, 74.4 s, passed, 8 of 9 bugs | not run |
+| 5 conversation, 12 turns | $0.872, 166 s | over $2.771, stopped in turn 6 (364 s for 5 turns) | not run: **unfinished** |
+| 6 eight formats | $0.971, 243 s | not run | not run |
+
+- "Stopped" is a spending limit of ours, set too low. The figure is a minimum, and the quality of that work is unknown.
+- The full reviews on `fbaccb2` cost $0.358 of case 2, $0.601 of case 3 and $1.382 of case 5 (three of them).
+- Case 2 on `6cd6813`: no full review, as the order said. About 120 s of its time is one command of the ship that waited for
+  input (a stray `cat`); the rest took about 58 s.
+- Case 3 on `6cd6813`: the flagship ordered the full review, because the job touches stored data and money. It found nothing
+  and cost $0.407; the work itself cost $0.361. **No gain from the new review rule here**: at the five-minute price the review
+  on `fbaccb2` would have cost $0.41 as well, so its lower cost is the cache's. With the review the job is dearer than on
+  1.2.0; without it, the difference ($0.361 to $0.317) is too small to tell from one run.
+- What is left of the gap is most likely the price of giving the work out: two ships each load their instructions and tools, an order and
+  two reports are written, and the ship reads the repository. The flagship's own part was $0.078 (case 2) and $0.110 (case 3).
+  1.2.0's flagship did these jobs herself. That she gives out all work is the Admiral's rule: she stays free for his next message.
+
+**Everybody on Opus, medium effort**, version `625a5b4` (before the third version of the rule); no full review ran:
+
+| Case | 1.1.0 | 1.2.0 | plain Claude Code | `625a5b4` |
+|---|---|---|---|---|
+| 1 question | $0.142 | $0.130, 12 s | $0.254 | $0.310, 44.7 s |
+| 2 bug fix | $0.136 | $0.134, 15 s | $0.236 | $0.245, 28.2 s |
+| 3 feature | $0.333 | $0.381, 67 s | $0.568 | $0.545, 81.2 s |
+| 4 review | $0.221 | $0.221, 29 s | $0.400 | $0.520, 73.2 s, 9 of 9 bugs |
+| sum of 1 to 4 | $0.83 | $0.87 | $1.46 | $1.62 |
+| 5 conversation, 12 turns | $1.073 | $0.891 | $1.259 | about $2.18 for 8 turns, then cut |
+| 6 eight formats | $1.033 | $1.014, 258 s | $1.328 | not run |
+
+Cases 1 to 4 passed. The flagship's part was 39 % of the cost, the reason for the third version.
+
+## Finished work: two large jobs
+
+`L1`: four libraries that share no reading. `L2`: five documents and a fault list on one library.
+
+| Job | Version | Models | Result | USD | Time | Ships, with the flagship |
+|---|---|---|---|---|---|---|
+| L1 | `de6817b` | free choice | passed, 11 of 12 faults | 2.181 | 220.2 s | 5 |
+| L2 | `de6817b` | free choice | stopped by our limit, **unfinished** | over 2.54 | 896 s | 2 |
+| L2 | `625a5b4` | free choice | passed, 6 of 6 faults | 0.837 | 256.1 s | 2 |
+| L2 | plain Claude Code | Opus, medium | passed, 6 of 6 faults | 1.50 | not valid | |
+
+- In these runs she split the job that shares no reading, and did not split the one that does. Neither was run on the
+  present version.
+- L1 is from before the sentence that ends a job with its report, and from one run. The fault it missed: `_count_to_size` in
+  `libs/plist/plistlib.py`, a `<` turned into `<=` at 256.
+- The first L2 run went over finished work again and again; that sentence was added because of it.
+- The L2 gap to plain Claude Code ($0.837 to $1.50) is not the crew's merit alone. Most of the work ran on Sonnet ($0.696)
+  instead of Opus, at half the price. Plain Claude Code also writes the dearer one-hour cache: at the five-minute price its run
+  would cost $1.24. A call cut by a connection error adds about $0.08.
+- The time of the plain L2 run (535 s) is not valid: 13 connection errors between 16:42 and 16:46.
+- **Not measured**: L1 on plain Claude Code, L1 and L2 on 1.2.0. Whether 1.2.0 would have been dearer on them is not known.
+
+## Smaller models for checkable work
+
+1.2.0 (`cc538ac`), everybody pinned to one model, medium effort. The flagship worked alone, except in Haiku's
+second run of case 6:
+
+| Case | Opus, median | Sonnet, each run | Haiku, each run |
+|---|---|---|---|
+| 3 feature | $0.381, 67 s | $0.271, $0.214, $0.139 (203, 184, 37 s), all passed | $0.017, $0.018 (74, 83 s), both passed |
+| 4 review | $0.221, 29 s | $0.105, $0.108, $0.110 (23 to 26 s), all passed; 8, 8, 9 of 9 bugs | $0.006, $0.009 (25, 42 s), both passed; 9, 7 of 9 bugs |
+| 6 eight formats | $1.014, 258 s | $0.378, $0.387, $0.426 (148 to 161 s), all passed | $0.117, 345 s, **failed** (JSON Lines); a second run, given to other ships and reviewed, stopped by hand at $0.672 |
+
+Hence the rule: Sonnet for work whose result can be checked, Haiku for small exact jobs only. Sonnet was slower than Opus in two
+of three runs of case 3.
+
 ## Limits
 
-- Three orders, three runs each, one flagship model. The audit that raised the question was not run.
-- One ship on a job of this size may take longer than several. How long, how much it costs and how good the result is
-  remains to be measured on finished work.
-- The runs measured the first version of the rule, not the present one.
+- The choice: three orders, three runs each, one flagship model, and the first version of the rule. The audit that raised the
+  question was not run again.
+- Finished work: one run each, so a difference of a few cents or seconds says nothing. No case was run on every version.
+- The present version was measured on cases 2 and 3 only. Cases 1 and 4 to 6, L1 and L2 were not run on it.
+- Case 5, the long conversation, was never finished on any new version. It is the case closest to daily use, and at the point
+  where it was stopped it had cost over three times all twelve turns of 1.2.0.
