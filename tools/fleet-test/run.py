@@ -1240,7 +1240,7 @@ def a_cleared_operation_forgets_its_climbs(f):
     f.api(f"operations/{f.op}/clear", {})
     f.idle()
     join(f, "Mutsu")
-    assert post(f, "Mutsu") == n  # the number is given again
+    assert post(f, "Mutsu") == n + 1  # an order number is never given again
     said(f, "a finding")
     args = f.entries("Mutsu", "args")
     assert len(args) == 2 and args[1][args[1].index("--model") + 1] == "sonnet" and models(f, "Mutsu") == ["sonnet", "opus"], f.got("Mutsu")
