@@ -180,6 +180,7 @@ The five were measured together: no gain is proven for any single one. No run ha
 `ADMIRALTY_COMPACT_AT_EXPIRY` first.
 Every switch is described in [docs/efficiency-switches.md](docs/efficiency-switches.md).
 Cost and time per case, with the limits of the measurement: [the benchmark report](tools/token-benchmark/results/REPORT.md).
+Open faults, and what was tried and dropped: [docs/known-faults.md](docs/known-faults.md).
 
 ## Commands
 
