@@ -509,7 +509,7 @@ impl Db {
     pub fn night_watch_plans(&self) -> Result<Vec<(i64, String)>> {
         let mut q = self.0.prepare("SELECT id, body FROM night_watch_plans ORDER BY id")?;
         let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        rows.collect()
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn last_night_watch_plan(&self) -> Result<Option<(i64, String)>> {
