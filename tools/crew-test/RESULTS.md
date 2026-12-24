@@ -107,6 +107,55 @@ median of 3:
   two reports are written, and the ship reads the repository. The flagship's own part was $0.078 (case 2) and $0.110 (case 3).
   1.2.0's flagship did these jobs herself. That she gives out all work is the Admiral's rule: she stays free for his next message.
 
+**The ship in command does very small jobs herself** (`ff36049`, free model choice, the five cost switches, 24 December 2026).
+Cases 2 and 3 run three times each, case 5 once; all seven passed. Median (lowest to highest):
+
+| Case | 1.2.0, median of 3 | 1.2.1 rule (`6cd6813`), one run | `ff36049` |
+|---|---|---|---|
+| 2 bug fix | $0.136, 15 s | $0.242, 180 s | **$0.203** (0.192 to 0.279), **40 s** (39 to 45), 3 runs |
+| 3 feature | $0.317, 57 s | $0.769, 118 s | **$0.879** (0.336 to 0.961), **134 s** (64 to 280), 3 runs |
+| 5 conversation, 12 turns | $0.872, 166 s | not run | **$1.316, 239 s**, 1 run |
+
+| Run | USD | Time | Who did the job | Full review |
+|---|---|---|---|---|
+| `1224-224027`, case 2 | 0.279 | 45 s | Yukikaze | none; a checkpoint review, $0.073 |
+| `1224-224708`, case 2 | 0.192 | 39 s | Yukikaze | none |
+| `1224-225007`, case 2 | 0.203 | 40 s | Yukikaze | none |
+| `1224-224216`, case 3 | 0.961 | 280 s | Yukikaze | yes, $0.459 |
+| `1224-224851`, case 3 | 0.336 | 64 s | Yukikaze | none |
+| `1224-225059`, case 3 | 0.879 | 134 s | Musashi | yes, $0.513 |
+
+- **The new rule does not help here.** The flagship gave out the job in all six runs of cases 2 and 3, so these runs do not
+  measure it. She used it once in the seven runs: turn 12 of case 5.
+- Neither case is back to 1.2.0. Case 2 costs half as much again and takes 2.6 times as long. The differences from the 1.2.1
+  figures cannot be laid to the rule: it was not used, and those are one run each.
+- Times that include a stray command: about 120 s of the 1.2.1 bug fix, and about 123 s of the first case 3 run here (in both,
+  a `cat` waiting for input).
+- Case 3 depends on whether the flagship orders the full review: $0.336 without it, $0.88 and $0.96 with it.
+- In two of the three case 2 runs the order was still open on the board at the end.
+
+**Case 5, turn by turn** (one run). Cost and time are far below the unfinished `fbaccb2` run ($2.771 by turn 6) and above
+1.2.0 ($0.872, median of 3). No review ran. The flagship did 6 turns alone, 5 of them questions.
+
+| Turn | | Done by | Flagship USD | Ship USD | Seconds |
+|---|---|---|---|---|---|
+| 1 | walk through an order's life | flagship | 0.171 | | 20.1 |
+| 2 | untested behaviours | flagship | 0.070 | | 16.9 |
+| 3 | order notes | Yukikaze | 0.092 | 0.064 | 23.7 |
+| 4 | `order list` | Yukikaze | 0.079 | 0.067 | 32.6 |
+| 5 | how search ranks | flagship | 0.067 | | 10.5 |
+| 6 | exact SKU first | Yukikaze | 0.083 | 0.040 | 24.6 |
+| 7 | largest corrections | flagship | 0.038 | | 6.4 |
+| 8 | `report movements` | Yukikaze | 0.084 | 0.053 | 25.0 |
+| 9 | partial shipping, design | flagship | 0.049 | | 16.5 |
+| 10 | ship several ids | Yukikaze | 0.110 | 0.059 | 28.6 |
+| 11 | `--tag` on low stock | Yukikaze | 0.079 | 0.040 | 18.1 |
+| 12 | CHANGELOG.md | **flagship, a very small job** | 0.072 | | 16.1 |
+| all | | | 0.993 | 0.322 | 239.1 |
+
+(Plus $0.002 for naming.) In turns 1 and 5 a command of the flagship was put to the Admiral; the test answered yes at once,
+so the times hold no waiting for a person.
+
 **Everybody on Opus, medium effort**, version `625a5b4` (before the third version of the rule); no full review ran:
 
 | Case | 1.1.0 | 1.2.0 | plain Claude Code | `625a5b4` |
