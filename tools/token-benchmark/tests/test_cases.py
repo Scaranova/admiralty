@@ -143,6 +143,10 @@ class Cases(unittest.TestCase):
     def test_its_own_tests_pass_before_the_job(self):
         for key in CASES:
             repo, start = self.repo(key)
+            removed = CASES[key]["dir"] / "seed/remove.json"
+            if removed.exists() and "tests" in json.loads(removed.read_text()):
+                self.assertFalse((repo / "tests").exists(), key)     # a case whose repository has none, on purpose
+                continue
             self.assertTrue(checklib.own_tests(checklib.Run(CASES[key]["dir"], repo, start, []))[1], key)
 
     def test_a_review_that_misses_a_bug_loses_exactly_that_one(self):
