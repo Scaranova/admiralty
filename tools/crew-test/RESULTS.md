@@ -29,20 +29,24 @@ One large order, a full audit, took 1.0.0 16 min 43 s and about $8, with the fla
 
 ## The rule
 
-In the instructions of the ship in command (`IN_COMMAND` in `src/agent.rs`). It changed twice on 24 December 2026.
+In the instructions of the ship in command (`IN_COMMAND` in `src/agent.rs`). It changed three times on 24 December 2026.
 
 **First version (`885c322`)**, measured in the table below: look at the size of the job, then give all of it to one ship;
 another only for a part that shares hardly any reading and saves time worth her price; no carrier for long reading or
 writing; a worktree is no reason to take another ship.
 
-**Now (`a14da53`, last sentence `3a3416d`)**:
+**Second version (`a14da53`, its last point `3a3416d`)**:
 
 - One ship for all of it when its parts read the same files or follow one another.
 - As many ships at once as there are parts when these read different files and each is minutes of work.
 - Sonnet (`standard`) for work whose result can be checked, also when it is large; Haiku (`light`) for small exact jobs.
 - A report that gives what was asked ends the job: no second pass over finished work.
 
-The table below does not measure this version.
+**Now**: the same, and the ship in command reads less. A job for one ship goes out at once; she looks first only when she may
+split it, and does not go through the files or the diff again when the report says its checks were made. Why: in the small
+benchmark cases her own part was 39 % of the cost, much of it reading what the ship read as well.
+
+The table below measures the first version only.
 
 ## Before (`389bd1e`) and after the first version (`885c322`)
 
