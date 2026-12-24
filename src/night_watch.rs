@@ -210,6 +210,7 @@ pub async fn tool(app: &App, me: &Ship, op: i64, b: &Value) -> anyhow::Result<Va
         Some(n) => plans.iter().position(|p| p.n == n),
         None => plans.iter().rposition(|p| p.ship == me.id && p.op == op).or_else(|| plans.iter().rposition(|p| p.ship == me.id)),
     };
+    let newest = plans.iter().rev().find(|p| p.ship == me.id).map(|p| p.n);
     let Some(mut plan) = found.map(|i| plans.swap_remove(i)) else {
         return refused(match b["plan"].as_i64() { Some(n) => format!("there is no plan {n}"), None => "only the ship the Admiral gave a /night-watch to writes its plan".into() })
     };
@@ -250,7 +251,12 @@ pub async fn tool(app: &App, me: &Ship, op: i64, b: &Value) -> anyhow::Result<Va
     if plan.steps.iter().any(|s| !calls_for(&s.state)) { plan.final_sent = false; }
     save(&db, &plan)?;
     tell(app, &db);
-    Ok(json!({"ok": true, "plan": plan.n, "done": format!("{} of {}", plan.steps.iter().filter(|s| s.state == "done").count(), plan.steps.len())}))
+    let mut said = json!({"ok": true, "plan": plan.n, "done": format!("{} of {}", plan.steps.iter().filter(|s| s.state == "done").count(), plan.steps.len())});
+    // Without a number an old plan of this operation may have been taken while her watch of today was called elsewhere.
+    if let Some(n) = newest.filter(|n| b["plan"].is_null() && *n != plan.n) {
+        said["note"] = format!("this changed plan {} \"{}\", not your newest, plan {n}: give `plan` if you meant that one", plan.n, plan.title).into();
+    }
+    Ok(said)
 }
 
 /// The Admiral closes the window of plan `n`, or opens it again. Closing the last one ends its watch.
@@ -343,6 +349,11 @@ mod tests {
         let p = plans(&app).await;
         assert_eq!(p.iter().map(|p| (p.name.as_str(), p.steps[0].text.as_str(), p.steps[0].state.as_str())).collect::<Vec<_>>(),
                    [("a", "one", "done"), ("a", "two", "waiting"), ("c", "three", "waiting")]);
+        // Without a number an earlier plan is named as such; her newest, or one asked for by number, is not.
+        let older = tool(&app, &me, a, &json!({"step": 1, "state": "waiting"})).await.unwrap();
+        assert!(older["note"].as_str().unwrap().contains(&format!("your newest, plan {third}")), "{older}");
+        assert!(tool(&app, &me, b, &json!({"step": 1, "state": "waiting"})).await.unwrap()["note"].is_null());
+        assert!(tool(&app, &me, a, &json!({"plan": second, "step": 1, "state": "waiting"})).await.unwrap()["note"].is_null());
         // Called from an operation with no plan of hers: her latest.
         assert_eq!(tool(&app, &me, b + 100, &json!({"step": 1, "state": "in progress"})).await.unwrap()["plan"], third);
         for bad in [json!({"plan": 99, "step": 1, "state": "done"})] {
