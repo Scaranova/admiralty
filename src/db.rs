@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, op INTEGER, author T
   body TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, op INTEGER, title TEXT, assignee TEXT,
   status TEXT, note TEXT, author TEXT);
+CREATE TABLE IF NOT EXISTS retired_orders(id INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS pins(msg INTEGER PRIMARY KEY, op INTEGER, by TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS sessions(ship INTEGER, op INTEGER, session_id TEXT, PRIMARY KEY(ship, op));
 CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY AUTOINCREMENT, op INTEGER, ship INTEGER, what TEXT, disturbed_by TEXT,
@@ -241,6 +242,8 @@ impl Db {
 
     /// Forget an operation's conversation: messages, tasks and the ships' sessions.
     pub fn clear_operation(&self, op: i64) -> Result<()> {
+        // Order numbers are never given twice: a night watch plan may still link to these.
+        self.0.execute("INSERT OR IGNORE INTO retired_orders(id) SELECT id FROM tasks WHERE op=? ORDER BY id DESC LIMIT 1", [op])?;
         // "Always" grants belong to this conversation: a later operation with the same number must not inherit them.
         for t in ["messages", "tasks", "sessions", "seen", "approvals", "pins", "runs", "questions", "plans"] {
             self.0.execute(&format!("DELETE FROM {t} WHERE op=?"), [op])?;
@@ -429,7 +432,8 @@ impl Db {
 
     pub fn add_task(&self, op: i64, title: &str, summary: &str, assignee: &str, author: &str, after: &str, effort: &str, think: &str) -> Result<i64> {
         let status = if after.is_empty() { "open" } else { "waiting" };
-        self.0.execute("INSERT INTO tasks(op,title,assignee,status,note,author,after,effort,summary,think) VALUES(?,?,?,?,'',?,?,?,?,?)",
+        self.0.execute("INSERT INTO tasks(id,op,title,assignee,status,note,author,after,effort,summary,think)
+             VALUES(1+max((SELECT COALESCE(max(id),0) FROM tasks),(SELECT COALESCE(max(id),0) FROM retired_orders)),?,?,?,?,'',?,?,?,?,?)",
                        params![op, title, assignee, status, author, after, effort, summary, think])?;
         Ok(self.0.last_insert_rowid())
     }
@@ -736,6 +740,18 @@ mod tests {
         assert_eq!(started(&Db::open(path).unwrap()), [1, 0, 0]);
         assert_eq!(started(&Db::open(path).unwrap()), [1, 0, 0]);
         let _ = (c, std::fs::remove_file(path));
+    }
+
+    #[test]
+    fn an_order_number_is_never_given_twice() {
+        let db = Db::open(":memory:").unwrap();
+        let add = |op: i64| db.add_task(op, "t", "", "Mutsu", "Nagato", "", "", "").unwrap();
+        assert_eq!((add(1), add(2), add(2)), (1, 2, 3));
+        db.clear_operation(2).unwrap();
+        assert_eq!(add(1), 4);
+        db.delete_operation(1).unwrap();
+        assert_eq!(add(2), 5);
+        assert!(db.order(3).unwrap().is_none());
     }
 
     #[test]

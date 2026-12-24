@@ -357,7 +357,7 @@ async function load(){const d=await api('/api/snapshot'),before=S.ops
   S.service=d.service||{};S.thinks={};(d.thinks||[]).forEach(x=>S.thinks[`${x.ship}:${x.op}`]=x.think);S.models={};(d.models||[]).forEach(x=>S.models[`${x.ship}:${x.op}`]=x.model);S.briefs=d.briefs||{};d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
   if(!$('wd').value)$('wd').value=d.home;S.shells={};(d.shells||[]).forEach(x=>S.shells[`${x.ship}:${x.op}`]=x.shells)
   const k=d.tokens||{};S.tok=k.recent||[];S.total=k.totals||{};S.plan=k.plan||[]
-  paused(d.paused);usage(d.usage);$('ver').textContent=d.version||'';$('ver').hidden=!d.version;S.ready=true;S.plans=d.night_watch_plans;finPlan();gauges();side();stage();board(true)
+  paused(d.paused);usage(d.usage);$('ver').textContent=d.version||'';$('ver').hidden=!d.version;S.ready=true;plansAsked++;S.plans=d.night_watch_plans;finPlan();gauges();side();stage();board(true)
   if(EMBED&&S.cur&&!op())gone()}  // deleted elsewhere: no composer whose sends would fail
 function paused(at){$('paused').hidden=!at;if(at)$('paused').firstChild.textContent=`Fleet paused since ${new Date(at).toLocaleString([],{dateStyle:'short',timeStyle:'short'})}. Your messages wait until you resume.`}
 function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)return
@@ -395,7 +395,7 @@ function finPlan(){const all=[...S.plans||[]].reverse(),list=[...all.filter(HERE
   const tabs=PHONE.matches?(list.length>1||!shown.length?list.map(p=>chip(p,p.closed?'shut':p.n===sel?'on':'')):[]):list.filter(p=>p.closed).map(p=>chip(p,'shut'))
   draw($('ptabs'),(tabs.length&&!PHONE.matches?'<span data-key="h">Closed:</span>':'')+tabs.join(''))
   draw($('pboxes'),shown.filter(p=>!PHONE.matches||p.n===sel).map(p=>planBox(p,newest)).join(''))}
-let plansAsked=0
+let plansAsked=0  // counts every newer source of plans: an answer asked for before it is dropped
 async function plansNow(){const ask=++plansAsked,got=await api('/api/night-watch-plans');if(ask===plansAsked){S.plans=got;finPlan()}}
 PHONE.addEventListener('change',finPlan)
 new ResizeObserver(finPlan).observe($('board'))  // across or down, by the room there is
@@ -934,7 +934,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
   ws.onmessage=e=>{const v=JSON.parse(e.data)
     if(v.kind==='operations')return load()
     if(v.kind==='paused')return paused(v.at)
-    if(v.kind==='night_watch_plans'){S.plans=v.plans;return finPlan()}
+    if(v.kind==='night_watch_plans'){plansAsked++;S.plans=v.plans;return finPlan()}
     if(v.kind==='usage'){const w=v.usage.info?.unifiedWindows?.five_hour;if(w)(S.plan??=[]).push([v.usage.at,w.resetsAt,w.utilization]);usage(v.usage);return gauges()}
     if(v.kind==='tokens'){(S.tok??=[]).push(v);const t=(S.total??={})[v.ship]??=[0,0,0,0];v.n.forEach((x,i)=>t[i]+=x);return gauges()}
     if(v.kind==='shells'){(S.shells??={})[`${v.ship}:${v.op}`]=v.shells;if(v.op===S.cur)stage();return}
