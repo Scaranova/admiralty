@@ -42,7 +42,7 @@ a web UI, and an optional desktop window.
   follows the effort (light→low, standard→medium, deep→high). A ship tunes her own with `set_effort`; the flagship and
   the battleships tune the others', watching each ship's model and effort and the Admiral's plan usage in
   `fleet_status`. A running session switches with `/effort`, no restart. The stage card and the order board show it.
-- **Live portraits** (🎭): the stage portraits are puppets. The picture is cut into strips that move on their own: the
+- **Live portraits**: the stage portraits are puppets. The picture is cut into strips that move on their own: the
   head sways, leans toward the cursor and nods, the chest breathes. Eyelids blink over the painting, the mouth moves
   while a message arrives, and a finished order or a proven fix makes her smile and blush. A state without its own
   picture gets drawn effects (zZ, thinking dots, sparks, a sweat drop). Eyes and mouth come from an optional
@@ -52,7 +52,7 @@ a web UI, and an optional desktop window.
   plus shared effect sprites, and `import.py`, which aligns each edit on the base and keeps only what changed as a
   layer. The page then blends those layers live: blinks, gaze following the cursor, speech, smiles, worry, focus.
 - **Folders**: operations can be stored in folders that fold in the sidebar (click to unfold; drag an operation onto a
-  folder, or use its 📁 button). The flagship and the battleships manage them: move, rename, merge or dissolve folders,
+  folder, or use its folder button). The flagship and the battleships manage them: move, rename, merge or dissolve folders,
   rename, reopen, close or delete operations. A ship asked to open an operation first offers the Admiral the folder
   that fits best.
 - **Messages during a turn**: what reaches a busy ship waits for the end of her turn, then comes as one message
@@ -77,7 +77,7 @@ a web UI, and an optional desktop window.
 - **Pins**: Pins in the header opens the channel's pinned messages, newest first; a click jumps to the message (a
   folded thread opens). Pin or unpin any message from its Pin button. Ships pin with `pin_message` (or `send_file` with
   `pin: true`) and read them back with `list_pins`, e.g. "at every big step, send a screenshot of the app and pin it".
-- **Threads** (🧵, compact mode): everything said for one of the Admiral's orders (the flagship's answer, her
+- **Threads** (compact mode): everything said for one of the Admiral's orders (the flagship's answer, her
   orders to other ships, their replies and reports) folds under the first answer. Folded, it shows the number of
   answers and who answered; a click unfolds it. Questions and permission requests stay in the main line.
 - **Order board** (Orders): the operation's orders in Waiting / Open / Under way / Done columns, with their

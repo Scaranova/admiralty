@@ -11,6 +11,8 @@
   --shadow:0 12px 36px #0009;
   --serif:"Hiragino Mincho ProN","Yu Mincho","Noto Serif CJK JP","Noto Serif JP",Georgia,serif;
   --sans:system-ui,sans-serif;
+  /* The installed Mincho has no cut above Bold: a hairline outline in the text's colour thickens the serif titles. */
+  --stroke:.025em currentColor;
   /* Signal flags, drawn as gradients: Z (the operations), K "I wish to speak with you" (direct lines), P "about to sail" (plans). */
   --flag-z:conic-gradient(from 45deg,#2f66b5 0 90deg,#c8372d 0 180deg,#10141b 0 270deg,#f0c63c 0);
   --flag-k:linear-gradient(90deg,#f0c63c 50%,#2f66b5 0);
