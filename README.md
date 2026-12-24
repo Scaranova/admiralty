@@ -37,7 +37,7 @@ a web UI, and an optional desktop window.
 - `request_review`: before a ship reports a large or risky change done, or when the order asks for it, her branch goes
   through four read-only review passes (security, correctness, load, project rules), each in a fresh Claude Code
   process, then a fifth pass tries to disprove every finding. A failed pass is reported as not covered, never as clean.
-  A small job is not reviewed this way: the ship tests it, and says in her report that no review ran.
+  A small job is not reviewed this way: the ship tests it, and says in her report that no full review ran.
 - **Effort per order and per ship**: besides the model (effort light/standard/deep), an order or a message can carry
   `think` — how hard the assignee thinks (Claude Code's `--effort`: low, medium, high, xhigh, max). By default it
   follows the effort (light→low, standard→medium, deep→high). A ship tunes her own with `set_effort`; the flagship and
