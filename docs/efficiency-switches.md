@@ -1,6 +1,11 @@
 # Changes under test
 
 Each is off unless its variable is set to `1` in the daemon's environment at its start. They can be combined.
+
+`./lan.sh` sets five of them to `1`: `ADMIRALTY_SHORT_TOOLS`, `ADMIRALTY_ONE_CALL_VERDICT`, `ADMIRALTY_CACHE_5M`,
+`ADMIRALTY_COMPACT_BY_DEBT` and `ADMIRALTY_COMPACT_AT_EXPIRY`. `=0` in front of it turns one off:
+`ADMIRALTY_CACHE_5M=0 ./lan.sh`. `./target/release/admiralty` started directly has them all off unless you set them.
+
 `tools/fleet-test/run.py` runs the daemon with each of them against a stand-in for Claude Code, without spending a token.
 What every turn cost is in the table `spending` (see `src/tokens.rs`), for the comparison.
 

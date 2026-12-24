@@ -168,6 +168,8 @@ The program itself shows no version number: these names stand for commits.
 ADMIRALTY_LADDER=1 ./lan.sh     # or in front of ./target/release/admiralty
 ```
 
+`./lan.sh` turns five cost switches on, the ones 1.2.0 is benchmarked with; `=0` turns one off (`ADMIRALTY_CACHE_5M=0 ./lan.sh`).
+Started directly, `./target/release/admiralty` has every switch off unless you set it.
 Every switch is described in [docs/efficiency-switches.md](docs/efficiency-switches.md).
 
 ## Commands
