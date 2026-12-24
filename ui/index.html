@@ -11,7 +11,9 @@
 body{margin:0;height:100vh;overflow:hidden;display:grid;grid-template:minmax(0,1fr)/250px minmax(0,1fr);background:radial-gradient(ellipse at 50% 120%,#123a5c 0%,#0c1e33 45%,#0a1220 100%);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
 aside{background:rgba(22,29,44,.92);border-right:1px solid var(--line);overflow:auto;padding:12px}
 aside.right{border-right:0;border-left:1px solid var(--line)}
-#ver{position:sticky;bottom:-12px;margin:12px -12px -12px;padding:6px 12px;background:rgb(22,29,44);color:var(--ink2);font-size:10px;text-align:center}
+body>aside:not(.right){display:flex;flex-direction:column}
+body>aside:not(.right)>*{flex:none}
+#ver{position:sticky;bottom:-12px;margin:auto -12px -12px;padding:6px 12px;background:rgb(22,29,44);color:var(--ink2);font-size:10px;text-align:center}
 h1{font-size:15px;margin:0 0 12px;letter-spacing:.04em}h1 small{color:var(--ink2);font-weight:400}
 .box2{cursor:pointer;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:8px 0;font-size:12px}
 .box2 .uh{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);margin-bottom:4px}.box2 .uh span{float:right;text-transform:none;letter-spacing:0}
