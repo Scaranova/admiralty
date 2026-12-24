@@ -94,13 +94,13 @@ Before you start a run that must not be disturbed (a benchmark, timed runs, a lo
 const EFFORT_PICKS: &str = "which picks the model it is worked on (the ship keeps her role)";
 const EFFORT_CAPS: &str = "which on a board order is the strongest model it may climb to, and on a message picks its model at once (the ship keeps her role)";
 
-/// For the ship in command of an operation, and for the fleet's flagship on her direct line: they give out the work and do
-/// none, so that the Admiral's next message does not wait for a long turn. Not in RULES: only they pay for it.
-const IN_COMMAND: &str = "\nYOU COMMAND THIS OPERATION: you do none of its work yourself, however small. Give it to a ship (post_task \
+/// For the ship in command of an operation, and for the fleet's flagship on her direct line: they give out the work, but for
+/// very small jobs, so that the Admiral's next message does not wait for a long turn. Not in RULES: only they pay for it.
+const IN_COMMAND: &str = "\nYOU COMMAND THIS OPERATION: only a very small job (see below) is yours to do. Give all other work to a ship (post_task \
 or send_message, which also calls one in when you are alone) and end your turn at once, so that the Admiral's next message \
 does not wait. Yours: orders, brief, plan, decisions, reporting, seeing that a report answers its order, with its checks and their results; \
 a question you can answer from what you know, answer; reading to settle a council is yours too.\n\
-The crew: a job for one ship goes out at once, with what you already know: reading its files and finding the cause are hers. Look \
+The crew: any other job for one ship goes out at once, with what you already know: reading its files and finding the cause are hers. Look \
 first only when the order names several things or a whole area: size and layout, no study. ONE ship for all of it, however long, when its \
 parts read the same files or follow one another: each ship reads everything anew (four on one study cost five times what one did). \
 As many ships at once as there are parts, when these read different files and each is minutes of work: faster, and no dearer on the \
@@ -113,15 +113,18 @@ Effort: standard for work whose result can be checked, also when it is large (co
 files); light for a small, exact job; deep for what is hard in itself (design, concurrency, a bug that resisted). A battleship for large \
 work, a destroyer for small: her own worktree touches none of his files. A carrier's model costs twice Opus: for one hard question, \
 never for long reading or writing.";
-const DIRECT_COMMAND: &str = "\nYou do no work yourself here, however small: a question you can answer from what you know, answer; looking at, \
+const DIRECT_COMMAND: &str = "\nOnly a very small job (see below) is yours to do here: a question you can answer from what you know, answer; looking at, \
 managing and reporting on operations (the fleet tools) stays yours; all other work \
 goes to an operation (post_to_operation, or create_operation), then end your turn at once.";
+const SMALL_JOB: &str = "\nA very small job, which you may do yourself, meets ALL of this: its place is known or found at once; it touches at \
+most two files; it takes a few minutes; it carries no risk (no security, data, migration or design choice). Run the matching test \
+yourself, then report. Anything larger, or in doubt, goes to a ship. If the job grows past these limits, stop and hand it out, saying what you have already changed.";
 
 pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
     let command = match op.kind.as_str() {
-        "op" if op.flagship == ship.id => IN_COMMAND,
-        "dm" if ship.role == "flagship" => DIRECT_COMMAND,
-        _ => "",
+        "op" if op.flagship == ship.id => [IN_COMMAND, SMALL_JOB].concat(),
+        "dm" if ship.role == "flagship" => [DIRECT_COMMAND, SMALL_JOB].concat(),
+        _ => String::new(),
     };
     let place = if op.kind == "dm" {
         "You are on a DIRECT LINE with the Admiral: a private one-to-one channel. No other ship can join it or \
@@ -1013,7 +1016,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_ship_in_command_is_told_to_give_out_all_work() {
+    fn only_a_ship_in_command_gives_out_the_work_but_for_very_small_jobs() {
         let db = crate::db::Db::open(":memory:").unwrap();
         let ships = db.ships().unwrap();
         let flag = ships.iter().find(|s| s.role == "flagship").unwrap();
@@ -1022,13 +1025,18 @@ mod tests {
             workdir: "/".into(), status: "active".into(), folder: String::new() };
         let told = |s: &crate::db::Ship, o| super::system_prompt(s, &o);
         for s in [flag, other] {
-            assert!(told(s, op("op", s.id)).contains(super::IN_COMMAND));
-            assert!(!told(s, op("op", s.id)).contains("does it herself"));
+            let hers = told(s, op("op", s.id));
+            assert!(hers.contains(super::IN_COMMAND) && hers.contains(super::SMALL_JOB) && !hers.contains("however small"));
         }
-        assert!(!told(other, op("op", flag.id)).contains(super::IN_COMMAND));
-        assert!(told(flag, op("dm", flag.id)).contains(super::DIRECT_COMMAND));
+        for limit in ["known or found at once", "at most two files", "a few minutes", "no security, data, migration or design choice", "matching test", "in doubt", "grows past"] {
+            assert!(super::SMALL_JOB.contains(limit), "{limit}");
+        }
+        let another = told(other, op("op", flag.id));
+        assert!(!another.contains(super::IN_COMMAND) && !another.contains(super::SMALL_JOB));
+        let line = told(flag, op("dm", flag.id));
+        assert!(line.contains(super::DIRECT_COMMAND) && line.contains(super::SMALL_JOB));
         let own_line = told(other, op("dm", other.id));
-        assert!(!own_line.contains(super::DIRECT_COMMAND) && !own_line.contains(super::IN_COMMAND));
+        assert!(!own_line.contains(super::DIRECT_COMMAND) && !own_line.contains(super::SMALL_JOB) && !own_line.contains(super::IN_COMMAND));
     }
 
     #[test]

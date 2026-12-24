@@ -196,6 +196,8 @@ Before 1.2.1 the program showed none: these names stand for commits.
     the job has separate parts; an output folder for each operation; a report that says when its order is still open;
   - `/remember` and `/forget` for the shared knowledge, and ships who can no longer delete another repository's facts;
   - the version shown.
+- **After 1.2.1** (no version number yet): the ship in command does a very small job herself (place known or found at once,
+  at most two files, a few minutes, no risk) and gives out all other work.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 
