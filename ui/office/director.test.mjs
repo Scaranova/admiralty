@@ -250,6 +250,31 @@ test('a lost daemon drops the old states, a reconnection reads them again', asyn
   store.stop();
 });
 
+test('ships told of during a second load still reach the floor', async () => {
+  const daemon = fakeDaemon();
+  const answer = daemon.fetch;
+  let release, asked = 0;
+  const held = new Promise(r => { release = r; });
+  daemon.fetch = async p => { if (p === '/api/snapshot' && !asked++) await held; return answer(p); };
+  const store = createStore({ fetch: daemon.fetch, WebSocket: daemon.WebSocket, url: () => '' });
+  // As the page does: the scene knows a ship once a `change` has brought her, and ignores what concerns others.
+  const scene = fakeScene(), floor = new Set(), placed = new Set();
+  store.on('change', () => store.state.ships.forEach(s => floor.add(s.id)));
+  scene.setVisible = id => { if (floor.has(id)) placed.add(id); };
+  const director = createDirector({ store, scene });
+  director.start();
+  started.push(director);
+  const loaded = store.start();
+  await tick();
+  await daemon.send({ kind: 'operations' });
+  release();
+  await loaded;
+  await tick();
+  assert.equal(asked, 2);
+  assert.deepEqual([...placed].sort(), [1, 2, 3]);
+  store.stop();
+});
+
 test('an error left in a closed operation does not hold her at the dock', async () => {
   const daemon = fakeDaemon({ operations: [{ id: 1, kind: 'op', status: 'done' }, { id: 2, kind: 'op', status: 'active' }],
                               states: [{ ship: 2, op: 1, state: 'error', detail: 'usage limit' }, { ship: 3, op: 2, state: 'error', detail: 'x' }] });

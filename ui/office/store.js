@@ -87,8 +87,8 @@ export function createStore(env = {}) {
   function load() {
     if (loading) { again = true; return loading; }
     loading = (async () => {
-      do { again = false; await snapshot(); } while (again);
-      emit('change', state);
+      // Each round is told: the next one says 'attention' while it loads, about ships the page must already know.
+      do { again = false; await snapshot(); emit('change', state); } while (again);
     })().finally(() => { loading = null; });
     return loading;
   }

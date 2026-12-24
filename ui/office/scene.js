@@ -278,6 +278,7 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
     s.leaving = false;
     const there = s.visible && !s.walking && ['key', 'x', 'z', 'yaw'].every(k => s.spot?.[k] === spot[k]);
     s.spot = spot;
+    s.stroll = !!place.stroll;
     if (there) return Promise.resolve();
     return new Promise(resolve => {
       s.done = resolve;
@@ -565,9 +566,10 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
   const m4 = new THREE.Matrix4();
   function frame(now) {
     raf = requestAnimationFrame(frame);
-    const walkers = [...ships.values()].some(s => s.walking);
+    // A stroll is no reason to hurry: someone is nearly always on one.
+    const walkers = [...ships.values()].some(s => s.walking && !s.stroll);
     const lively = walkers || drag || fingers.size || ['x', 'z', 'az', 'ppm'].some(k => goal[k] !== view[k]) || nightK !== nightGoal;
-    // Nobody walking and the camera at rest: half the frames are enough. Reduced motion: draw only what changed.
+    // Nobody on an errand and the camera at rest: half the frames are enough. Reduced motion: draw only what changed.
     if (still && !dirty && !lively && !shadowsStale) { updateHover(); if (!dirty) { last = now; return; } }
     if (!lively && !dirty && now - lastRender < 30) return;
     const dt = min(0.1, (now - (last || now)) / 1000), begun = performance.now();
