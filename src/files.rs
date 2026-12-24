@@ -200,6 +200,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[tokio::test]
+    async fn only_what_the_ship_may_read_is_handed_out() {
+        use std::os::unix::fs::symlink;
+        let d = std::env::temp_dir().join(format!("adm-send-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        // Data and home apart from the repository, as in real life; /tmp is free for all, so what is out of reach stands in /etc.
+        for f in ["work/repo/shots", "work/repo/.github/workflows", "work/repo/.private", "data/worktrees/repo/op1-mutsu/target"] { std::fs::create_dir_all(d.join(f)).unwrap(); }
+        let d = d.canonicalize().unwrap();
+        let (repo, tree) = (d.join("work/repo"), d.join("data/worktrees/repo/op1-mutsu"));
+        let app = crate::open_app(d.join("data/admiralty.db").to_str().unwrap(), String::new()).unwrap();
+        let op = app.db.lock().await.create_operation("a", "op", 1, repo.to_str().unwrap()).unwrap();
+        let me = app.db.lock().await.ship(3).unwrap().unwrap();
+        app.worktrees.lock().unwrap().insert((me.id, op), tree.to_string_lossy().into_owned());
+        let out = std::path::PathBuf::from(crate::fleet::output_folder(&app, op).unwrap());
+        let put = |p: std::path::PathBuf, text: &str| { std::fs::write(&p, text).unwrap(); p.to_string_lossy().into_owned() };
+        let good = [put(tree.join("report.md"), "a report"), "report.md".into(), put(tree.join("target/app.zip"), "PK"), put(repo.join("shots/a.png"), "x"),
+                    put(repo.join(".github/workflows/ci.yml"), "x"), put(out.join("audit.zip"), "PK"),
+                    put(d.join("shot.png"), "x"), put(tree.join("permissions.ts"), "api/permissions, .env, id_rsa"),
+                    { symlink(repo.join("shots/a.png"), tree.join("latest.png")).unwrap(); "latest.png".into() }];
+        let link = |to: &str, name: &str| { symlink(to, tree.join(name)).unwrap(); name.to_string() };
+        let secret = put(repo.join(".env"), "TOKEN=1");
+        put(app.files.with_file_name("admiralty.db-wal"), "x");
+        std::fs::create_dir_all(&app.files).unwrap();
+        let stored = put(app.files.join("another-operations-file"), "x");
+        let bad = [secret.clone(), "/etc/passwd".into(), "/etc/hostname".into(), "../../../../../../../../etc/passwd".into(), link("/etc/passwd", "notes.txt"), link(&secret, "settings.txt"),
+                   link("/etc", "docs") + "/passwd", put(tree.join("server.pem"), "x"), put(tree.join("id_rsa"), "x"), put(tree.join("Prod.ENV"), "x"), put(tree.join("store.p12"), "x"),
+                   put(tree.join("key.txt"), "my key\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n"), put(repo.join(".private/a.md"), "x"),
+                   d.join("data/admiralty.db").to_string_lossy().into_owned(), d.join("data/admiralty.db-wal").to_string_lossy().into_owned(), stored.clone(), link(&stored, "theirs.txt")];
+        let mut wrong = vec![];
+        let sent = |v: &super::Value| v["ok"] == true;
+        for p in &good { let r = super::send(&app, &me, op, &[p.clone()], "").await.unwrap(); if !sent(&r) { wrong.push(format!("refused {p}: {r}")); } }
+        let kept = std::fs::read_dir(&app.files).unwrap().count();
+        for p in &bad { let r = super::send(&app, &me, op, &[p.clone()], "").await.unwrap(); if sent(&r) { wrong.push(format!("handed out {p}")); } }
+        // One bad file among good ones: none is sent, and no copy stays.
+        let r = super::send(&app, &me, op, &[good[0].clone(), bad[4].clone()], "").await.unwrap();
+        if sent(&r) || std::fs::read_dir(&app.files).unwrap().count() != kept { wrong.push("a copy was left behind".into()); }
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     #[test]
     fn only_raster_pictures_are_shown() {
         let d = std::env::temp_dir().join(format!("adm-img-{}", std::process::id()));
