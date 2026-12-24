@@ -158,8 +158,9 @@ The program itself shows no version number: these names stand for commits.
 - **1.2.0** (being benchmarked): the isometric office at `/office/`, gauges that move continuously, ships aware of the
   other operations, questions that no longer block, `/night-watch` with its operations plan, a fix for ships stuck after
   `/compact`, and four more cost switches, off by default.
-- **1.3.0** (being benchmarked): 1.2.0 with flexible effort and models. An order of the board starts at most one model
+- **1.3.0** (included, not enabled: no benefit proven): 1.2.0 with flexible effort and models. An order of the board starts at most one model
   below the one its effort allows, and climbs to it when the ship says she is stuck or a second full review still has findings.
+  In its trial of 12 runs, the feature job was finished in 0 of 3 runs with it on, against 3 of 3 with it off.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 
