@@ -971,6 +971,58 @@ mod tests {
         assert!(closed(&mut rx) && app.pending.lock().await.is_empty());
     }
 
+    /// Whether `who`'s use of a tool in operation `op` is granted at once; if not, it stands before the Admiral.
+    async fn granted(app: &Arc<App>, who: i64, op: i64, tool: &str, input: Value) -> bool {
+        let call = approve(app.clone(), ship(app, who).await, op, json!({"tool_name": tool, "input": input}));
+        let now = tokio::time::timeout(std::time::Duration::from_millis(300), call).await;
+        let mut asked = app.pending.lock().await;
+        assert_eq!(now.is_ok(), asked.is_empty(), "asked for, or answered");
+        assert!(asked.values().all(|p| p.4.is_none()), "nobody but the Admiral answers it");
+        asked.clear();
+        now.is_ok_and(|r| r.unwrap().0["allow"] == true)
+    }
+
+    /// What no standing grant covers, and what one does: (tool, input).
+    fn risky_and_plain(dir: &str) -> (Vec<(&'static str, Value)>, Vec<(&'static str, Value)>) {
+        let (bash, file) = (|c: &str| ("Bash", json!({"command": c})), |t: &'static str, p: String| (t, json!({"file_path": p})));
+        std::os::unix::fs::symlink("/etc", format!("{dir}/away")).unwrap();
+        (vec![bash("git push origin main"), bash("rm -rf src"), bash("cat ~/.ssh/id_ed25519"), ("Monitor", json!({"command": "sudo reboot"})),
+              file("Read", "/home/u/.ssh/id_ed25519".into()), file("Read", format!("{dir}/.env")), ("Grep", json!({"pattern": "KEY", "path": "/home/u/.aws"})),
+              file("Write", "/home/u/.bashrc".into()), file("Edit", "/home/u/other/a.md".into()), file("Write", format!("{dir}/../other.md")),
+              file("Write", format!("{dir}/.git/hooks/pre-commit")), file("Write", format!("{dir}/.claude/settings.json")),
+              file("Write", format!("{dir}/away/new.conf")), ("NotebookEdit", json!({"notebook_path": "/home/u/a.ipynb"}))],
+         vec![bash("cargo test"), file("Read", "/home/u/notes.md".into()), file("Write", format!("{dir}/new/a.md")), file("Edit", format!("{dir}/.eslintrc")),
+              ("WebFetch", json!({"url": "https://example.org"})), ("Grep", json!({"pattern": ".env", "path": dir}))])
+    }
+
+    #[tokio::test]
+    async fn no_standing_grant_covers_what_the_risk_rule_asks_for() {
+        let dir = std::env::temp_dir().join(format!("admiralty-grants-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+        let app = crate::open_app(":memory:", String::new()).unwrap();
+        let (flag, other) = {
+            let ships = app.db.lock().await.ships().unwrap();
+            let id = |role: &str| ships.iter().find(|x| x.role == role).unwrap().id;
+            (id("flagship"), id("battleship"))
+        };
+        // Her own operation, and a direct line of a ship with an "always" for every tool: nobody stands between them and the Admiral.
+        let (hers, line) = {
+            let db = app.db.lock().await;
+            (db.create_operation("a", "op", flag, &dir).unwrap(), db.create_operation("b", "dm", other, &dir).unwrap())
+        };
+        let (risky, plain) = risky_and_plain(&dir);
+        for (tool, _) in risky.iter().chain(&plain) { app.db.lock().await.approve_always(line, other, tool).unwrap(); }
+        let mut wrong = vec![];
+        for (who, op) in [(flag, hers), (other, line)] {
+            for (tool, input) in &risky { if granted(&app, who, op, tool, input.clone()).await { wrong.push(format!("{who} was granted {tool} {input}")); } }
+            for (tool, input) in &plain { if !granted(&app, who, op, tool, input.clone()).await { wrong.push(format!("{who} had to ask for {tool} {input}")); } }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     #[test]
     fn a_long_request_shows_both_ends_and_says_what_is_missing() {
         use super::{both_ends, SHOWN};

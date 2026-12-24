@@ -166,6 +166,7 @@ pub fn local_addr() -> String {
 
 /// Desktop notification (best effort), and the optional voice line.
 pub fn notify(title: &str, body: &str) {
+    if cfg!(test) { return; } // not on the desktop of whoever runs the tests
     let _ = notify_rust::Notification::new().appname("Admiralty").summary(title).body(body).show();
     if let Ok(cmd) = std::env::var("ADMIRALTY_TTS") {
         let _ = std::process::Command::new(cmd).arg(format!("{title}. {body}")).spawn();
