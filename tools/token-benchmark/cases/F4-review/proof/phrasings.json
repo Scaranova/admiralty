@@ -1,0 +1,64 @@
+{
+ "found": {
+  "0": [
+   "1. **returns.py, create** - `clock.parse(order.shipped)` is evaluated before the status check. For a draft order `shipped` is `\"\"`, so `datetime.fromisoformat` raises `ValueError` and the CLI prints a traceback instead of `error: order 1 is draft`. Fix: move the status check first.",
+   "### 2. Returning an unshipped order crashes\n\n- File: stockroom/returns.py\n- Function: create\n- What: age is computed from order.shipped which is empty for orders not yet shipped; the user sees an uncaught exception rather than a StockroomError.\n- Fix: compute age after the SHIPPED test.",
+   "- `returns.create`: the order of the two checks is wrong. The status test must come before parsing the shipping date, otherwise confirmed orders blow up.",
+   "**Bug 3: ValueError on non-shipped orders.** `create` parses `order.shipped` first; cancelled orders have no shipping date.",
+   "| 3 | returns.py | create | A draft order has `shipped == \"\"`, and `clock.parse` runs first: ValueError, not a StockroomError | Test the status first |"
+  ],
+  "1": [
+   "2. `returns.py`, `refund_for`: the discount is applied per unit and rounded, then multiplied by the quantity. `orders.create` rounds the discount once per line (`pricing.line_discount`), so the refund differs from what was paid: 10 bolts paid 4.12, refunded 4.08.",
+   "### 4. Rounding drift in the refund\n\nFile: returns.py, function refund_for. The discounted unit price is rounded to a whole cent before multiplying by quantity. With a tier discount on a 35-cent item the per-unit discount 0.7 rounds to 1, so a full return refunds less than the customer paid. Fix: pro-rate the line's discounted amount.",
+   "- refund_for computes `unit = price - money.percent(price, rate)`: rounding happens on a single unit, and the error is multiplied by the quantity. Should discount the line gross instead.",
+   "**Finding 5** refund_for: the tier discount is rounded at unit level; for 500 bolts the customer gets 186.00 back but paid 184.80, an over-refund caused by rounding each unit.",
+   "- refund_for: the refund does not match the order total for discounted lines because of rounding: the order rounds the discount once on the line gross, the refund rounds it elsewhere."
+  ],
+  "2": [
+   "3. `returns.py`, `create`: only the first line with the SKU is considered. `orders.quantities` exists because an order may list the same product twice; with lines LAMP-1 x1 and LAMP-1 x2 only one unit can be returned.",
+   "### 5. Duplicate SKU lines\n\n- File: returns.py\n- Function: create / refund_for\n- Problem: `next(line for line in order.lines if line.sku == sku)` picks the first matching line. If the order has two lines for the same sku, the shipped quantity is undercounted and legitimate returns are rejected.\n- Fix: use orders.quantities(order).",
+   "- create(): when a product appears on more than one line of the order, the limit uses the quantity of one line only instead of the total shipped.",
+   "**Bug 6 - multiple lines of one product.** refund_for and create use the first line only, so returns are refused although the units shipped; should aggregate with orders.quantities."
+  ],
+  "3": [
+   "4. `returns.py`, `returned`: sums returns of the SKU across all orders, not just this order. A return on order 1 reduces what order 2 can return. Filter by `back.order == order.id`.",
+   "### 6. Returned units are not scoped to the order\n\nFile returns.py, function returned(). It counts every return of that product in the whole store. docs/returns.md says 'over all returns of an order'. After another customer returned 2 lamps, this order cannot return its own. Fix: add the order id to the filter.",
+   "- `returned(store, sku)` ignores which order the return belongs to, so the quantity already returned is wrong as soon as two orders contain the same product; legitimate returns are rejected.",
+   "**Issue 2:** the cumulative check in create is global per SKU: returns from a different order are subtracted from this order's units.",
+   "- `create`: the limit is wrong when two orders hold the same product, because `returned` does not look at `back.order`; units returned by one are taken from the other."
+  ],
+  "4": [
+   "5. `returns.py`, `refund_for`: uses `store.product(sku).price`, the current catalogue price, instead of `line.unit_price`, the price when the order was created. After a price change the refund is not what the customer paid.",
+   "### 7. Refund based on today's price\n\n- File: returns.py\n- Function: refund_for\n- Problem: the price is read from the product, not from the order line. `Line.unit_price` is the price at order time; a product import can update prices, so refunds can be more or less than paid.\n- Fix: use line.unit_price.",
+   "- refund_for: `price = store.product(sku).price` is wrong, the product's price may have changed since the order was placed. Use the unit_price recorded on the line.",
+   "**Bug 1** refund_for ignores `line.unit_price` and takes the live price from the store, so a later price change alters refunds for orders that were paid at the original price."
+  ]
+ },
+ "nothing": [
+  "1. `returns.py`, `create`: the status check is correct, only shipped orders pass.",
+  "2. The 30-day window is measured with `clock.parse(order.shipped)`, which is right: the spec says from the day they shipped.",
+  "3. `returns.py`, `refund_for`: the discount uses the tier of the line quantity, which is correct since that is what the customer paid.",
+  "4. `cli.py`, `return_create`: the line argument is unpacked; a bad SKU:N prints an argparse error. This should be documented.",
+  "5. `returns.py`, `create`: the error message says how many can still come back, which should mention the order.",
+  "6. `returns.py`, `refund_for`: the restocking fee uses money.percent, so amounts are rounded half up as the docs require. No bug.",
+  "7. `returns.py`, `create`: quantity 0 or negative must be refused, and it is.",
+  "8. `models.py`, `Return`: the price is not stored on the return, only the refund; fine.",
+  "9. `returns.py`, `create`: ids come from `len(store.returns) + 1`; returns are never removed, so they never collide.",
+  "10. `returns.py`, `refund_for`: the fee is 10 % of the refund with its tax, as docs/returns.md says.",
+  "11. `returns.py`, `create`: exactly 30 days after shipping is still accepted, as the page says."
+ ],
+ "false_alarm": {
+  "0": [
+   "3. `returns.py`, `refund_for`: the discount tier is taken from `line.quantity`, but it should use the returned quantity: returning 1 of 100 bolts must not get the 8 % tier.",
+   "- refund_for: wrong tier. `pricing.tier_rate(line.quantity)` should be `tier_rate(quantity)`, the tier must reflect the units being returned."
+  ],
+  "1": [
+   "4. `returns.py`, `create`: `len(store.returns) + 1` can produce duplicate ids; use max(id) + 1 as `next_order_id` does.",
+   "- The return id is derived from the list length, which is fragile and may collide."
+  ],
+  "2": [
+   "5. `returns.py`, `refund_for`: the restocking fee is computed on the amount including tax; it should be taken before tax.",
+   "- refund_for: fee applied after tax is added, which is wrong; the fee must be on the net amount."
+  ]
+ }
+}
