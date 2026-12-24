@@ -526,13 +526,6 @@ impl Db {
         Ok(())
     }
 
-    /// Drops the closed plans older than the `kept` newest ones.
-    pub fn drop_closed_night_watch_plans(&self, kept: usize) -> Result<()> {
-        self.0.execute("DELETE FROM night_watch_plans WHERE json_extract(body,'$.closed') AND id IN
-                        (SELECT id FROM night_watch_plans ORDER BY id DESC LIMIT -1 OFFSET ?)", [kept as i64])?;
-        Ok(())
-    }
-
     /// A compaction that has ended; the context `after` it is known at the ship's next call (compacted_to). Kept like
     /// `spending`. `ms`: how long it took.
     pub fn add_compaction(&self, at: i64, ship: i64, op: i64, model: &str, why: &str, before: i64, ms: i64, debt: f64, price: f64) -> Result<i64> {

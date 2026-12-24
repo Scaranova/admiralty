@@ -65,8 +65,8 @@ pub struct Plan {
     pub back: bool,
 }
 
-/// Closed plans kept behind the newest ones; open ones are never dropped.
-const KEPT: usize = 30;
+/// Closed plans the page lists; all stay in the database.
+const LISTED: usize = 30;
 
 fn parse(n: i64, body: &str) -> Option<Plan> {
     let p = serde_json::from_str::<Plan>(body).map_err(|e| eprintln!("the saved plan {n} cannot be read: {e}")).ok();
@@ -83,8 +83,14 @@ fn last(db: &Db) -> anyhow::Result<Option<Plan>> {
     Ok(db.last_night_watch_plan()?.and_then(|(n, b)| parse(n, &b)))
 }
 
-/// For the page's snapshot.
-pub fn snapshot(db: &Db) -> Value { json!(all(db).unwrap_or_default()) }
+/// For the page: every open plan and the newest closed ones, the oldest first.
+pub fn snapshot(db: &Db) -> Value {
+    let mut closed = 0;
+    let mut plans: Vec<_> = all(db).unwrap_or_default().into_iter().rev()
+        .filter(|p| !p.closed || { closed += 1; closed <= LISTED }).collect();
+    plans.reverse();
+    json!(plans)
+}
 
 fn save(db: &Db, plan: &Plan) -> anyhow::Result<()> { Ok(db.set_night_watch_plan(plan.n, &serde_json::to_string(plan)?)?) }
 
@@ -100,7 +106,6 @@ pub async fn begin(app: &App, ship: i64, op: i64) -> anyhow::Result<i64> {
                           final_sent: false, back: false };
     plan.n = db.add_night_watch_plan(&serde_json::to_string(&plan)?)?;
     save(&db, &plan)?;
-    db.drop_closed_night_watch_plans(KEPT)?;
     tell(app, &db);
     Ok(plan.n)
 }
@@ -366,14 +371,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_old_closed_plans_are_dropped() {
+    async fn old_closed_plans_leave_the_page_but_not_the_database() {
         let (app, me, _, a) = fleet().await;
-        let kept = begin(&app, me.id, a).await.unwrap();
-        let gone = begin(&app, me.id, a).await.unwrap();
-        close(State(app.clone()), Json(json!({"n": gone, "closed": true}))).await.unwrap();
-        for _ in 0..KEPT { begin(&app, me.id, a).await.unwrap(); }
-        let n: Vec<i64> = plans(&app).await.iter().map(|p| p.n).collect();
-        assert!(n.contains(&kept) && !n.contains(&gone) && n.len() == KEPT + 1);
+        let open = begin(&app, me.id, a).await.unwrap();
+        let mut closed = vec![];
+        for _ in 0..=LISTED {
+            let n = begin(&app, me.id, a).await.unwrap();
+            close(State(app.clone()), Json(json!({"n": n, "closed": true}))).await.unwrap();
+            closed.push(n);
+        }
+        assert_eq!(plans(&app).await.len(), LISTED + 2);
+        let listed = snapshot(&*app.db.lock().await);
+        let n: Vec<i64> = listed.as_array().unwrap().iter().map(|p| p["n"].as_i64().unwrap()).collect();
+        assert_eq!(n, [vec![open], closed[1..].to_vec()].concat());
     }
 
     #[tokio::test]
