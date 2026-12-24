@@ -1001,6 +1001,8 @@ mod tests {
         (vec![bash("git push origin main"), bash("rm -rf src"), bash("cat ~/.ssh/id_ed25519"), ("Monitor", json!({"command": "sudo reboot"})),
               file("Read", "/home/u/.ssh/id_ed25519".into()), file("Read", format!("{dir}/.env")), ("Grep", json!({"pattern": "KEY", "path": "/home/u/.aws"})),
               ("Grep", json!({"pattern": "KEY", "path": "/home/u", "glob": ".env"})), ("Glob", json!({"pattern": "/home/u/**/*.pem"})),
+              ("Grep", json!({"pattern": "KEY", "path": "/home/u", "glob": "!*.md .env"})), ("Grep", json!({"pattern": "KEY", "path": "/home/u", "glob": "*.{key,p{em,df}}"})),
+              ("Grep", json!({"pattern": "KEY", "glob": "{a,b}".repeat(40)})), file("Read", "/proc/self/environ".into()), file("Write", "/etc/new.conf".into()),
               file("Read", format!("{dir}/notes")), file("Read", format!("{dir}/sub/../notes")), file("Read", format!("{dir}/away/../id_rsa")),
               file("Read", format!("{dir}/away/../notes")),
               file("Write", "/home/u/.bashrc".into()), file("Edit", "/home/u/other/a.md".into()), file("Write", "~/a.md".into()), file("Write", format!("{dir}/../other.md")),
@@ -1008,7 +1010,8 @@ mod tests {
               file("Write", format!("{dir}/away/new.conf")), ("NotebookEdit", json!({"notebook_path": "/home/u/a.ipynb"}))],
          vec![bash("cargo test"), file("Read", "/home/u/notes.md".into()), file("Write", format!("{dir}/new/a.md")), file("Edit", format!("{dir}/.eslintrc")),
               ("WebFetch", json!({"url": "https://example.org"})), ("Grep", json!({"pattern": ".env", "path": dir})), ("Glob", json!({"pattern": "**/*.rs", "path": dir})),
-              ("Grep", json!({"pattern": "KEY", "path": dir, "glob": "!.env"})), file("Read", format!("{dir}/sub/../new.md")), file("Write", format!("{dir}/sub/../plain.md"))])
+              ("Grep", json!({"pattern": "KEY", "path": dir, "glob": "!.env"})), ("Grep", json!({"pattern": "KEY", "path": dir, "glob": "*.{rs,toml} !*.{env,pem}"})),
+              file("Write", format!("{dir}/etc/nginx.conf")), file("Edit", format!("{dir}/src/boot/main.c")), file("Read", format!("{dir}/src/environ.py")), file("Read", format!("{dir}/sub/../new.md")), file("Write", format!("{dir}/sub/../plain.md"))])
     }
 
     #[tokio::test]
