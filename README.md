@@ -234,17 +234,25 @@ permission and approves no plan. `recall` returns at most 8 facts that share a w
 sees a fact only when what she looks up matches it.
 
 **What this does not protect.** Admiralty has no login. The daemon refuses these two commands when the request comes from
-a process a ship started (it reads in `/proc`, on Linux, who holds the other end of the connection), also a script
-written first and run later from her shell. A ship that sets out to get round it can:
-- start a process that is detached from hers and stripped of her mark (`env -u ADMIRALTY_CREW setsid -f …`), or have one
-  started by the system (`systemd-run`, `at`, cron);
+a process a ship started (it reads in `/proc` who holds the other end of the connection), also a script written first
+and run later from her shell, or a git hook she wrote and the daemon's own git runs: of all that the daemon starts, only
+its window is yours. The ships' `remember` and `forget_fact` tools are checked the same way, so that a script cannot
+call them in another ship's name. A ship that sets out to get round it can:
+- start a process that is detached from hers and stripped of her mark (`env -u ADMIRALTY_CREW setsid -f …`) or with
+  another ship's mark written over it, or have one started by the system (`systemd-run`, `at`, cron). Such a process can
+  use your commands, or the two tools in another ship's name;
 - write the database file directly, author included: the file belongs to the same user. A script that does so is not
   seen by the permission check;
-- drive a browser of yours that is already open, or act from another machine or another user's account.
+- drive a browser of yours that is already open, or act from another machine or another user's account. When the daemon
+  listens beyond loopback, a container with its own network counts as another machine.
+
 So `Admiral (manual)` tells your facts from the ships' in ordinary work; it is not proof against a hostile ship. The same
-holds for the rest of the page's API (orders in your name, permission answers), which has no such check. Closing this
-needs a login for the page. From another program of yours the two commands are refused when it was started by a ship
-(for example a browser a ship opened), or when it cannot be told apart (an SSH tunnel).
+holds for the rest of the page's API (orders in your name, permission answers) and of the ships' tools, which have no
+such check. Closing this needs a login for the page. Where there is no `/proc` (macOS), nothing is refused at all.
+
+A ship can delete a fact you saved without `--all` when it belongs to her repository: for one that must stay, such as a
+canary, use `--all`. From another program of yours the two commands are refused when it was started by a ship or by the
+daemon (for example a browser a ship opened), or when it cannot be told apart (an SSH tunnel).
 
 ## The fleet
 

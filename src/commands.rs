@@ -1,6 +1,7 @@
 //! Slash commands. Direct ones are answered by the daemon and wake nobody. Standing orders are markdown files:
 //! the built-in ones in commands/, the Admiral's own in ~/.config/admiralty/commands/ (same name: his wins).
 
+use crate::caller::Caller;
 use crate::db::{Operation, Ship};
 use crate::{agent, context, App};
 use serde_json::{json, Value};
@@ -83,13 +84,25 @@ fn notice(text: impl Into<String>) -> Value { json!({"ok": true, "notice": text.
 /// Nothing was done: the chat shows why and gives the text back.
 fn refused(text: impl Into<String>) -> Value { json!({"ok": false, "notice": text.into()}) }
 
+async fn caller(app: &App, peer: std::net::SocketAddr) -> Caller {
+    let ships = app.pids.lock().unwrap().iter().map(|(seat, pid)| (*pid, *seat)).collect();
+    let port = crate::addr().rsplit_once(':').and_then(|(_, p)| p.parse().ok()).unwrap_or(0);
+    tokio::task::spawn_blocking(move || crate::caller::who(peer, port, &ships)).await.unwrap_or(Caller::Ship(None))
+}
+
+/// Whether the hub call in the name of `seat` (ship, operation) may be hers: not when it comes from another ship's
+/// process, or from one of the daemon's that cannot be told. What no longer looks like a ship's passes (see the README).
+pub async fn own_seat(app: &App, peer: std::net::SocketAddr, seat: (i64, i64)) -> bool {
+    match caller(app, peer).await {
+        Caller::Outside => true,
+        Caller::Ship(s) => s == Some(seat),
+    }
+}
+
 /// The refusal of a command the client at `peer` may not give; None when it may.
 pub async fn barred(app: &App, name: &str, peer: std::net::SocketAddr) -> Option<Value> {
     if !HIS.contains(&name) { return None; }
-    let ships = app.pids.lock().unwrap().values().copied().collect();
-    let port = crate::addr().rsplit_once(':').and_then(|(_, p)| p.parse().ok()).unwrap_or(0);
-    let ship = tokio::task::spawn_blocking(move || crate::caller::is_a_ship(peer, port, &ships)).await.unwrap_or(true);
-    ship.then(|| refused(format!("`/{name}` is the Admiral's alone, and this request comes from a process a ship started, or one that cannot be told apart. Nothing was done: type it in Admiralty's own page.")))
+    (caller(app, peer).await != Caller::Outside).then(|| refused(format!("`/{name}` is the Admiral's alone, and this request comes from a process a ship started, or one that cannot be told apart. Nothing was done: type it in Admiralty's own page.")))
 }
 
 /// Run a command typed in channel `op` (none on the home page).

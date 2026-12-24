@@ -1,7 +1,7 @@
 //! Daemon side of the hub tools, permissions, worktrees and merges.
 
 use crate::{agent, err, notify, App, R, S};
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::Json;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -126,8 +126,13 @@ fn find_op(db: &crate::db::Db, name: &str) -> Option<crate::db::Operation> {
     db.operations().ok()?.into_iter().find(|o| o.name.to_lowercase() == n)
 }
 
-pub async fn hub(State(app): S, Path(tool): Path<String>, Json(b): Json<Value>) -> R {
+pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>, Path(tool): Path<String>, Json(b): Json<Value>) -> R {
     let (ship, op) = (i(&b, "ship"), i(&b, "op"));
+    // The hub's key is in every ship's environment, and the body says what it likes: for the shared knowledge, where
+    // who wrote a fact and whose repository it is must hold, the caller is told by her process.
+    if matches!(tool.as_str(), "remember" | "forget_fact") && !crate::commands::own_seat(&app, peer, (ship, op)).await {
+        return Ok(Json(json!({"error": "this call names another ship or operation than the process it comes from, or comes from one that cannot be told apart. Nothing was done: use your own `remember` and `forget_fact` tools."})));
+    }
     let me = app.db.lock().await.ship(ship).map_err(err)?.ok_or_else(|| err("unknown ship"))?;
     if app.db.lock().await.operation(op).map_err(err)?.is_none() { return Err(err("unknown operation")); }
     // Command tools belong to the ranks that command: the flagship (of the fleet or of this

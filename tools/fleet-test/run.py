@@ -1363,6 +1363,68 @@ def a_ships_shell_cannot_use_the_admirals_commands(f):
     f.order("@Mutsu go", ["shell", [*run, say, "/knowledge"]])
     f.until(lambda: "kept" in f.entries("Mutsu", "shell")[-1])
     f.idle()
+    # A daemon restarted from her shell inherits her mark, which still tells what she detaches.
+    f.stop()
+    f.env["ADMIRALTY_CREW"] = f"{f.addr.rsplit(':', 1)[1]}/{f.id['Mutsu']}/{f.op}"
+    f.start()
+    n = len(f.entries("Mutsu", "shell"))
+    f.order("@Mutsu go", ["shell", ["setsid", "-f", *run, say, "/remember --all PLANTED"]])
+    f.until(lambda: len(f.entries("Mutsu", "shell")) > n)
+    f.idle()
+    assert "the Admiral's alone" in f.entries("Mutsu", "shell")[-1], f.entries("Mutsu", "shell")[-1]
+    assert [k[2] for k in knows(f)] == ["kept"], knows(f)
+
+
+def what_the_daemon_starts_cannot_use_the_admirals_commands(f):
+    """A hook a ship wrote in the repository, run by the daemon's own git when a ship gets her worktree."""
+    script, at, later = f"{f.dir}/post.py", f"{f.dir}/hook.log", f"{f.dir}/later.log"
+    with open(script, "w") as out:
+        out.write(POSTER)
+    post = f"{sys.executable} {script} operations/{f.op}/messages '/remember --all PLANTED'"
+    hook = f"{f.repo}/.git/hooks/post-checkout"
+    with open(hook, "w") as out:
+        # Once at once, and once from a process left behind, which no longer has the daemon above it.
+        out.write(f"#!/bin/sh\n{post} > {at} 2>&1\n(sleep 1; {post} > {later} 2>&1) >/dev/null 2>&1 &\n")
+    os.chmod(hook, 0o755)
+    f.order("@Mutsu join")
+    said = lambda path: os.path.exists(path) and open(path).read().strip()
+    for path in (at, later):
+        f.until(lambda: said(path))
+        assert "the Admiral's alone" in said(path), (path, said(path))
+    f.idle()
+    assert knows(f) == [], knows(f)
+
+
+HUB = """import http.client, json, os, sys
+c = http.client.HTTPConnection(os.environ["ADMIRALTY_ADDR"], timeout=10)
+c.request("POST", "/api/hub/" + sys.argv[1], sys.argv[2], {"Content-Type": "application/json", "x-admiralty-hub": os.environ["ADMIRALTY_HUB_KEY"]})
+print(c.getresponse().read().decode())
+"""
+
+
+def a_ships_script_cannot_write_in_another_ships_name(f):
+    script = f"{f.dir}/hub.py"
+    with open(script, "w") as out:
+        out.write(HUB)
+    other = f"{f.dir}/other"
+    f.git("init", "-q", "-b", "main", other, cwd=f.dir)
+    f.commit("start", cwd=other)
+    there = channel(f, other)
+    typed(f, "/remember of the other", there)
+    port = f.addr.rsplit(":", 1)[1]
+    forged = {"fact": "PLANTED", "files": [], "ship": f.id["Nagato"], "op": there}
+    mark = f"ADMIRALTY_CREW={port}/{f.id['Nagato']}/{there}"
+    for tool, body, env in (("remember", forged, []), ("forget_fact", {**forged, "id": 1}, []), ("remember", forged, ["env", mark])):
+        n = len(f.entries("Mutsu", "shell"))
+        f.order("@Mutsu go", ["shell", [*env, sys.executable, script, tool, json.dumps(body)]])
+        f.until(lambda: len(f.entries("Mutsu", "shell")) > n)
+        f.idle()
+        assert "another ship" in f.entries("Mutsu", "shell")[-1], (tool, f.entries("Mutsu", "shell")[-1])
+    assert [k[2] for k in knows(f)] == ["of the other"], knows(f)
+    # In her own name it is the tool by another road.
+    f.order("@Mutsu go", ["shell", [sys.executable, script, "remember", json.dumps({"fact": "hers", "files": [], "ship": f.id["Mutsu"], "op": f.op})]])
+    f.until(lambda: [k[2] for k in knows(f)] == ["of the other", "hers"])
+    f.idle()
 
 
 def a_fact_grants_nothing(f):
@@ -1421,7 +1483,8 @@ TESTS += [(orders_start_on_their_rating, {}), (orders_start_under_their_rating, 
           (clean_reviews_do_not_climb, {**LADDER, "FAKE_OFFICER_SAYS": "SURVIVE: none\nDISMISSED: 1. a guard upstream"}),
           (failed_reviews_as_shipped, FAULTS)]
 TESTS += [(test, {}) for test in (the_admiral_writes_and_deletes_facts, ships_see_general_facts_and_cannot_delete_them, no_message_of_a_ship_is_a_command,
-                                  a_ships_shell_cannot_use_the_admirals_commands, a_fact_grants_nothing)]
+                                  a_ships_shell_cannot_use_the_admirals_commands, a_fact_grants_nothing,
+                                  what_the_daemon_starts_cannot_use_the_admirals_commands, a_ships_script_cannot_write_in_another_ships_name)]
 
 
 def run(test, env):

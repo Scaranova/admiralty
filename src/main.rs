@@ -763,10 +763,11 @@ fn main() -> anyhow::Result<()> {
     let rt = || tokio::runtime::Runtime::new();
     match args.get(1).map(String::as_str) {
         Some("mcp") => { hub::run(args[2].parse()?, args[3].parse()?); Ok(()) }
-        Some("serve") => rt()?.block_on(serve()),
+        Some("serve") => { caller::mark_daemon(); rt()?.block_on(serve()) }
         Some("window") => window::open(),
         _ => {
             // Daemon on a background runtime, window on the main thread (GTK wants it).
+            caller::mark_daemon();
             std::thread::spawn(move || { if let Err(e) = rt().unwrap().block_on(serve()) { eprintln!("daemon: {e}"); } });
             std::thread::sleep(std::time::Duration::from_millis(300));
             window::open()
