@@ -113,7 +113,8 @@ until then), `ms`, and `debt` and `price` as above. Their ratio says how ripe it
 
 ## `ADMIRALTY_CACHE_BY_ROLE`: an hour for the flagship, five minutes for the others
 
-The operation's flagship gets `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`, every other ship `5m`; it replaces `ADMIRALTY_CACHE_5M`.
+The operation's flagship gets `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`, every other ship and the read-only
+processes (full reviews, councils, scouts) `5m`; it replaces `ADMIRALTY_CACHE_5M`.
 Cheapest of four choices in a replay of past sessions (88.3 USD; 5 minutes for all 91.4, an hour for all 103.4), which had
 run on the one-hour cache, and only if permission requests cost the flagship no turns.
 
@@ -126,7 +127,7 @@ call. Risk: the ship reads the file after all, which costs a call more. How ofte
 
 ## `ADMIRALTY_CACHE_5M`: a five-minute prompt cache
 
-Ships' processes get `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`. It is documented (code.claude.com/docs/en/prompt-caching and
+Ships' processes, and the read-only ones (full reviews, councils, scouts), get `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`. It is documented (code.claude.com/docs/en/prompt-caching and
 env-vars: `5m` or `1h`, for the main conversation, from Claude Code 2.1.242); subagents have a variable of their own, left
 alone. A `FORCE_PROMPT_CACHING_5M` in the daemon's environment wins over it. Cheaper to write, but a ship who waits more
 than five minutes writes her whole context again: measure it last, with the other changes in place.

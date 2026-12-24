@@ -49,6 +49,8 @@ do. Each run says whether its mechanism was met; a run where it was not is left 
 **Large cases** (series `large`), to judge how a flagship splits work: `L1`, four libraries that share no reading, each to review and
 document; `L2`, five documents and a fault list on one library of 2,676 lines. Seeded faults: 12 in L1 (9 needed), 6 in L2 (4 needed). The
 sources are changed copies of Python's standard library, so they are not in the repository: `python3 large_cases.py` writes them first.
+They are made from the installed Python, so compare results only between runs on the same Python version. Their two tests
+(`test_case_L1`, `test_case_L2`) appear only once the script has run: 124 tests without it, 126 with it.
 
 **Cases with orders** (`F2` to `F5`, series `flex`) compare two builds that choose the models themselves, to judge a change of that choice
 (`builds.json`: `poc` is `after` and one more switch). They are always run with the free choice on a build. The task goes to the flagship, who is told

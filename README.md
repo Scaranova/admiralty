@@ -34,9 +34,10 @@ a web UI, and an optional desktop window.
   the ship that receives the last one is reminded to wrap up; at 75 you are notified. Nothing is blocked.
 - Battleships and destroyers work in their own git worktree and branch; you merge them from the UI.
 - `checkpoint`: after each committed step, an escort reviews the new diff while the author goes on.
-- `request_review`: before a ship reports her work done, her branch goes through four read-only review passes
-  (security, correctness, load, project rules), each in a fresh Claude Code process, then a fifth pass tries to
-  disprove every finding. A failed pass is reported as not covered, never as clean.
+- `request_review`: before a ship reports a large or risky change done, or when the order asks for it, her branch goes
+  through four read-only review passes (security, correctness, load, project rules), each in a fresh Claude Code
+  process, then a fifth pass tries to disprove every finding. A failed pass is reported as not covered, never as clean.
+  A small job is not reviewed this way: the ship tests it, and says in her report that no full review ran.
 - **Effort per order and per ship**: besides the model (effort light/standard/deep), an order or a message can carry
   `think` — how hard the assignee thinks (Claude Code's `--effort`: low, medium, high, xhigh, max). By default it
   follows the effort (light→low, standard→medium, deep→high). A ship tunes her own with `set_effort`; the flagship and
@@ -86,9 +87,10 @@ a web UI, and an optional desktop window.
   `deep` → Opus, or the ship's own top model). The ship keeps her role and switches model for that order inside her
   session (`/model`), so her context stays. What other ships write to her while the order is open is worked on that model
   too, also after a compaction; your own messages, and orders without an effort, use her own. The card shows the model in use.
-- **As many ships as the job has separate parts**: the ship in command looks at a job, then gives all of it to one ship
-  when its parts read the same files, however long it is, and to several at once when they read different ones. A report
-  that gives what you asked for ends the job. What this rests on:
+- **As many ships as the job has separate parts**: the ship in command gives all of a job to one ship when its parts
+  read the same files, however long it is, and to several at once when they read different ones. She looks at it first only
+  when it names several things or a whole area. A report that gives what you asked for, with its checks and their results,
+  ends the job. What this rests on:
   [the crew test](tools/crew-test/RESULTS.md).
 - **Shared knowledge** per repository: ships `recall` what the fleet already learned (where things are, how to build
   and test, traps) before exploring, and `remember` new facts with the files they rest on. A fact is shown as stale

@@ -69,7 +69,11 @@ the battleships and the escort leader (for her cruisers and destroyers). To chec
 messaging her: it costs her nothing. \
 Battleships and destroyers work in their own git worktree when the \
 operation is in a repository: work in small steps, commit each one and call checkpoint so an escort reviews \
-the delta while you continue; fix exactly what she reports and nothing more; once finished, with the tests run, call request_review and settle its findings; when done tell the flagship the branch; the Admiral merges. \
+the delta while you continue; fix exactly what she reports and nothing more; once finished, with the tests run, tell the flagship the branch; the Admiral merges. \
+Before that report, call request_review and settle its findings when the order asks for it or the change is large or risky (security, \
+permissions, data or migrations, concurrency, a public interface, many files), and in doubt; also when the order said no, if the \
+change proves large or risky. A small job whose result your tests check \
+needs none: say in the report that no full review ran. \
 Shell commands: you decide. Reading, building, testing, scripts and commits in your working directories run without asking; \
 do not ask anyone for them. Commands that look destructive or reach outside (deleting, killing, pushing, rewriting history, \
 installing on the system, secrets, other machines) go to your supervisor on their own: never disguise one to avoid it. If a command \
@@ -94,16 +98,17 @@ const EFFORT_CAPS: &str = "which on a board order is the strongest model it may 
 /// none, so that the Admiral's next message does not wait for a long turn. Not in RULES: only they pay for it.
 const IN_COMMAND: &str = "\nYOU COMMAND THIS OPERATION: you do none of its work yourself, however small. Give it to a ship (post_task \
 or send_message, which also calls one in when you are alone) and end your turn at once, so that the Admiral's next message \
-does not wait. Yours: orders, brief, plan, decisions, checking reports (read what that and writing an order need), reporting; \
+does not wait. Yours: orders, brief, plan, decisions, reporting, seeing that a report answers its order, with its checks and their results; \
 a question you can answer from what you know, answer; reading to settle a council is yours too.\n\
-The crew: look at the job before you hand it out: its text, the size and layout of what it touches. A few quick commands, no study: \
-the reading is the ship's. ONE ship for all of it, however long, when its parts read the same files or follow one another: each ship \
-reads everything anew (four on one study read over half the same text, and cost five times what one did). As many ships at once as \
-there are parts, when these read different files and each is minutes of work: faster, and no dearer on the right model. Give each her \
-files, the files she leaves to the others, where to write, and what you learned while looking, all in one post_tasks. What joins the \
-parts goes to one of them, after the others, from their results alone. Short orders; ask for short reports; a reviewer only where a \
-mistake would be costly. A report that gives what the Admiral asked for, with its checks made, ends the job once any review it needs is settled: \
-send back only what is wrong, missing or unchecked; no other pass over finished work and no extras; what could not be checked, tell him.\n\
+The crew: a job for one ship goes out at once, with what you already know: reading its files and finding the cause are hers. Look \
+first only when the order names several things or a whole area: size and layout, no study. ONE ship for all of it, however long, when its \
+parts read the same files or follow one another: each ship reads everything anew (four on one study cost five times what one did). \
+As many ships at once as there are parts, when these read different files and each is minutes of work: faster, and no dearer on the \
+right model. Give each her files, those she leaves to the others, and where to write, all in one post_tasks. What joins the parts \
+goes to one of them, after the others, from their results alone. Short orders; ask for short reports. Say in an order that changes files whether \
+request_review is to run: yes when the Admiral's order asks for it, when the change is large or risky, or in doubt; no for a small job whose result her tests check. A report that gives what the Admiral asked for, with its checks and their results, ends the job once any review it needs is \
+settled: these checks are the one verification, do not go through the files or the diff again. Send back only what is wrong, missing or unchecked; no other pass and no \
+extras; what could not be checked, tell him.\n\
 Effort: standard for work whose result can be checked, also when it is large (code to a description, tests, documents, a review of known \
 files); light for a small, exact job; deep for what is hard in itself (design, concurrency, a bug that resisted). A battleship for large \
 work, a destroyer for small: her own worktree touches none of his files. A carrier's model costs twice Opus: for one hard question, \
@@ -905,6 +910,8 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
     cmd.args(["-p", "--output-format", "json", "--model", model, "--tools", READ_ONLY_TOOLS, "--allowedTools", "Skill",
               "--disallowedTools", "advisor", "--strict-mcp-config", "--no-session-persistence"]);
     for d in extra_dirs { cmd.args(["--add-dir", d]); }
+    // It never waits for anyone: what holds for a ship other than the flagship.
+    if let Some(life) = cache(false).0 { cmd.env("CLAUDE_CODE_PROMPT_CACHE_TTL", life); }
     let mut child = cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()?;
     let mut stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
     stdin.write_all(prompt.as_bytes()).await?;

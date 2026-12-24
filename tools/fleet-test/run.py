@@ -673,6 +673,18 @@ def cache_follows_the_role(f):
     assert [f.entries(s, "env") for s in ("Nagato", "Mutsu")] == [[{"CLAUDE_CODE_PROMPT_CACHE_TTL": "1h"}], [{"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}]]
 
 
+def review_processes_follow(f):
+    """The passes of a full review are cached like a ship who is not the flagship."""
+    f.order("@Mutsu join")
+    f.idle()
+    f.commit("a", f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu")
+    f.tell("Mutsu", "request_review", {"summary": "all", "tests": "none"}, idle=False)
+    f.until(lambda: [t for t in f.got("Mutsu") if "full review of your branch" in t])
+    passes = [v["env"] for v in map(json.loads, open(f.log)) if v["ship"] == 0 and "--add-dir" in v.get("args", [])]
+    [hers] = f.entries("Mutsu", "env")
+    assert len(passes) == 4 and all(p == hers for p in passes), (passes, hers)
+
+
 def shell_output_is_short(f):
     assert f.entries("Nagato", "env") == [{"BASH_MAX_OUTPUT_LENGTH": "10000"}]
 
@@ -1559,6 +1571,8 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (a_permission_is_work_also_with_a_question_open, {}), (only_her_own_question_is_closed, {}),
          (a_reminder_never_cuts_a_wake_up_short, {"ADMIRALTY_DECISION_S": "1"}), (a_spent_budget_stops_the_countdown, {"ADMIRALTY_DECISION_S": "1", "ADMIRALTY_OP_BUDGET_USD": "1"}),
          (a_run_elsewhere_is_told, {}), (cache_is_as_shipped, {}), (cache_lasts_five_minutes, {"ADMIRALTY_CACHE_5M": "1"}),
+         (review_processes_follow, {}), (review_processes_follow, {"ADMIRALTY_CACHE_5M": "1"}),
+         (review_processes_follow, {"ADMIRALTY_CACHE_BY_ROLE": "1"}),
          (cache_follows_the_role, {"ADMIRALTY_CACHE_BY_ROLE": "1"}), (shell_output_is_short, {"ADMIRALTY_SMALL_OUTPUT": "1"}),
          (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compaction_by_debt, {"ADMIRALTY_COMPACT_BY_DEBT": "1", "ADMIRALTY_COMPACT_ON_ORDER_END": "1"}),
          (a_closed_operation_is_not_compacted, {"ADMIRALTY_COMPACT_BY_DEBT": "1"}), (compactions_are_written_down_as_shipped, {}),
