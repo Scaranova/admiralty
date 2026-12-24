@@ -125,7 +125,9 @@ pub async fn for_delivery(app: &App, to: &Ship, o: &Operation, joined: bool, fro
     let (n, chars) = if joined { (MISSED_TAIL, MISSED_CHARS) } else { (NEWCOMER_TAIL, CHAT_CHARS) };
     let tail: Vec<String> = news[news.len().saturating_sub(n)..].iter().map(|m| line(m, &ships, chars)).collect();
     if let Some(m) = msgs.last() { db.set_seen(to.id, o.id, m.id)?; }
+    let named = named_operations(text, &db.operations()?, o.id);
     let mut parts = vec![];
+    if !named.is_empty() { parts.push(named); }
     if !standing.is_empty() { parts.push(standing); }
     if !tail.is_empty() {
         parts.push(format!("{}\n{}", if joined { "Said in this channel since your last message" } else { "Last messages of the channel" }, tail.join("\n")));
@@ -133,9 +135,43 @@ pub async fn for_delivery(app: &App, to: &Ship, o: &Operation, joined: bool, fro
     Ok(if parts.is_empty() { String::new() } else { block(&parts.join("\n\n")) })
 }
 
+/// One line on the other operations a message names with #, for read_operation. A reference only: it wakes nobody there.
+/// Names are matched as the page does it (`opNames`): the longest that fits, then the open one, then the newest.
+fn named_operations(text: &str, ops: &[Operation], here: i64) -> String {
+    // What stands between backticks is code, not a mention.
+    let text = text.split('`').step_by(2).collect::<Vec<_>>().join(" ").to_lowercase();
+    let part = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    let mut found: Vec<&Operation> = vec![];
+    for (i, _) in text.match_indices('#') {
+        if text[..i].chars().next_back().is_some_and(|c| !c.is_whitespace() && c != '(') { continue; }
+        let rest = &text[i + 1..];
+        let best = ops.iter().filter(|o| o.kind == "op" && !o.name.is_empty()
+                && rest.strip_prefix(&o.name.to_lowercase()).is_some_and(|after| !after.starts_with(part)))
+            .max_by_key(|o| (o.name.len(), o.status != "done", o.id));
+        if let Some(o) = best.filter(|o| o.id != here && !found.iter().any(|f| f.id == o.id)) { found.push(o); }
+    }
+    if found.is_empty() { return String::new(); }
+    let list: Vec<String> = found.iter().take(5)
+        .map(|o| format!("#{} (id {}, {})", o.name, o.id, if o.status == "done" { "closed" } else { "open" })).collect();
+    format!("Operations named, for reference only (read_operation): {}", list.join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_tells_which_operations_it_names() {
+        let op = |id: i64, name: &str, status: &str| Operation { id, name: name.into(), kind: "op".into(), flagship: 1,
+            workdir: "/".into(), status: status.into(), folder: String::new() };
+        let ops = [op(5, "fix", "active"), op(4, "fix bug", "done"), op(3, "Été-2", "active"), op(2, "fix", "done"), op(1, "46", "active")];
+        let said = |t: &str| named_operations(t, &ops, 1);
+        assert_eq!(said("see #fix bug and #été-2."), "Operations named, for reference only (read_operation): #fix bug (id 4, closed), #Été-2 (id 3, open)");
+        assert_eq!(said("(#FIX) #fix"), "Operations named, for reference only (read_operation): #fix (id 5, open)");
+        for none in ["# fix", "## fix", "a#fix", "#fixes", "#fix-2", "#1f4e79", "`#fix`", "```\n#fix\n```", "#46"] {
+            assert_eq!(said(none), "", "{none}"); // #46 is this very operation
+        }
+    }
 
     fn m(id: i64, author: &str, kind: &str, body: &str) -> Message {
         Message { id, op: 1, author: author.into(), kind: kind.into(), body: body.into(), at: 0, thread: 0, calls: None }

@@ -170,7 +170,8 @@ Before 1.2.1 the program showed none: these names stand for commits.
   In its trial of 12 runs, the feature job was finished in 0 of 3 runs with it on, against 3 of 3 with it off.
 
 - **1.2.1**: a "Back to chat" button and idle ships in the isometric office, a flagship who only manages (she gives out
-  all work, so your next message does not wait), and the version shown.
+  all work, so your next message does not wait), the version shown, and `#`
+  in the message box lists the operations and makes their names links.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 
