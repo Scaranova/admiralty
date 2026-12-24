@@ -41,21 +41,9 @@ export function createPanel(el) {
   el.replaceChildren(bar)
 
   const listeners = new Set()
-  const drafts = new Map() // what was typed and not sent, per address
   const phone = matchMedia(PHONE)
   // `asked` is the address the frame was opened with; `url` the channel it shows now (a link can lead away).
-  let frame = null, url = null, asked = null, restored = false, opener = null, inerted = []
-
-  const composer = () => frame?.contentDocument?.getElementById('t')
-  // A recipient filled in by the page is not something he typed.
-  const typed = box => box.value === box.dataset.auto ? '' : box.value
-
-  function keepDraft() {
-    const box = composer()
-    // Before this frame has its draft back, an empty box means nothing.
-    if (!box || !restored) return
-    typed(box) ? drafts.set(url, box.value) : drafts.delete(url)
-  }
+  let frame = null, url = null, asked = null, opener = null, inerted = []
 
   // On a phone the panel covers the office: the rest is out of reach until it closes.
   function modal() {
@@ -74,29 +62,19 @@ export function createPanel(el) {
     el.hidden = false
     modal()
     if (next === url) return frame.focus()
-    keepDraft()
     url = asked = next
-    restored = false
     title.textContent = label
     // A new frame each time: changing the address of one would add to the browser's history.
     frame?.remove()
     frame = document.createElement('iframe')
     frame.title = label
     frame.src = next
-    const mine = frame
-    frame.addEventListener('load', () => {
-      const box = composer()
-      if (frame !== mine || !box) return
-      if (drafts.has(next) && !typed(box)) box.value = drafts.get(next)
-      restored = true
-    })
     el.append(frame)
     frame.focus()
   }
 
   function close() {
     if (el.hidden) return
-    keepDraft()
     el.hidden = true
     modal()
     // Gone with its socket and animations: nothing runs behind a closed panel.
@@ -124,10 +102,7 @@ export function createPanel(el) {
     if (e.data?.type === 'admiralty-panel-close') close()
     else if (e.data?.type === 'admiralty-panel-title' && typeof e.data.text === 'string') {
       title.textContent = frame.title = e.data.text
-      const next = validId(e.data.at) ? `/?embed=1&op=${e.data.at}` : asked
-      // The restored draft leaves with the composer: kept here too, it would come back once sent.
-      if (next !== url && url === asked && restored) drafts.delete(url)
-      url = next
+      url = validId(e.data.at) ? `/?embed=1&op=${e.data.at}` : asked
     }
   })
   // Keys typed in the panel are not the office's shortcuts.

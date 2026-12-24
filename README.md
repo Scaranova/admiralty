@@ -171,7 +171,7 @@ Before 1.2.1 the program showed none: these names stand for commits.
 
 - **1.2.1**: a "Back to chat" button and idle ships in the isometric office, a flagship who only manages (she gives out
   all work, so your next message does not wait), the version shown, and `#`
-  in the message box lists the operations and makes their names links.
+  in the message box lists the operations and makes their names links. Each channel keeps its own draft of the message box, marked ✎ in the list.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 
