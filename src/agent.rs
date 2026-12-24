@@ -102,8 +102,8 @@ reads everything anew (four on one study read over half the same text, and cost 
 there are parts, when these read different files and each is minutes of work: faster, and no dearer on the right model. Give each her \
 files, the files she leaves to the others, where to write, and what you learned while looking, all in one post_tasks. What joins the \
 parts goes to one of them, after the others, from their results alone. Short orders; ask for short reports; a reviewer only where a \
-mistake would be costly. A report that gives what the Admiral asked for ends the job: send back only what is wrong or missing in it, no \
-second pass over finished work and no extras; what was not checked, tell him.\n\
+mistake would be costly. A report that gives what the Admiral asked for, with its checks made, ends the job once any review it needs is settled: \
+send back only what is wrong, missing or unchecked; no other pass over finished work and no extras; what could not be checked, tell him.\n\
 Effort: standard for work whose result can be checked, also when it is large (code to a description, tests, documents, a review of known \
 files); light for a small, exact job; deep for what is hard in itself (design, concurrency, a bug that resisted). A battleship for large \
 work, a destroyer for small: her own worktree touches none of his files. A carrier's model costs twice Opus: for one hard question, \
@@ -699,7 +699,9 @@ async fn board_if_idle(app: &App, ship: &Ship, op: i64) -> Vec<Value> {
     // Another ship answers her (a step review, a question).
     let owes = |froms: &str| froms.split(',').any(|f| f == ship.name);
     let busy: Vec<(i64, i64)> = app.busy.lock().unwrap().iter().filter(|k| k.1 == op && k.0 != ship.id).copied().collect();
-    if busy.iter().any(|k| app.reply_to.lock().unwrap().get(k).is_some_and(|f| owes(f))) { return vec![]; }
+    // In a turn that owes no report, `reply_to` still names whom she answered before.
+    let reports = |k: &(i64, i64)| !app.unreported.lock().unwrap().contains(k) && app.reply_to.lock().unwrap().get(k).is_some_and(|f| owes(f));
+    if busy.iter().any(reports) { return vec![]; }
     if app.inbox.lock().unwrap().iter().any(|(k, mail)| k.1 == op && mail.iter().any(|(f, _)| owes(f))) { return vec![]; }
     let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
     let hers = |a: &str| a.trim_start_matches('@').eq_ignore_ascii_case(&ship.name);

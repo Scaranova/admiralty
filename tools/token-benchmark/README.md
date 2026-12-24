@@ -202,7 +202,7 @@ flagship, who takes an extra turn. That is a real cost of `after` and is counted
 
 | Process | Can write in |
 |---|---|
-| Every command a session runs | `/tmp`, the repository, the run's own home (worktrees) and temporary folder, `~/.claude/shell-snapshots` and `session-env` |
+| Every command a session runs | `/tmp`, the repository, the run's own home (worktrees), its output folder (fleet runs only) and temporary folder, `~/.claude/shell-snapshots` and `session-env` |
 | `claude` itself | the same, and `~/.claude`: it renews the login and writes its session logs there |
 | `claude`'s file tools (Edit, Write) | the same, but in `~/.claude` only the project folders of the run (its memory) and `plans`: deny rules close everything else, there or not, such as a new `CLAUDE.md` or `rules/` |
 | The daemon | the same as `claude`, and the run's database and results |
