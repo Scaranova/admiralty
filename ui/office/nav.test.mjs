@@ -111,3 +111,20 @@ test('operations keep their table; a full hall says so', () => {
   assert.notEqual(seating.slot(8), slot);
   assert.equal(seating.setOperations(Array.from({ length: BASE_SLOTS + 1 }, (_, i) => i)), false);
 });
+
+test('a stroll goes to a free place other than hers', () => {
+  const layout = buildLayout(0), seating = createSeating(layout, createGrid(layout));
+  seating.setShips([1, 2, 3]);
+  seating.claim(2, { room: 'archive' });
+  let last = null;
+  for (let n = 1; n < 40; n++) {
+    const got = seating.claim(1, { room: 'archive', stroll: n });
+    assert.ok(got.key.startsWith('archive#'));
+    assert.notEqual(got.key, last);
+    assert.notEqual(got.key, seating.at(2).key);
+    last = got.key;
+  }
+  // More strollers than places: on the floor of the corridor, still on free ground.
+  seating.setShips([...Array(20).keys()]);
+  for (let id = 0; id < 20; id++) assert.ok(seating.claim(id, { room: 'corridor', stroll: 1 }));
+});

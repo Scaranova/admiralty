@@ -4,7 +4,7 @@
 const $ = id => document.getElementById(id);
 const PHONE = '(max-width:640px)';
 const TITLES = { fleet: 'Fleet', alerts: 'Awaiting you', orders: 'Order board' };
-const ACTIVITY = { away: 'away', idle: 'in the lounge', think: 'thinking', work: 'working', review: 'reviewing',
+const ACTIVITY = { unknown: 'unknown', off: 'off duty', idle: 'on standby', think: 'thinking', work: 'working', review: 'reviewing',
                    attention: 'needs you', wait: 'waiting', damaged: 'damaged', talk: 'talking' };
 const LIGHT = { auto: 'Auto', day: 'Day', night: 'Night' };
 const MOTION = { auto: 'Auto', reduce: 'Calm', full: 'Full' };
@@ -97,7 +97,7 @@ export function createHud({ store, scene, director, openShip, openOp, layout, ma
       return { id: s.id, name: s.name, role: s.role, color: s.color, activity: d.activity, op: d.op, where: d.op == null ? '' : opName(d.op) };
     }).filter(s => match(s.name, s.role, ACTIVITY[s.activity] || s.activity, s.where));
     // Those who are about come first, those who need him before all.
-    const rank = s => (s.activity === 'attention' ? 0 : s.activity === 'away' ? 2 : 1);
+    const rank = s => (s.activity === 'attention' ? 0 : s.activity === 'unknown' || s.activity === 'off' ? 2 : 1);
     list.sort((a, b) => rank(a) - rank(b));
     return { ops, list };
   }
@@ -111,7 +111,7 @@ export function createHud({ store, scene, director, openShip, openOp, layout, ma
         h('button', { type: 'button', class: 'row', 'data-key': `ship${s.id}`, onclick: () => go(() => openShip(s.id)) },
           h('b', { text: s.name }),
           h('small', { text: [s.role, ACTIVITY[s.activity] || s.activity, s.where].filter(Boolean).join(' · ') })),
-        s.activity !== 'away' && h('button', { type: 'button', class: 'locate', 'data-key': `find${s.id}`, 'aria-label': `Show ${s.name} on the floor`,
+        h('button', { type: 'button', class: 'locate', 'data-key': `find${s.id}`, 'aria-label': `Show ${s.name} on the floor`,
           title: 'Show on the floor', text: '◎', onclick: () => go(() => { scene.focus({ ship: s.id }); if (!view) $('scene').focus(); }) }));
       if (/^#[0-9a-f]{6}$/i.test(s.color || '')) li.style.setProperty('--c', s.color);
       return li;

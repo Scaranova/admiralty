@@ -171,6 +171,12 @@ export function createSeating(layout, grid) {
     const i = list.findIndex((s, k) => !taken.has(`${group}#${k}`) && !crowded(id, s));
     return i < 0 ? null : spot(`${group}#${i}`, list[i], group);
   }
+  /** Any free seat but the one she has: a stroll goes somewhere else each time. */
+  function wander(id, group, list) {
+    const now = held.get(id)?.key, taken = new Set([...held.values()].map(h => h.key));
+    const free = list.map((s, k) => spot(`${group}#${k}`, s, group)).filter(s => s.key !== now && !taken.has(s.key) && !crowded(id, s));
+    return free[Math.floor(Math.random() * free.length)] || null;
+  }
   /** No seat left: a free place on the floor, as near as possible to `p`, turned towards it. */
   function beside(id, p, group, from = 0.85) {
     for (let r = from; r < 9; r += 0.35) {
@@ -204,7 +210,8 @@ export function createSeating(layout, grid) {
       got = own ? spot(`desk#${n}`, own, 'desk') : (held.get(id)?.group === 'desk' ? held.get(id) : beside(id, layout.rooms.desk, 'desk'));
     } else {
       if (!Object.hasOwn(layout.seats, place.room)) return null;
-      got = take(id, place.room, layout.seats[place.room]) || beside(id, layout.rooms[place.room], place.room);
+      const list = layout.seats[place.room];
+      got = (place.stroll ? wander : take)(id, place.room, list) || beside(id, layout.rooms[place.room] || layout[place.room], place.room);
     }
     held.set(id, got);
     return got;
