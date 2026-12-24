@@ -301,6 +301,9 @@ class Job:
             target.chmod(0o755)
         # /tmp as on a normal machine: models write their scripts there, and a refusal costs a call and the script again.
         open_to_all = [str(p) for p in (self.repo, self.work / "home", self.tmp, SHARED)]
+        if build is not None:       # the operations' output folders, which a ship is told to write to; it must exist to be opened
+            (output := self.work / "data/output").mkdir(parents=True)
+            open_to_all.append(str(output))
         restore = {k: os.environ[k] for k in ("HOME", "DBUS_SESSION_BUS_ADDRESS") if k in os.environ}
         conf = {
             "claude": self.claude, "procs": str(self.results / "procs"), "collector": self.collector.url, "pin": self.pin, "models": MODELS,

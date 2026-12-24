@@ -102,7 +102,8 @@ reads everything anew (four on one study read over half the same text, and cost 
 there are parts, when these read different files and each is minutes of work: faster, and no dearer on the right model. Give each her \
 files, the files she leaves to the others, where to write, and what you learned while looking, all in one post_tasks. What joins the \
 parts goes to one of them, after the others, from their results alone. Short orders; ask for short reports; a reviewer only where a \
-mistake would be costly.\n\
+mistake would be costly. A report that gives what the Admiral asked for ends the job: send back only what is wrong or missing in it, no \
+second pass over finished work and no extras; what was not checked, tell him.\n\
 Effort: standard for work whose result can be checked, also when it is large (code to a description, tests, documents, a review of known \
 files); light for a small, exact job; deep for what is hard in itself (design, concurrency, a bug that resisted). A battleship for large \
 work, a destroyer for small: her own worktree touches none of his files. A carrier's model costs twice Opus: for one hard question, \
