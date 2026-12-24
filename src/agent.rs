@@ -721,13 +721,13 @@ fn still_open(tasks: &[Value], ship: &Ship, from: &str) -> Option<(String, bool)
     Some((format!("(Order {} of @{} is still open on the board{wait}. If it is finished: complete_task with its id.)", ids.join(", "), ship.name), waited))
 }
 
-/// A ship's report to the flagship while that ship has an open order: one line, so that board and plan are not left
+/// A ship's report to the flagship while that ship has an open order she gave: one line, so that board and plan are not left
 /// behind. Nothing for any other message, nor while her order goes on (a review, a run, an answer she waits for: `tasks`,
 /// from board_if_idle, is empty then); nothing is closed here.
 pub fn close_hint(db: &crate::db::Db, tasks: &[Value], o: &crate::db::Operation, to: &Ship, from: &str, text: &str) -> String {
-    if to.id != o.flagship || to.name == from || !text.starts_with("Report:") || text.starts_with("Report: with the grant") { return String::new(); }
+    if to.id != o.flagship || to.name == from || !text.starts_with("Report:") || text.starts_with("Report: with the grant") || text.starts_with("Report: full review of your branch") { return String::new(); }
     let Some(sender) = db.ships().ok().and_then(|v| v.into_iter().find(|s| s.name == from)) else { return String::new() };
-    let ids: Vec<String> = open_orders(tasks, &sender).into_iter().map(|t| t["id"].to_string()).collect();
+    let ids: Vec<String> = open_orders(tasks, &sender).into_iter().filter(|t| t["author"] == to.name.as_str()).map(|t| t["id"].to_string()).collect();
     if ids.is_empty() { return String::new(); }
     let plan = crate::night_watch::running(db, to.id, o.id);
     // Her report already says the order is open (still_open): only the plan is left to say.
@@ -971,10 +971,16 @@ mod tests {
         let o = db.operation(op).unwrap().unwrap();
         let hint = |to, text: &str| super::close_hint(&db, &db.tasks(op).unwrap(), &o, to, &other.name, text);
         assert_eq!(hint(flag, "Report: done"), "");
+        // An order another ship gave is not hers to close.
+        let third = db.add_task(op, "u", "", &other.name, "Atago", "", "", "").unwrap();
+        db.set_task_status(op, third, "open").unwrap();
+        assert_eq!(hint(flag, "Report: done"), "");
         let id = db.add_task(op, "t", "", &other.name, &flag.name, "", "", "").unwrap();
         db.set_task_status(op, id, "open").unwrap();
         let line = hint(flag, "Report: done");
         assert!(line.contains(&format!("Order {id} of @{}", other.name)) && line.contains("complete_task") && !line.contains("plan"), "{line}");
+        assert!(!line.contains(&format!("Order {third}")) && !line.contains(&format!(", {third}")), "{line}");
+        assert_eq!(hint(flag, "Report: full review of your branch.\nfine"), "");
         assert_eq!(hint(flag, "Look at this"), "");
         assert_eq!(hint(flag, "Report: with the grant of your permission request 7: yes"), "");
         assert_eq!(hint(flag, "Report: done\n(Order 1 is still open on the board.)"), "");
