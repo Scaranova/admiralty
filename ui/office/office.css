@@ -50,7 +50,9 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--
 @media (max-width:640px){
   #topbar{gap:4px;padding:4px 8px;width:auto}
   #topbar strong,#topbar .t,#hud-usage .gauge{display:none}
-  #topbar nav{gap:0;flex:1;justify-content:space-between}
+  /* "Back to chat" and the fuel share the first line, the five buttons have the second. */
+  #hud-usage{margin:0 8px 0 auto}
+  #topbar nav{gap:0;flex:1 0 100%;justify-content:space-between}
   #hud button,.btn{min-height:40px;padding:6px 9px}
   #drawer{left:0;right:0;bottom:0;top:auto;width:auto;height:58dvh;border-radius:var(--r3) var(--r3) 0 0;padding-bottom:env(safe-area-inset-bottom)}
   .chat-panel{width:100vw;height:100dvh;bottom:auto;border-left:0}
