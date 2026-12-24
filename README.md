@@ -155,9 +155,13 @@ The program itself shows no version number: these names stand for commits.
   requests and step reviews, and five cost switches, off by default. Measured with the five on: the six benchmark cases
   cost $2.97, against $3.83 for `3e5c143` (a little older than 1.0.0) and $4.04 for plain Claude Code (sums of medians of
   three runs). It was not faster than `3e5c143` (590 s against 531 s), and most of the gain comes from the five-minute cache.
-- **1.2.0** (being benchmarked): the isometric office at `/office/`, gauges that move continuously, ships aware of the
+- **1.2.0**: the isometric office at `/office/`, gauges that move continuously, ships aware of the
   other operations, questions that no longer block, `/night-watch` with its operations plan, a fix for ships stuck after
-  `/compact`, and four more cost switches, off by default.
+  `/compact`, and four more cost switches. Measured against 1.1.0 with five switches on (both on Opus 5.6, medium effort,
+  three runs per case): equal quality, and the six cases cost $2.77 against $2.94 (sums of medians). The one clear gain is
+  the long conversation, $0.891 against $1.073, and faster; the switches were chosen after seeing that case, so this is not
+  independent proof. Slightly worse: the bug fix takes about 1 s longer, the permission probe costs $0.159 against $0.136.
+  These sums do not compare with those of 1.1.0 above, which come from other runs.
 - **1.3.0** (included, not enabled: no benefit proven): 1.2.0 with flexible effort and models. An order of the board starts at most one model
   below the one its effort allows, and climbs to it when the ship says she is stuck or a second full review still has findings.
   In its trial of 12 runs, the feature job was finished in 0 of 3 runs with it on, against 3 of 3 with it off.
@@ -170,6 +174,9 @@ ADMIRALTY_LADDER=1 ./lan.sh     # or in front of ./target/release/admiralty
 
 `./lan.sh` turns five cost switches on, the ones 1.2.0 is benchmarked with; `=0` turns one off (`ADMIRALTY_CACHE_5M=0 ./lan.sh`).
 Started directly, `./target/release/admiralty` has every switch off unless you set it.
+The five were measured together: no gain is proven for any single one. No run had a real pause, so
+`ADMIRALTY_COMPACT_AT_EXPIRY` and the five-minute cache are untested there. If anything looks odd, turn off
+`ADMIRALTY_COMPACT_AT_EXPIRY` first.
 Every switch is described in [docs/efficiency-switches.md](docs/efficiency-switches.md).
 
 ## Commands
