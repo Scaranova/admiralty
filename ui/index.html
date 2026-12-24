@@ -346,7 +346,7 @@ function draw(box,html){const t=document.createElement('template');t.innerHTML=h
   old.forEach(e=>e.remove())}
 const pfp=(s,cls='pfp')=>s.id?img(s,'default',cls):`<div class="${cls}" style="background:${esc(s.color)}">${esc(s.name[0])}</div>`
 
-async function load(){const d=await api('/api/snapshot'),before=S.ops
+async function load(){const ask=++plansAsked,d=await api('/api/snapshot'),before=S.ops
   S.ships=d.ships;S.ops=d.operations;
   // The draft of a deleted channel goes with it; on arrival, so do those of operations deleted while no page was open.
   const has=id=>S.ops.some(o=>o.id===id)
@@ -357,7 +357,7 @@ async function load(){const d=await api('/api/snapshot'),before=S.ops
   S.service=d.service||{};S.thinks={};(d.thinks||[]).forEach(x=>S.thinks[`${x.ship}:${x.op}`]=x.think);S.models={};(d.models||[]).forEach(x=>S.models[`${x.ship}:${x.op}`]=x.model);S.briefs=d.briefs||{};d.states.forEach(x=>S.states[`${x.ship}:${x.op}`]=x);d.worktrees.forEach(x=>S.wt[`${x.ship}:${x.op}`]=x.dir)
   if(!$('wd').value)$('wd').value=d.home;S.shells={};(d.shells||[]).forEach(x=>S.shells[`${x.ship}:${x.op}`]=x.shells)
   const k=d.tokens||{};S.tok=k.recent||[];S.total=k.totals||{};S.plan=k.plan||[]
-  paused(d.paused);usage(d.usage);$('ver').textContent=d.version||'';$('ver').hidden=!d.version;S.ready=true;plansAsked++;S.plans=d.night_watch_plans;finPlan();gauges();side();stage();board(true)
+  paused(d.paused);usage(d.usage);$('ver').textContent=d.version||'';$('ver').hidden=!d.version;S.ready=true;if(ask===plansAsked||!S.plans)S.plans=d.night_watch_plans;finPlan();gauges();side();stage();board(true)
   if(EMBED&&S.cur&&!op())gone()}  // deleted elsewhere: no composer whose sends would fail
 function paused(at){$('paused').hidden=!at;if(at)$('paused').firstChild.textContent=`Fleet paused since ${new Date(at).toLocaleString([],{dateStyle:'short',timeStyle:'short'})}. Your messages wait until you resume.`}
 function usage(u){S.usage=u;const w=u&&u.info&&u.info.unifiedWindows;if(!w)return
