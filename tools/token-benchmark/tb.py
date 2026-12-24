@@ -89,6 +89,11 @@ SWITCHES_110 = dict.fromkeys(("ADMIRALTY_NAMED_NO_START", "ADMIRALTY_SHORT_TOOLS
                               "ADMIRALTY_COMPACT_ON_ORDER_END", "ADMIRALTY_CACHE_5M"), "1")
 
 
+# 1.2.0 and 1.3.0 are one commit: `v120` with exactly these switches, `v130` with these and the ladder.
+SWITCHES_120 = dict.fromkeys(("ADMIRALTY_SHORT_TOOLS", "ADMIRALTY_CACHE_5M", "ADMIRALTY_COMPACT_BY_DEBT",
+                              "ADMIRALTY_COMPACT_AT_EXPIRY", "ADMIRALTY_ONE_CALL_VERDICT"), "1")
+
+
 def wrong_set(name: str, switches: dict) -> str:
     """Why a run of this build may not start with these switches, "" when it may."""
     if name == "after" and switches != SWITCHES_110:
@@ -96,6 +101,9 @@ def wrong_set(name: str, switches: dict) -> str:
     needed = SWITCHES_110 | {"ADMIRALTY_LADDER": "1"}
     if name == "poc" and switches != needed:
         return f"`poc` is 1.1.0 and the ladder: its runs need exactly {', '.join(needed)}, each at 1; given: {switches}"
+    needed = SWITCHES_120 | ({"ADMIRALTY_LADDER": "1"} if name == "v130" else {})
+    if name in ("v120", "v130") and switches != needed:
+        return f"`{name}` needs exactly {', '.join(needed)}, each at 1; given: {switches}"
     return ""
 
 

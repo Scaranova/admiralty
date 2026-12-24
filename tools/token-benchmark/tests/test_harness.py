@@ -976,6 +976,10 @@ class Builds(unittest.TestCase):
                                ("poc", five), ("poc", six | {"ADMIRALTY_LADDER": "0"}),
                                ("poc", six | {"ADMIRALTY_EXTRA": "1"})):
             self.assertTrue(tb.wrong_set(name, switches), (name, switches))
+        off, on = known["v120"]["switches"], known["v130"]["switches"]
+        self.assertEqual((known["v120"]["ref"], on), (known["v130"]["ref"], off | {"ADMIRALTY_LADDER": "1"}))
+        self.assertEqual((tb.wrong_set("v120", off), tb.wrong_set("v130", on)), ("", ""))
+        self.assertTrue(tb.wrong_set("v120", on) and tb.wrong_set("v130", off))
         # Through the command line, before anything is built or run.
         root = Path(tempfile.mkdtemp(prefix="tb-test-", dir="/var/tmp"))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
