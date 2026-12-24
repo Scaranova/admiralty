@@ -1,6 +1,7 @@
 //! Slash commands. Direct ones are answered by the daemon and wake nobody. Standing orders are markdown files:
 //! the built-in ones in commands/, the Admiral's own in ~/.config/admiralty/commands/ (same name: his wins).
 
+use crate::caller::Caller;
 use crate::db::{Operation, Ship};
 use crate::{agent, context, App};
 use serde_json::{json, Value};
@@ -13,7 +14,7 @@ const BUILTIN: [(&str, &str); 7] = [
     ("night-watch", include_str!("../commands/night-watch.md")),
 ];
 
-const DIRECT: [(&str, &str, &str); 10] = [
+const DIRECT: [(&str, &str, &str); 12] = [
     ("help", "[command]", "this list, or the full text of one command"),
     ("status", "", "who is doing what, in every operation"),
     ("orders", "", "the order board of this channel"),
@@ -24,7 +25,12 @@ const DIRECT: [(&str, &str, &str); 10] = [
     ("resume", "", "take up the work where /pause stopped it"),
     ("knowledge", "[query]", "what the ships learned about this channel's repository"),
     ("compact", "", "summarise the ships' context; the thread stays"),
+    ("remember", "[--all] <fact>", "save a fact for this channel's repository, with --all for every one; yours alone"),
+    ("forget", "<id>", "delete a fact of the shared knowledge and show its text; yours alone"),
 ];
+
+/// The Admiral's alone: not for a process a ship started, whatever it claims to be.
+const HIS: [&str; 2] = ["remember", "forget"];
 
 const SCOUT_MODEL: &str = "haiku";
 
@@ -78,6 +84,27 @@ fn notice(text: impl Into<String>) -> Value { json!({"ok": true, "notice": text.
 /// Nothing was done: the chat shows why and gives the text back.
 fn refused(text: impl Into<String>) -> Value { json!({"ok": false, "notice": text.into()}) }
 
+async fn caller(app: &App, peer: std::net::SocketAddr) -> Caller {
+    let ships = app.pids.lock().unwrap().iter().map(|(seat, pid)| (*pid, *seat)).collect();
+    let port = crate::addr().rsplit_once(':').and_then(|(_, p)| p.parse().ok()).unwrap_or(0);
+    tokio::task::spawn_blocking(move || crate::caller::who(peer, port, &ships)).await.unwrap_or(Caller::Ship(None))
+}
+
+/// Whether the hub call in the name of `seat` (ship, operation) may be hers: not when it comes from another ship's
+/// process, or from one of the daemon's that cannot be told. What no longer looks like a ship's passes (see the README).
+pub async fn own_seat(app: &App, peer: std::net::SocketAddr, seat: (i64, i64)) -> bool {
+    match caller(app, peer).await {
+        Caller::Outside => true,
+        Caller::Ship(s) => s == Some(seat),
+    }
+}
+
+/// The refusal of a command the client at `peer` may not give; None when it may.
+pub async fn barred(app: &App, name: &str, peer: std::net::SocketAddr) -> Option<Value> {
+    if !HIS.contains(&name) { return None; }
+    (caller(app, peer).await != Caller::Outside).then(|| refused(format!("`/{name}` is the Admiral's alone, and this request comes from a process a ship started, or one that cannot be told apart. Nothing was done: type it in Admiralty's own page.")))
+}
+
 /// Run a command typed in channel `op` (none on the home page).
 pub async fn run(app: Arc<App>, name: &str, args: &str, op: Option<i64>, workdir: Option<String>) -> anyhow::Result<Value> {
     let channel = match op { Some(id) => app.db.lock().await.operation(id)?, None => None };
@@ -104,6 +131,8 @@ async fn direct(app: &Arc<App>, name: &str, args: &str, channel: Option<Operatio
     Ok(match name {
         "orders" => notice(orders(app, &o).await?),
         "knowledge" => notice(crate::knowledge::list(app, o.id, args).await?),
+        "remember" => crate::knowledge::by_hand(app, &o.workdir, args).await?.map_or_else(refused, notice),
+        "forget" => crate::knowledge::strike(app, args).await?.map_or_else(refused, notice),
         "recall" => recall(app, args, &o).await?,
         "clear" => { crate::clear_operation(app, o.id).await?; json!({"ok": true}) }
         _ => if crate::compact_operation(app, o.id).await? { json!({"ok": true}) } else { refused("Nothing to compact here.") },
