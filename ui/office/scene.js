@@ -623,6 +623,8 @@ export function createScene(canvas, { characters, reducedMotion = false } = {}) 
 
   return {
     setShips, setOperations, moveTo, setActivity, setVisible, setMarker, bubble, focus, rotate, zoom, pan, setBoard,
+    /** Nobody would see a walk: reduced motion, hidden page or covered scene. */
+    isStill: instantly,
     setNight(on) { nightGoal = on ? 1 : 0; if (still || performance.now() - started < 1500) { nightK = nightGoal; rooms.setNight(nightK); } invalidate(); },
     setReducedMotion(on) {
       still = !!on; overlay.classList.toggle('still', still);

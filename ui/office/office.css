@@ -14,6 +14,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--sea);color:var(-
 #hud-usage.high i{background:var(--alert)}
 .btn,#hud button{font:inherit;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 10px;text-decoration:none;cursor:pointer;white-space:nowrap;pointer-events:auto}
 .btn:hover,#hud button:hover{border-color:var(--navy)}
+#hud-leave{background:var(--navy);border-color:var(--navy);color:#fff;font-weight:600}
+#hud-leave:hover{background:var(--ink)}
 :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 #hud-status{margin:8px;width:max-content;max-width:calc(100% - 16px);padding:4px 10px;border-radius:8px;background:var(--paper);color:var(--alert)}
 #hud-status:empty{display:none}
@@ -48,6 +50,6 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--sea);color:var(-
   #topbar{gap:4px 8px;padding:5px 8px;width:auto}
   #topbar strong,#topbar .t,#hud-usage .gauge{display:none}
   #topbar nav{gap:4px}
-  #hud button,.btn{min-height:36px}
+  #hud button,.btn{min-height:36px;line-height:26px}
   #drawer{left:0;right:0;bottom:0;top:auto;width:auto;height:58dvh;border-radius:12px 12px 0 0;padding-bottom:env(safe-area-inset-bottom)}
 }

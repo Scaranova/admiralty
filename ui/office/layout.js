@@ -94,6 +94,9 @@ export function buildLayout(slots = 0) {
   // Handed out sofa by sofa, so that the first to rest do not crowd one of them.
   seats.lounge = [0, 4, 6, 9, 2, 7, 13, 8, 1, 11, 5, 3, 10, 12].map(i => seats.lounge[i]);
 
+  // --- corridor: standing places along the wall, clear of the doorways, for those who stroll
+  seats.corridor = [-15, -8.6, -6.2, 0, 2, 4, 8.6, 10.6].map(x => seat(x, -3.4, 0));
+
   // --- meeting hall: one round table per operation slot, five chairs, five standing places between them
   const tables = [];
   for (let c = 0; c < columns; c++) for (const z of TABLE.rows) {

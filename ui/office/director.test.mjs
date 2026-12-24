@@ -1,5 +1,5 @@
 // node --test ui/office/
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDirector, decide } from './director.js';
 import { createStore } from './store.js';
@@ -12,8 +12,8 @@ const tick = () => new Promise(r => setImmediate(r));
 
 test('each real state has one activity and place', () => {
   const rows = [
-    [{}, 'away', null],
-    [{ '2:1': ['docked'] }, 'away', null],
+    [{}, 'off', { room: 'lounge' }],
+    [{ '2:1': ['docked'] }, 'off', { room: 'lounge' }],
     [{ '2:1': ['standby'] }, 'idle', { room: 'lounge' }],
     [{ '2:1': ['thinking'] }, 'think', { room: 'desk' }],
     [{ '2:1': ['working', '🔧 edits src/main.rs'] }, 'work', { room: 'desk' }],
@@ -39,13 +39,13 @@ test('a ship in several operations shows the most pressing one', () => {
   }
 });
 
-test('what awaits the Admiral comes before everything, but an absent ship stays absent', () => {
+test('what awaits the Admiral comes before everything, but not from a ship off duty', () => {
   const list = [{ id: 9, op: 7, ship: 2, kind: 'question', text: 'Which port?' }];
   for (const st of [{ '2:7': ['waiting'] }, { '2:7': ['thinking'], '2:1': ['error'] }, { '2:7': ['standby'], '2:1': ['working'] }]) {
     const d = of(st, list, [{ from: 2, to: 1, op: 1, text: 'hi' }]);
     assert.deepEqual([d.activity, d.op, d.detail], ['attention', 7, 'Which port?']);
   }
-  for (const st of [{}, { '2:7': ['docked'] }]) assert.equal(of(st, list).activity, 'away');
+  for (const st of [{}, { '2:7': ['docked'] }]) assert.equal(of(st, list).activity, 'off');
   assert.equal(of({ '2:7': ['docked'], '2:1': ['working'] }, list).activity, 'work');
   assert.equal(of({ '1:1': ['working'] }, list, [], nagato).activity, 'work');
 });
@@ -55,7 +55,7 @@ function fakeScene() {
   const rec = name => (...a) => { calls.push([name, ...a]); };
   return {
     calls, moves: id => calls.filter(c => c[0] === 'moveTo' && c[1] === id).map(c => c[2]),
-    setVisible: rec('setVisible'), setActivity: rec('setActivity'), setMarker: rec('setMarker'), bubble: rec('bubble'),
+    setVisible: rec('setVisible'), setActivity: rec('setActivity'), setMarker: rec('setMarker'), isStill: () => calls.still, bubble: rec('bubble'),
     moveTo: (...a) => { calls.push(['moveTo', ...a]); return Promise.resolve(); },
   };
 }
@@ -74,11 +74,16 @@ function fakeDaemon(init = {}) {
   return d;
 }
 
+// A director left running would keep the process alive with its stroll timer.
+const started = [];
+after(() => started.forEach(d => d.stop()));
+
 async function setup(daemon) {
   const store = createStore({ fetch: daemon.fetch, WebSocket: daemon.WebSocket, url: () => 'ws://test/ws' });
   const scene = fakeScene();
   const director = createDirector({ store, scene });
   director.start();
+  started.push(director);
   await store.start();
   await tick();
   return { store, scene, director };
@@ -91,9 +96,9 @@ test('a page opened late shows the current states and what already awaits', asyn
   assert.deepEqual(store.attention(), [{ id: 4, op: 1, ship: 2, kind: 'question', text: 'Which port?' }]);
   assert.equal(director.describe(1).activity, 'work');
   assert.equal(director.describe(2).activity, 'attention');
-  assert.equal(director.describe(3).activity, 'away');
+  assert.equal(director.describe(3).activity, 'off');
   assert.deepEqual(scene.moves(2), [{ room: 'front' }]);
-  assert.deepEqual(scene.moves(3), []);
+  assert.ok(scene.calls.some(c => c[0] === 'setVisible' && c[1] === 3 && c[2] === true), 'off duty, yet in the building');
   assert.ok(scene.calls.some(c => c[0] === 'setMarker' && c[1] === 2 && c[2] === 'attention'));
 
   // Answered: the daemon says so, and she goes back to work.
@@ -102,6 +107,44 @@ test('a page opened late shows the current states and what already awaits', asyn
   await daemon.send({ kind: 'attention' });
   assert.equal(director.describe(2).activity, 'think');
   assert.deepEqual(scene.moves(2).at(-1), { room: 'desk' });
+  store.stop();
+});
+
+test('idle ships stroll one at a time, stop for work, and rest in the lounge after it', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const daemon = fakeDaemon({ operations: [] });
+  const { store, scene, director } = await setup(daemon);
+  const count = () => SHIPS.map(s => scene.moves(s.id).length);
+  const total = () => count().reduce((a, b) => a + b);
+  assert.deepEqual(count(), [1, 1, 1], 'all are there with no operation');
+  for (let n = 4; n < 24; n++) {
+    t.mock.timers.tick(3000);
+    await tick();
+    assert.ok(total() >= n && total() <= n + 2, `${total()} moves, expected about ${n}`);
+  }
+  const places = new Set(SHIPS.flatMap(s => scene.moves(s.id)).map(p => p.room));
+  for (const room of places) assert.ok(['lounge', 'corridor', 'command', 'archive'].includes(room), room);
+
+  scene.calls.still = true;
+  const before = total();
+  t.mock.timers.tick(60000);
+  assert.equal(total(), before, 'nobody watches: nobody walks');
+  scene.calls.still = false;
+
+  await daemon.send({ kind: 'state', ship: 2, op: 1, state: 'working', detail: '' });
+  assert.deepEqual(scene.moves(2).at(-1), { room: 'desk' });
+  const hers = scene.moves(2).length;
+  for (let n = 0; n < 20; n++) { t.mock.timers.tick(3000); await tick(); }
+  assert.equal(scene.moves(2).length, hers, 'work keeps her at her desk');
+  await daemon.send({ kind: 'state', ship: 2, op: 1, state: 'standby', detail: '' });
+  assert.deepEqual(scene.moves(2).at(-1), { room: 'lounge' });
+  for (let n = 0; n < 40; n++) { t.mock.timers.tick(3000); await tick(); }
+  assert.ok(scene.moves(2).length > hers + 1, 'and she strolls again');
+
+  director.stop();
+  const end = total();
+  t.mock.timers.tick(60000);
+  assert.equal(total(), end);
   store.stop();
 });
 
@@ -163,7 +206,7 @@ test('ordinary text is no conversation', async () => {
   store.stop();
 });
 
-test('a pause sends everyone home, and shells keep a ship at her desk', async () => {
+test('a pause sends everyone off duty, and shells keep a ship at her desk', async () => {
   const daemon = fakeDaemon({ states: [{ ship: 2, op: 1, state: 'standby', detail: '' }],
                               shells: [{ ship: 2, op: 1, shells: [{ label: 'Tests (~10 min)', since: 1 }] }] });
   const { store, director } = await setup(daemon);
@@ -172,7 +215,7 @@ test('a pause sends everyone home, and shells keep a ship at her desk', async ()
   await daemon.send({ kind: 'shells', ship: 2, op: 1, shells: [] });
   await daemon.send({ kind: 'state', ship: 2, op: 1, state: 'docked', detail: '' });
   assert.equal(store.state.paused, 5);
-  assert.equal(director.describe(2).activity, 'away');
+  assert.equal(director.describe(2).activity, 'off');
   store.stop();
 });
 

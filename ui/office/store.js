@@ -9,7 +9,8 @@ const key = x => `${x.ship}:${x.op}`;
 const activeOps = ops => ops.filter(o => o.kind === 'op' && o.status !== 'done');
 
 /**
- * `store.state`: {ships, operations, states, shells, usage, paused, tasks, messages, connected}.
+ * `store.state`: {ships, operations, states, shells, usage, paused, tasks, messages, connected, known}.
+ * `known`: `states` is what the daemon last said; false before the first answer and once it is out of reach.
  * `states` and `shells` are keyed "ship:op"; `tasks` and `messages` by operation id (`messages` holds only
  * what arrived since the page opened).
  * Kinds for `on`: 'change' (any reload), 'attention', 'connection' (an open connection was lost; the reload
@@ -22,7 +23,7 @@ export function createStore(env = {}) {
   const url = env.url || (() => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
 
   const state = { ships: [], operations: [], states: new Map(), shells: new Map(), usage: null, paused: null,
-                  tasks: new Map(), messages: new Map(), connected: false };
+                  tasks: new Map(), messages: new Map(), connected: false, known: false };
   const listeners = new Map();
   let waiting = [];          // what awaits the Admiral
   let attentionAsked = 0;    // only the answer to the latest request counts
@@ -73,6 +74,7 @@ export function createStore(env = {}) {
     state.ships = d.ships || [];
     state.operations = d.operations || [];
     state.states = new Map((d.states || []).map(x => [key(x), { state: x.state, detail: x.detail }]));
+    state.known = true;
     state.shells = new Map((d.shells || []).map(x => [key(x), x.shells]));
     state.usage = d.usage || null;
     state.paused = d.paused ?? null;
@@ -130,7 +132,8 @@ export function createStore(env = {}) {
 
   /** Nothing is known while the daemon is out of reach: old states would show work that may have stopped. */
   function forget() {
-    if (!state.states.size && !state.shells.size && !waiting.length) return;
+    if (!state.known) return;
+    state.known = false;
     state.states.clear();
     state.shells.clear();
     waiting = [];

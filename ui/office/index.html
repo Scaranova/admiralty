@@ -14,6 +14,7 @@
 <canvas id="scene" tabindex="0" aria-label="Isometric view of the naval headquarters"></canvas>
 <div id="hud">
   <header id="topbar">
+    <a class="btn" id="hud-leave" href="/" aria-label="Leave the office, back to the chat">← Back to chat</a>
     <strong>⚓ Headquarters</strong>
     <span id="hud-usage" title="Plan usage"><span class="gauge" aria-hidden="true" hidden><i></i></span><span class="pct"></span></span>
     <nav aria-label="Headquarters">
@@ -22,7 +23,6 @@
       <button type="button" id="hud-orders" aria-controls="drawer" aria-expanded="false" aria-keyshortcuts="b" aria-label="Order board" title="Order board ( b )">📋<span class="t"> Orders</span></button>
       <button type="button" id="hud-light"></button>
       <button type="button" id="hud-motion"></button>
-      <a class="btn" href="/" aria-label="Chat view">💬<span class="t"> Chat view</span></a>
     </nav>
   </header>
   <p id="hud-status" role="status"></p>

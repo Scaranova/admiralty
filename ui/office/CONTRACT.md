@@ -21,7 +21,7 @@ Units: metres, Y up, floor at y=0. Characters face +Z, 1.7 to 2.1 m tall (the sc
 - `store.state`: `{ships, operations, states, usage, paused, tasks, messages}`. `states` is a Map keyed `"ship:op"` -> `{state, detail}`; `tasks` and `messages` are Maps keyed by op id.
 - `store.on(kind, fn) -> off`: `change` (any reload), `connection` (an open connection was lost), and the raw websocket kinds `state`, `message`, `update`, `tasks`, `pins`, `usage`, `paused`, `shells`.
 - `store.attention() -> [{id, op, ship, kind:'permission'|'question', text}]`: what truly awaits the Admiral. Listen to the kind `attention` for its changes.
-- Beyond the above, `store.state` has `shells` (Map keyed `"ship:op"`) and `connected`; `messages` holds only what arrived since the page opened.
+- Beyond the above, `store.state` has `shells` (Map keyed `"ship:op"`), `connected` and `known` (false while the daemon is out of reach); `messages` holds only what arrived since the page opened.
 
 `GET /api/attention` -> `[{id, op, ship, kind, text, at, request?}]`, oldest first; the websocket event `{kind:'attention'}` says to read it again.
 `id` is the message's id in the chat, `at` its time in ms; `text` is the question, or the summary of the tool call. `request` (permissions only) is the number for `POST /api/permissions/{request}`.
@@ -29,12 +29,13 @@ A request to a supervisor is listed once it has waited ten minutes; the supervis
 
 ## director.js (Musashi)
 `createDirector({store, scene}) -> {start(), stop(), describe(shipId) -> {activity, op, detail}}`.
-Pure core, tested with node: `decide(ship, states, attention, recent, ships) -> {activity, op, target, detail}`; `target` is a place for `moveTo`, null when away.
+Pure core, tested with node: `decide(ship, states, attention, recent, ships) -> {activity, op, target, detail}`; `target` is a place for `moveTo`, never null.
 
 | Real state | activity | place |
 |---|---|---|
-| no state, or `docked` | `away` | absent |
-| `standby` | `idle` | `lounge` |
+| unknown: the daemon is out of reach | `away` | absent |
+| no state, or `docked` | `off` | strolls |
+| `standby` | `idle` | `lounge`, then strolls |
 | `thinking` | `think` | own `desk` |
 | `working` | `work` | own `desk` |
 | `working`, detail starts `review:` | `review` | `review` |
@@ -44,7 +45,10 @@ Pure core, tested with node: `decide(ship, states, attention, recent, ships) -> 
 | `error` | `damaged` | `dock` |
 | ship-to-ship message event | `talk`, a few seconds, then back | beside the recipient |
 
-Beside a ship who is absent: own `desk` instead.
+Beside a ship who is off duty: own `desk` instead.
+
+Strolling is drawn only: no request, no ship started. Every few seconds one idle ship at rest walks to a free place in the
+lounge, the corridor, the command room or the archive; none while `scene.isStill()`.
 
 A ship in several operations shows one body: attention > error > working > thinking > waiting > standby > docked.
 Never show an activity that no state or event supports.
@@ -52,11 +56,12 @@ Never show an activity that no state or event supports.
 ## scene.js (Yamato)
 `createScene(canvas, {characters, reducedMotion}) -> scene`
 - `setShips(ships)`; `setOperations(ops)` (one table with a name board per active operation of kind `op`).
-- `moveTo(shipId, place) -> Promise`, resolved on arrival or when superseded. `place`: `{room:'desk'|'review'|'front'|'lounge'|'dock'|'archive'|'command'}`, `{op: id}` or `{ship: id}`. The scene allots seats; reduced motion teleports.
+- `moveTo(shipId, place) -> Promise`, resolved on arrival or when superseded. `place`: `{room:'desk'|'review'|'front'|'lounge'|'dock'|'archive'|'command'|'corridor', stroll?}` (`stroll`, a number: any free seat but hers), `{op: id}` or `{ship: id}`. The scene allots seats; reduced motion teleports.
 - `setActivity(shipId, activity)`, `setVisible(shipId, bool)`, `setMarker(shipId, null|'attention')`, `bubble(shipId, text, ms)`.
 - `focus({ship}|{op}|{room})`, `rotate(steps)`, `zoom(factor)`, `pan(dx, dz)`, `setNight(bool)`, `setReducedMotion(bool)`.
 - `setBoard(tasks)`: wall order board, `[{id, summary, assignee, status}]`.
 - `on('pick', fn)`: `{type:'ship'|'op'|'board'|'floor', id?}`; `on('hover', fn)`: same.
+- `isStill()`: walks are not shown (reduced motion, hidden page, covered scene).
 - `stats() -> {fps, drawCalls, triangles}`, `dispose()`. No rendering while `document.hidden`.
 - `setPaused(bool)`: same rules as a hidden page (walks end at once, no frames), for when the scene is wholly covered (the panel on a phone).
 - `setInsets({left, right, top, bottom})`: pixels covered by panels on each side, omitted ones are 0; the view centres on what remains.

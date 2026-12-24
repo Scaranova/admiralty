@@ -1,11 +1,17 @@
 // Turns the fleet's real state into what each character does. It only reads the store and calls the
-// scene: no request, no token, and no activity that a state or an event does not support.
+// scene: no request, no token, and no activity that a state or an event does not support. Ships with nothing
+// to do stroll about the building; that is only drawn.
 
 /** How long a ship stays beside the one she wrote to, counted from her arrival. */
 const TALK_MS = 4000;
 /** And at most, should she never arrive (hidden tab, superseded walk). */
 const TALK_MAX_MS = 20000;
 const BUBBLE_CHARS = 120;
+/** One idle ship sets off each time, whatever their number: few walk at once, and the scene stays light. */
+const STROLL_MS = [1200, 3000];
+/** Where they stroll. Never the front rug, the dock or the review desk: being there means something. */
+const STROLL_ROOMS = ['lounge', 'lounge', 'corridor', 'corridor', 'command', 'archive'];
+const IDLE = new Set(['idle', 'off']);
 
 const RANK = { error: 5, working: 4, thinking: 3, waiting: 2, standby: 1 };
 /** `→ @Name: text`, the line the daemon writes for a message between ships. */
@@ -33,15 +39,16 @@ const beside = (shipId, states) => shipId != null && present(shipId, states) ? {
  * The one thing a ship is doing, whatever the number of operations she is in.
  * `recent`: the ship-to-ship messages still being delivered, [{from, to, op, text}], oldest first.
  * `ships` (the snapshot's) is needed to find the ship a permission request is addressed to.
- * Returns {activity, op, target, detail}; `target` is a place for scene.moveTo, null when she is away.
+ * Returns {activity, op, target, detail}; `target` is a place for scene.moveTo. `off`: no session is open for her.
  */
 export function decide(ship, states, attention, recent, ships = []) {
   const answer = (activity, op, target, detail) => ({ activity, op, target, detail });
 
   const mine = entries(ship.id, states).filter(e => e.state !== 'docked')
     .sort((a, b) => (RANK[b.state] || 0) - (RANK[a.state] || 0) || b.op - a.op);
-  // Absent, whatever she asked before: during a pause her question stays in the list, not on the floor.
-  if (!mine.length) return answer('away', null, null, '');
+  // Off duty, whatever she asked before: during a pause her question stays in the list, not on the front rug.
+  const off = answer('off', null, { room: 'lounge' }, '');
+  if (!mine.length) return off;
 
   const asked = attention.find(a => a.ship === ship.id && mine.some(e => e.op === a.op));
   if (asked) return answer('attention', asked.op, { room: 'front' }, asked.text || '');
@@ -66,7 +73,7 @@ export function decide(ship, states, attention, recent, ships = []) {
       return answer('wait', top.op, beside(name && byName(ships, name)?.id, states), top.detail);
     }
     case 'standby': return answer('idle', top.op, { room: 'lounge' }, top.detail);
-    default: return answer('away', null, null, '');
+    default: return off;
   }
 }
 
@@ -80,11 +87,12 @@ function withShells(states, shells) {
   return out;
 }
 
-export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TALK_MAX_MS }) {
+export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TALK_MAX_MS, strollMs = STROLL_MS }) {
   let recent = [];              // messages being delivered
   const shown = new Map();      // ship id → what the scene was last told
   const decisions = new Map();  // ship id → decide()
-  let offs = [];
+  const strolls = new Map();    // idle ship id → where her stroll has taken her
+  let offs = [], legs = 0, strolling = null;
 
   function end(talk) {
     if (!recent.includes(talk)) return;
@@ -138,13 +146,37 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
     return where;
   }
 
+  const somewhere = () => ({ room: STROLL_ROOMS[Math.floor(Math.random() * STROLL_ROOMS.length)], stroll: ++legs });
+
+  /** Sends one ship who is idle, at rest and in nobody's company to another place. */
+  function stroll() {
+    const [least, most] = strollMs;
+    strolling = setTimeout(stroll, least + Math.random() * (most - least));
+    if (scene.isStill()) return;
+    const joined = new Set([...decisions.values()].map(d => d.target?.ship));
+    const free = [...decisions].filter(([id, d]) => IDLE.has(d.activity) && shown.get(id)?.there && !joined.has(id));
+    if (!free.length) return;
+    strolls.set(free[Math.floor(Math.random() * free.length)][0], somewhere());
+    refresh();
+  }
+
   function refresh() {
     const { ships, states, shells } = store.state;
     const real = withShells(states, shells || new Map());
     const attention = store.attention();
     decisions.clear();
-    for (const s of ships) decisions.set(s.id, decide(s, real, attention, recent, ships));
-    for (const id of [...shown.keys()]) if (!decisions.has(id)) shown.delete(id);
+    for (const s of ships) {
+      // The daemon is out of reach: where anyone is, is unknown.
+      const d = store.state.known ? decide(s, real, attention, recent, ships) : { activity: 'away', op: null, target: null, detail: '' };
+      if (!IDLE.has(d.activity)) strolls.delete(s.id);
+      else {
+        // Found idle when the page opens: anywhere. After work: the lounge first.
+        if (!shown.has(s.id)) strolls.set(s.id, somewhere());
+        d.target = strolls.get(s.id) || d.target;
+      }
+      decisions.set(s.id, d);
+    }
+    for (const id of [...shown.keys()]) if (!decisions.has(id)) { shown.delete(id); strolls.delete(id); }
     for (const [id, d] of decisions) {
       const was = shown.get(id);
       const now = { activity: d.activity, where: was?.where, there: was?.there };
@@ -165,13 +197,16 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
       offs = ['change', 'state', 'shells', 'attention', 'paused'].map(k => store.on(k, refresh));
       offs.push(store.on('message', onMessage));
       refresh();
+      strolling = setTimeout(stroll, strollMs[1]);
     },
     stop() {
+      clearTimeout(strolling);
       offs.forEach(off => off());
       offs = [];
       recent.forEach(t => clearTimeout(t.timer));
       recent = [];
       shown.clear();
+      strolls.clear();
     },
     describe(shipId) {
       const d = decisions.get(shipId);
