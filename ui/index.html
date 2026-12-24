@@ -46,7 +46,7 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .box2 .uh .arr{font-size:14px;line-height:1;color:var(--gold);transition:transform .2s}.box2.open .uh .arr{transform:rotate(90deg)}
 #uref,.px{order:2;background:none;border:0;color:var(--ink2);padding:0 2px;font-size:var(--f2);line-height:1.2;font-weight:400}#uref:hover,.px:hover{background:none;color:var(--ink)}
 .box2 .row{display:flex;justify-content:space-between}.box2 .row i{font-style:normal;color:var(--ink2)}
-.box2 .bar{height:4px;background:var(--line);border-radius:2px;margin:4px 0 8px;overflow:hidden}.box2 .bar b{display:block;height:100%;border-radius:2px}
+.box2 .bar{height:4px;background:var(--line);border-radius:2px;margin:4px 0 8px;overflow:hidden}.box2 .bar b{display:block;height:100%;border-radius:2px}.plan .bar{display:flex}.plan .bar b{border-radius:0}
 /* The panel unfolds and pushes the lists down. */
 #upanel,.fpanel{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}.box2.open #upanel,.box2.open .fpanel{grid-template-rows:1fr}
 #upanel>div,.fpanel>div{overflow:hidden;min-height:0;visibility:hidden;transition:visibility .3s}.box2.open #upanel>div,.box2.open .fpanel>div{visibility:visible}
@@ -352,7 +352,8 @@ const FINISHED=s=>s.state==='done'||s.state==='left out'
 const ALL_FINISHED=p=>p.steps.length>0&&p.steps.every(FINISHED)
 // Which are folded stays in this browser; a phone shows one at a time.
 const FOLDS=(()=>{try{return JSON.parse(localStorage.getItem('admiralty-plans')||'{}')}catch(e){return{}}})(),PHONE=matchMedia('(max-width:760px)')
-function planBox(p,newest){const v=p.steps,n=v.filter(s=>s.state==='done').length,all=ALL_FINISHED(p),out=v.filter(s=>s.state==='left out').length
+function planBox(p,newest){const v=p.steps,n=v.filter(s=>s.state==='done').length,all=ALL_FINISHED(p),out=v.filter(s=>s.state==='left out').length,going=v.filter(s=>s.state==='in progress').length
+  const said=`${n} done, ${going} in progress, of ${v.length}`
   const now=v.find(s=>s.state==='blocked')||v.find(s=>s.state==='in progress')||v.find(s=>!FINISHED(s)),open=!!(FOLDS[p.n]??(p.n===newest?1:0))
   const from=S.ops.find(o=>o.id===p.op),where=from?.kind==='dm'?'direct line':from?ANCHOR+esc(from.name):p.name?esc(p.name)+' (deleted)':''
   const when=new Date(p.at).toLocaleString([], {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
@@ -361,7 +362,7 @@ function planBox(p,newest){const v=p.steps,n=v.filter(s=>s.state==='done').lengt
     return `<button type="button" class="fs ${s.state==='done'?'done':''}" style="--c:${c}" ${o?`data-to="${o.id}" title="Open ${o.kind==='dm'?'the direct line':'#'+esc(o.name)}"`:'disabled'}><span class="mk" aria-hidden="true">${mark}</span><span><span class="tx">${i+1}. ${esc(s.text)}</span><span class="sub">${at} · <b>${esc(s.state)}${s.why?': '+esc(s.why):''}</b></span></span></button>`}).join('')
   return `<div class="box2 plan ${open?'open':''}" data-key="${p.n}" data-n="${p.n}"><div class="uh" role="button" tabindex="0" aria-expanded="${open}" title="Show or hide the steps"><span class="arr">▸</span>Plan ${p.n}<button type="button" class="px" title="Close this plan" aria-label="Close plan ${p.n}">✕</button><span>${all?'✓ finished':v.length?`${n} of ${v.length}`:''}</span></div>`
     +`<div class="from">${where}${where?' · ':''}${when}</div>`+(p.title?`<div class="ttl">${esc(p.title)}</div>`:'')
-    +(v.length?`<div class="bar" role="progressbar" aria-label="Steps done" aria-valuemin="0" aria-valuemax="${v.length}" aria-valuenow="${n}"><b style="width:${100*n/v.length}%;background:var(--ok)"></b></div>`:'')
+    +(v.length?`<div class="bar" role="progressbar" aria-label="Plan progress" aria-valuemin="0" aria-valuemax="${v.length}" aria-valuenow="${n}" aria-valuetext="${said}" title="${said}"><b style="width:${100*n/v.length}%;background:var(--ok)"></b><b style="width:${100*going/v.length}%;background:var(--gold)"></b></div>`:'')
     +(all?`<div class="cur end"><b>✓ All steps are ${out?`finished, ${out} left out`:'done'}.</b></div>`:!v.length?`<div class="cur end">${esc(ship(p.ship)?.name||'The flagship')} has not written the plan yet.</div>`
       :`<div class="cur">${esc(now.state)}: <b>${esc(now.text)}</b></div>`)
     +`<div class="fpanel"><div>${steps}</div></div></div>`}
