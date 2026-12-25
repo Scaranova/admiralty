@@ -1763,6 +1763,17 @@ def no_order_waits_for_one_that_is_not_there(f):
     assert [sum(f"part {i}" in t.split("Order ")[-1] for t in f.got("Mutsu") if "Order " in t) for i in range(3)] == [1, 1, 1], f.got("Mutsu")
 
 
+def no_order_is_for_a_ship_that_does_not_exist(f):
+    tasks = lambda *who: {"tasks": [{"title": f"part {i}", "summary": "part", "assignee": w} for i, w in enumerate(who)]}
+    for tool, body in (("post_task", tasks("Shigure")["tasks"][0]), ("post_tasks", tasks("Mutsu", "Shigure")), ("post_tasks", tasks("@shigure", ""))):
+        r = f.tell("Nagato", tool, body)
+        assert "higure" in r.get("error", "") and "Yukikaze, Shimakaze" in r["error"], r
+    assert not f.api(f"operations/{f.op}/tasks") and not f.got("Mutsu")
+    # Nobody's order, and names as ships write them.
+    assert len(f.tell("Nagato", "post_tasks", tasks("", "@Mutsu", "yahagi"))["ids"]) == 3
+    assert f.got("Mutsu") and f.got("Yahagi")
+
+
 ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "COMPACT_BY_DEBT", "COMPACT_AT_EXPIRY",
                                        "CACHE_5M", "CACHE_BY_ROLE", "SMALL_OUTPUT")}
 
@@ -1815,7 +1826,7 @@ TESTS += [(test, {}) for test in (the_admiral_writes_and_deletes_facts, ships_se
                                   what_the_daemon_starts_cannot_use_the_admirals_commands, a_ships_script_cannot_write_in_another_ships_name)]
 # Order 85: what was found open in the audit of 25 December 2026.
 TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_again_keeps_her_tools, {"FAKE_DIE_ON": "DIE-HERE"}),
-          (no_order_waits_for_one_that_is_not_there, {})]
+          (no_order_waits_for_one_that_is_not_there, {}), (no_order_is_for_a_ship_that_does_not_exist, {})]
 
 
 def run(test, env):

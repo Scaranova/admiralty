@@ -12,8 +12,12 @@ fn i(v: &Value, k: &str) -> i64 { v[k].as_i64().unwrap_or(0) }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 
 async fn ship_by_name(app: &App, name: &str) -> Option<crate::db::Ship> {
+    named(&app.db.lock().await.ships().ok()?, name).cloned()
+}
+
+fn named<'a>(ships: &'a [crate::db::Ship], name: &str) -> Option<&'a crate::db::Ship> {
     let n = name.trim().trim_start_matches('@').to_lowercase();
-    app.db.lock().await.ships().ok()?.into_iter().find(|x| x.name.to_lowercase() == n)
+    ships.iter().find(|x| x.name.to_lowercase() == n)
 }
 
 /// The model and the effort of the assignee's next turn, read from an order (or a message) and its `effort` / `think`.
@@ -40,6 +44,13 @@ fn astray(orders: &[Value], board: &[Value], first: i64) -> Option<String> {
     })
 }
 
+/// Why these orders cannot be posted: one is for a ship the fleet does not have, and nobody would ever take it up.
+fn unmanned(orders: &[Value], ships: &[crate::db::Ship]) -> Option<String> {
+    let wrong = orders.iter().map(|b| s(b, "assignee").trim()).find(|a| !a.is_empty() && named(ships, a).is_none())?;
+    let all: Vec<&str> = ships.iter().map(|x| x.name.as_str()).collect();
+    Some(format!("nothing was posted: no ship is called \"{wrong}\". The ships are {}.", all.join(", ")))
+}
+
 /// Orders on the board, all of them or none; each is handed to its assignee now, or once its prerequisites are done.
 async fn post_all(app: &Arc<App>, me: &crate::db::Ship, op: i64, orders: &[Value]) -> Result<Result<Vec<i64>, String>, (axum::http::StatusCode, String)> {
     let after = |b: &Value| b["after"].as_array().into_iter().flatten().filter_map(|v| v.as_i64()).map(|v| v.to_string()).collect::<Vec<_>>().join(",");
@@ -49,6 +60,7 @@ async fn post_all(app: &Arc<App>, me: &crate::db::Ship, op: i64, orders: &[Value
     // no other operation takes a number in between.
     let posted = {
         let db = app.db.lock().await;
+        if let Some(why) = unmanned(orders, &db.ships().map_err(err)?) { return Ok(Err(why)); }
         if let Some(why) = astray(orders, &db.tasks(op).map_err(err)?, db.next_order().map_err(err)?) { return Ok(Err(why)); }
         let mut ids = vec![];
         for b in orders {
