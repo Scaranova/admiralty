@@ -2021,8 +2021,96 @@ def a_review_with_a_pass_missing_moves_no_marker(f):
     assert steps(f) == [(base, b)], steps(f)
 
 
+def reports(f, ship="Mutsu"):
+    """What @Nagato was told by the ship at the end of her turns."""
+    return [t.split("Report: ", 1)[1] for t in f.got("Nagato") if t.startswith(f"[{ship}] Report: ")]
+
+
+def reviewed_after(f, *do, close=True, busy=2.0):
+    """@Mutsu does an order of @Nagato's, asks for a step review and ends her turn while the escort is still at work; the order's id."""
+    tree = join(f, "Mutsu", "Yahagi")
+    f.commit("a", tree)
+    f.order("@Yahagi work", ["sleep", busy])
+    n = (f.sql("SELECT max(id) FROM tasks")[0][0] or 0) + 1
+    do = [["checkpoint", {"summary": "a"}], *([["complete_task", {"id": n}]] if close else []), *do, ["say", "Built, in review."]]
+    f.tell("Nagato", "post_task", {"title": "build it\nDO: " + json.dumps(do), "assignee": "Mutsu"}, idle=False)
+    f.until(lambda: reports(f))
+    assert reports(f)[0].startswith("Built, in review.") and not steps(f), (reports(f), steps(f))
+    return n
+
+
+def a_report_after_the_review_reaches_the_giver(f):
+    """The order is closed before the review is back, and the Admiral spoke to her meanwhile: @Nagato hears of the outcome, once."""
+    reviewed_after(f)
+    f.order("@Mutsu how far?")
+    f.until(lambda: "Fixed it." in str(reports(f)))
+    f.idle()
+    assert len(reports(f)) == 2 and not [t for t in f.got("Yahagi") if "Report:" in t], (reports(f), f.got("Yahagi"))
+
+
+def a_report_after_the_review_survives_a_restart(f):
+    reviewed_after(f, busy=5)
+    f.order("/pause")
+    f.stop()
+    f.start()
+    f.order("/resume")
+    f.until(lambda: steps(f))
+    f.until(lambda: "Fixed it." in str(reports(f)))
+    f.idle()
+    assert len(reports(f)) == 2 and marker(f), (reports(f), marker(f))
+
+
+def a_clean_review_is_told_when_it_is_awaited(f):
+    reviewed_after(f)
+    f.until(lambda: "Nothing to fix." in str(reports(f)))
+    f.idle()
+    assert len(reports(f)) == 2, reports(f)
+
+
+def a_clean_review_of_accepted_work_wakes_nobody(f):
+    """@Nagato closed the order herself while the review ran."""
+    n = reviewed_after(f, close=False)
+    f.tell("Nagato", "complete_task", {"id": n}, idle=False)
+    assert not steps(f), "the review began too early for this test"
+    f.until(lambda: [t for t in f.got("Mutsu") if "Report: RAS" in t])
+    f.idle()
+    assert len(reports(f)) == 1, reports(f)
+
+
+def findings_on_accepted_work_are_told(f):
+    n = reviewed_after(f, close=False)
+    f.tell("Nagato", "complete_task", {"id": n}, idle=False)
+    assert not steps(f), "the review began too early for this test"
+    f.until(lambda: "Fixed it." in str(reports(f)))
+
+
+def a_clean_step_waits_for_the_full_review(f):
+    """Both run when her turn ends: the clean step is told with the full review, which is the last to come."""
+    reviewed_after(f, ["request_review", {"summary": "all", "tests": "none"}], busy=1.5)
+    f.until(lambda: [t for t in f.got("Mutsu") if "full review of your branch" in t])
+    got = f.got("Mutsu")
+    assert "Report: RAS" in str(got[:-1]), "the full review ended too early for this test"
+    f.until(lambda: len(reports(f)) == 2)
+    f.idle()
+    assert len(reports(f)) == 2 and "Nothing to fix." not in str(reports(f)), reports(f)
+
+
+def a_full_review_that_ends_during_her_turn_is_reported(f):
+    tree = join(f, "Mutsu")
+    f.commit("a", tree)
+    do = [["request_review", {"summary": "all", "tests": "none"}], ["sleep", 3], ["say", "In review."]]
+    f.tell("Nagato", "post_task", {"title": "build it\nDO: " + json.dumps(do), "assignee": "Mutsu"}, idle=False)
+    f.until(lambda: len(reports(f)) == 2)
+    f.idle()
+    assert reports(f)[0].startswith("In review.") and len(reports(f)) == 2, reports(f)
+
+
 ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "COMPACT_BY_DEBT", "COMPACT_AT_EXPIRY",
                                        "CACHE_5M", "CACHE_BY_ROLE", "SMALL_OUTPUT")}
+
+# What the escort answers to a step, and what its author does with it.
+FINDING = {"FAKE_STEP_SAYS": "low: a.rs:1\nDO: " + json.dumps([["say", "Fixed it."]])}
+CLEAN = {"FAKE_STEP_SAYS": "RAS\nDO: " + json.dumps([["say", "Nothing to fix."]])}
 
 # Each test, with the switches its daemon runs with.
 TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S": "2"}), (an_answer_in_time_stops_the_clock, {"ADMIRALTY_DECISION_S": "2.5"}),
@@ -2078,7 +2166,10 @@ TESTS += [(test, {}) for test in (status_in_an_operation_recaps_it_and_asks_the_
 TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_again_keeps_her_tools, {"FAKE_DIE_ON": "DIE-HERE"}),
           (no_order_waits_for_one_that_is_not_there, {}), (no_order_is_for_a_ship_that_does_not_exist, {}),
           (an_operation_opens_where_its_author_may_work, {}), (an_operation_goes_into_a_folder_that_exists, {}), (a_step_counts_once_the_escort_has_answered, {}),
-          (a_step_is_answered_when_her_report_reaches_its_author, {}), (a_shell_she_ran_before_the_step_does_not_hold_it, {}), (a_step_never_answered_is_reviewed_again, {"FAKE_DIE_ON": "+DIE-HERE"}), (a_review_with_a_pass_missing_moves_no_marker, {"FAKE_OFFICER_FAILS": "load"})]
+          (a_step_is_answered_when_her_report_reaches_its_author, {}), (a_shell_she_ran_before_the_step_does_not_hold_it, {}), (a_step_never_answered_is_reviewed_again, {"FAKE_DIE_ON": "+DIE-HERE"}), (a_review_with_a_pass_missing_moves_no_marker, {"FAKE_OFFICER_FAILS": "load"}),
+          (a_report_after_the_review_reaches_the_giver, FINDING), (a_report_after_the_review_survives_a_restart, FINDING), (findings_on_accepted_work_are_told, FINDING),
+          (a_clean_review_is_told_when_it_is_awaited, CLEAN), (a_clean_review_of_accepted_work_wakes_nobody, CLEAN),
+          (a_clean_step_waits_for_the_full_review, {**CLEAN, "FAKE_OFFICER_S": "2"}), (a_full_review_that_ends_during_her_turn_is_reported, {})]
 
 
 def run(test, env):
