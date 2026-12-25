@@ -3,6 +3,7 @@
 
 use crate::caller::Caller;
 use crate::db::{Operation, Ship};
+use crate::elsewhere::clip;
 use crate::{agent, context, App};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -16,7 +17,7 @@ const BUILTIN: [(&str, &str); 7] = [
 
 const DIRECT: [(&str, &str, &str); 12] = [
     ("help", "[command]", "this list, or the full text of one command"),
-    ("status", "", "who is doing what, in every operation"),
+    ("status", "[all]", "where this operation stands, and its flagship's word on it; all: who is doing what, in every operation"),
     ("orders", "", "the order board of this channel"),
     ("recall", "<@Ship … | all>", "stop ships of this channel; they resume on their next order"),
     ("close", "[#operation … | all]", "close this operation, others, or all of them"),
@@ -30,7 +31,8 @@ const DIRECT: [(&str, &str, &str); 12] = [
 ];
 
 /// The Admiral's alone: not for a process a ship started, whatever it claims to be.
-const HIS: [&str; 2] = ["remember", "forget"];
+// status: in an operation it speaks to the flagship in his name.
+const HIS: [&str; 3] = ["remember", "forget", "status"];
 
 const SCOUT_MODEL: &str = "haiku";
 
@@ -121,7 +123,11 @@ pub async fn run(app: Arc<App>, name: &str, args: &str, op: Option<i64>, workdir
 async fn direct(app: &Arc<App>, name: &str, args: &str, channel: Option<Operation>) -> anyhow::Result<Value> {
     match name {
         "help" => return Ok(notice(help(args))),
-        "status" => return Ok(notice(status(app).await?)),
+        // In an operation: that one. `all`, the home page and a direct line: every operation.
+        "status" => return Ok(notice(match channel {
+            Some(o) if o.kind == "op" && !args.eq_ignore_ascii_case("all") => how_is_it_going(app, &o).await?,
+            _ => status(app).await?,
+        })),
         "pause" => return Ok(notice(crate::pause::pause(app).await?)),
         "resume" => return Ok(notice(crate::pause::resume(app).await?)),
         "close" => return close(app, args, channel).await,
@@ -152,7 +158,7 @@ fn help(which: &str) -> String {
         };
     }
     let line = |n: &str, u: &str, d: &str| format!("- **/{n}** {u}{}{d}", if u.is_empty() { "— " } else { " — " });
-    let mut s = vec!["**Direct commands** (no ship is woken, except by /compact and /resume)".to_string()];
+    let mut s = vec!["**Direct commands** (no ship is woken, except by /status in an operation, /compact and /resume)".to_string()];
     s.extend(DIRECT.iter().map(|(n, u, d)| line(n, u, d)));
     s.push("**Standing orders**".into());
     s.extend(all.iter().filter(|t| !t.own).map(|t| line(&t.name, &t.usage, &t.description)));
@@ -181,9 +187,85 @@ async fn status(app: &App) -> anyhow::Result<String> {
         for x in &ships { if let Some(l) = app.shells_line(x.id, o.id) { s.push(format!("- @{}: {l}", x.name)); } }
         s.extend(runs.iter().filter(|r| r.0 == o.id).map(|r| r.1.clone()));
     }
-    let plan = format!("{}**Plan usage**: {}", if app.paused_at().is_some() { "⏸ **Fleet paused**: `/resume` takes up the work.\n" } else { "" }, app.usage_line());
+    let plan = format!("{}**Plan usage**: {}", paused_line(app), app.usage_line());
     let plan = format!("{plan}\n{}", crate::version());
     Ok(if s.is_empty() { format!("No operation under way.\n\n{plan}") } else { format!("{}\n\n{plan}", s.join("\n")) })
+}
+
+fn paused_line(app: &App) -> &'static str {
+    if app.paused_at().is_some() { "⏸ **Fleet paused**: `/resume` takes up the work.\n" } else { "" }
+}
+
+/// What `/status` asks the flagship, as the chat shows it.
+const QUESTION: &str = "So, how is it going?";
+
+/// The recap of an operation and, when it is open, the question to its flagship, with the recap in it.
+async fn how_is_it_going(app: &Arc<App>, o: &Operation) -> anyhow::Result<String> {
+    let recap = recap(app, o).await?;
+    let flagship = app.db.lock().await.ship(o.flagship)?;
+    let Some(flagship) = flagship.filter(|_| o.status != "done") else { return Ok(recap) };
+    let waits = if app.paused_at().is_some() { " once the fleet resumes" }
+        else if app.busy.lock().unwrap().contains(&(flagship.id, o.id)) { " when her turn ends: she is at work" } else { "" };
+    let sent = format!("{QUESTION}\n\n(Asked with /status. Say where the operation stands, what is done, what is under way, what comes next \
+and what you need from me: a few lines, plain words, from what you know. No tools unless you really need one, and give no orders. The \
+recap below was just taken, so no fleet_status. This answers no question of yours.)\n\n{recap}");
+    // Not give_order: an order of the Admiral's closes her open questions and lifts a plan-only hold; asking how it goes does neither.
+    app.post(o.id, "admiral", "text", QUESTION).await;
+    crate::deliver(app.clone(), flagship.clone(), o.id, "Admiral", &sent).await?;
+    Ok(format!("{recap}\n\n@{} is asked how it is going and answers in the channel{waits}.", flagship.name))
+}
+
+/// Where one operation stands, from the database and memory: no model is called.
+async fn recap(app: &App, o: &Operation) -> anyhow::Result<String> {
+    // Read before the database is locked.
+    let asked: Vec<(i64, i64)> = app.pending.lock().await.iter().filter(|(_, p)| p.1 == o.id && p.4.is_none()).map(|(id, p)| (*id, p.2)).collect();
+    let states = app.states.lock().unwrap().clone();
+    let db = app.db.lock().await;
+    let (ships, tasks, msgs, now) = (db.ships()?, db.tasks(o.id)?, db.messages(o.id)?, crate::now());
+    let mut s = vec![format!("**#{}**{}", o.name, if o.status == "done" { " · closed" } else { "" })];
+    for (x, v) in ships.iter().zip(crate::fleet::roster(app, &db, o.id, &states)?) {
+        if v["in_operation"] != true && db.session(x.id, o.id)?.is_none() { continue; }
+        let state = match v["state"].as_str() { Some("waiting") => "waiting", Some("thinking" | "working") => "working", _ => "standing by" };
+        let open = crate::agent::open_orders(&tasks, x);
+        let order = open.iter().find(|t| crate::fleet::under_way(t)).or_else(|| open.first());
+        let mut line = format!("- @{}: {state}", x.name);
+        let doing = v["doing"].as_str().filter(|_| state != "standing by");
+        if let Some(d) = doing { line += &format!(" · {}", clip(d, 80)); }
+        if let Some(t) = order { line += &format!(" · order {}{}", t["id"], doing.map_or_else(|| format!(": {}", clip(t["title"].as_str().unwrap_or(""), 80)), |_| String::new())); }
+        // Since her order was taken up; without one, since her turn began.
+        let since = order.and_then(|t| t["started"].as_i64()).filter(|at| *at > 0).map(|at| (now - at).max(0) / 1000)
+            .or_else(|| app.meters.lock().unwrap().get(&(x.id, o.id)).and_then(|m| m.began).filter(|_| state != "standing by").map(|b| b.elapsed().as_secs() as i64));
+        if let Some(t) = since { line += &format!(" · for {}", lasted(t)); }
+        line += &format!(" · {}", v["model"].as_str().unwrap_or(&x.model));
+        if let Some(t) = v["think"].as_str() { line += &format!(", effort {t}"); }
+        if let Some(l) = v["shells"].as_str() { line += &format!(" · {l}"); }
+        s.push(line);
+    }
+    if s.len() == 1 { s.push("- no ship has joined yet".into()); }
+    let done = tasks.iter().filter(|t| t["status"] == "done").count();
+    let going = tasks.iter().filter(|t| crate::fleet::under_way(t)).count();
+    s.push(format!("**Orders**: {done} done, {going} under way, {} waiting", tasks.len() - done - going));
+    let name = |id: i64| ships.iter().find(|x| x.id == id).map_or("?", |x| x.name.as_str());
+    let card = |id: i64, key: &str| msgs.iter().find(|m| m.id == id).and_then(|m| serde_json::from_str::<Value>(&m.body).ok())
+        .map_or_else(String::new, |v| clip(v[key].as_str().unwrap_or(""), 120));
+    let mut waiting: Vec<String> = db.questions()?.iter().filter(|q| q.op == o.id)
+        .map(|q| format!("- question of @{}: {}", name(q.ship), card(q.id, "question"))).collect();
+    // A permission request is known by the number of its request, which its message holds.
+    waiting.extend(asked.iter().map(|(id, ship)| {
+        let what = msgs.iter().filter(|m| m.kind == "permission").filter_map(|m| serde_json::from_str::<Value>(&m.body).ok())
+            .find(|v| v["id"] == *id).map_or_else(String::new, |v| clip(v["summary"].as_str().unwrap_or(""), 120));
+        format!("- permission for @{}: {what}", name(*ship))
+    }));
+    if waiting.is_empty() { s.push("**Waiting for you**: nothing".into()); }
+    else { s.push("**Waiting for you**:".into()); s.extend(waiting); }
+    let runs: Vec<String> = crate::elsewhere::run_lines(&db, o.id)?.into_iter().filter(|r| r.0 == o.id).map(|r| r.1).collect();
+    if !runs.is_empty() { s.push("**Declared runs**:".into()); s.extend(runs); }
+    s.push(format!("{}**Plan usage**: {} · {}", paused_line(app), app.usage_line(), crate::version()));
+    Ok(s.join("\n"))
+}
+
+fn lasted(secs: i64) -> String {
+    match secs / 60 { 0 => "under a minute".into(), m @ 1..=59 => format!("{m} min"), m => format!("{}h{:02}", m / 60, m % 60) }
 }
 
 async fn orders(app: &App, o: &Operation) -> anyhow::Result<String> {
@@ -395,5 +477,35 @@ mod tests {
             assert!(!DIRECT.iter().any(|d| d.0 == n), "{n}");
         }
         assert!(parse("plan", BUILTIN[1].1, false).hold);
+    }
+
+    #[tokio::test]
+    async fn the_recap_is_of_one_operation() {
+        let app = crate::open_app(":memory:", String::new()).unwrap();
+        let (o, here) = {
+            let db = app.db.lock().await;
+            let ships = db.ships().unwrap();
+            let here = (ships[0].clone(), ships[1].clone());
+            let id = db.create_operation("alpha", "op", here.0.id, "/tmp").unwrap();
+            let other = db.create_operation("bravo", "op", here.0.id, "/tmp").unwrap();
+            let order = db.add_task(id, "sink the bug", "", &here.1.name, &here.0.name, "", "", "").unwrap();
+            db.start_task(id, order, crate::now() - 125_000).unwrap();
+            db.add_task(id, "next", "", "", &here.0.name, "", "", "").unwrap();
+            db.add_task(other, "elsewhere", "", "", &here.0.name, "", "", "").unwrap();
+            let q = db.add_message(id, &here.0.id.to_string(), "question", r#"{"question":"Merge it?"}"#, 0, 0).unwrap().id;
+            db.add_question(q, id, here.0.id, None, "").unwrap();
+            db.add_run(id, here.1.id, "timed run", "builds", crate::now(), crate::now() + 60_000).unwrap();
+            db.add_run(other, here.1.id, "not this one", "builds", crate::now(), crate::now() + 60_000).unwrap();
+            (db.operation(id).unwrap().unwrap(), here)
+        };
+        app.state(here.0.id, o.id, "standby", "");
+        app.state(here.1.id, o.id, "working", "Bash: cargo test");
+        app.set_model((here.1.id, o.id), "haiku");
+        let got = recap(&app, &o).await.unwrap();
+        for want in [format!("- @{}: standing by · {}", here.0.name, here.0.model), format!("- @{}: working · Bash: cargo test · order 1 · for 2 min · haiku", here.1.name),
+                     "**Orders**: 0 done, 1 under way, 1 waiting".into(), format!("- question of @{}: Merge it?", here.0.name), "timed run".into(), "**Plan usage**".into()] {
+            assert!(got.contains(&want), "{want}\n{got}");
+        }
+        assert!(!got.contains("bravo") && !got.contains("not this one") && got.lines().filter(|l| l.starts_with("- @")).count() == 2, "{got}");
     }
 }

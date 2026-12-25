@@ -1498,6 +1498,53 @@ def typed(f, text, op=None):
     return f.api(f"operations/{op or f.op}/messages", {"text": text})
 
 
+def status_in_an_operation_recaps_it_and_asks_the_flagship(f):
+    ask(f, question="Merge it?")
+    n = len(f.got("Nagato"))
+    r = typed(f, "/status")
+    assert r["ok"] and r["notice"].startswith("**#") and "- @Nagato: " in r["notice"] and "**Orders**:" in r["notice"], r
+    assert "question of @Nagato: Merge it?" in r["notice"] and "@Nagato is asked how it is going" in r["notice"], r
+    assert "when her turn ends" not in r["notice"], r
+    f.until(lambda: len(f.got("Nagato")) > n)
+    time.sleep(0.3)
+    t = f.got("Nagato")[-1]
+    assert "[Admiral] So, how is it going?" in t and "- @Nagato: " in t and "give no orders" in t, t
+    assert f.sql("SELECT author, body FROM messages WHERE body LIKE 'So, how%'") == [("admiral", "So, how is it going?")]
+    assert f.sql("SELECT COUNT(*) FROM questions") == [(1,)], "asking how it goes answers no question"
+
+
+def status_of_a_busy_flagship_waits_its_turn(f):
+    f.order("@Nagato work", ["sleep", 2])
+    f.until(lambda: any(s["state"] == "thinking" and s["ship"] == f.id["Nagato"] for s in f.api("snapshot")["states"]))
+    n = len(f.got("Nagato"))
+    r = typed(f, "/status")
+    assert "- @Nagato: working" in r["notice"] and "when her turn ends: she is at work" in r["notice"], r
+    assert len(f.got("Nagato")) == n, "nothing reaches her in the middle of her turn"
+    f.until(lambda: len(f.got("Nagato")) > n)
+    assert "So, how is it going?" in f.got("Nagato")[-1]
+    f.idle()
+
+
+def status_all_and_the_direct_line_keep_the_list(f):
+    heard = lambda: (len(open(f.log).readlines()), f.sql("SELECT COUNT(*) FROM messages"))
+    dm = f.api("operations", {"text": "hello", "dm": f.id["Mutsu"]})["id"]
+    f.idle()
+    before = heard()
+    for text, op in (("/status all", f.op), ("/status", dm)):
+        r = typed(f, text, op)
+        assert r["ok"] and "**#" in r["notice"] and "**Plan usage**" in r["notice"] and "Orders**" not in r["notice"] and "is asked" not in r["notice"], (text, r)
+    assert heard() == before, (before, heard())
+
+
+def status_of_a_closed_operation_wakes_nobody(f):
+    typed(f, "/close")
+    before = len(open(f.log).readlines())
+    r = typed(f, "/status")
+    assert "· closed" in r["notice"] and "is asked" not in r["notice"], r
+    time.sleep(0.5)
+    assert len(open(f.log).readlines()) == before
+
+
 def knows(f):
     return f.sql("SELECT id, repo, fact, author FROM knowledge ORDER BY id")
 
@@ -1602,7 +1649,7 @@ def a_ships_shell_cannot_use_the_admirals_commands(f):
     run = [sys.executable, script]
     # Plain, on the home page, without her mark (her own process is still above it), and detached from her with the mark.
     tries = [[*run, say, "/remember --all PLANTED"], [*run, "operations", "/remember --all PLANTED"], [*run, say, "/forget 1"],
-             ["env", "-u", "ADMIRALTY_CREW", *run, say, "/remember PLANTED"], ["setsid", "-f", *run, say, "/remember --all PLANTED"]]
+             ["env", "-u", "ADMIRALTY_CREW", *run, say, "/remember PLANTED"], ["setsid", "-f", *run, say, "/remember --all PLANTED"], [*run, say, "/status"]]
     for t in tries:
         n = len(f.entries("Mutsu", "shell"))
         f.order("@Mutsu go", ["shell", t])
@@ -1926,6 +1973,8 @@ TESTS += [(a_ships_command_gets_no_input, {"BASH_ENV": ""}), (the_admirals_bash_
 TESTS += [(test, {}) for test in (the_admiral_writes_and_deletes_facts, ships_see_general_facts_and_cannot_delete_them, no_message_of_a_ship_is_a_command,
                                   a_ships_shell_cannot_use_the_admirals_commands, a_fact_grants_nothing,
                                   what_the_daemon_starts_cannot_use_the_admirals_commands, a_ships_script_cannot_write_in_another_ships_name)]
+TESTS += [(test, {}) for test in (status_in_an_operation_recaps_it_and_asks_the_flagship, status_of_a_busy_flagship_waits_its_turn,
+                                  status_all_and_the_direct_line_keep_the_list, status_of_a_closed_operation_wakes_nobody)]
 # Order 85: what was found open in the audit of 25 December 2026.
 TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_again_keeps_her_tools, {"FAKE_DIE_ON": "DIE-HERE"}),
           (no_order_waits_for_one_that_is_not_there, {}), (no_order_is_for_a_ship_that_does_not_exist, {}),

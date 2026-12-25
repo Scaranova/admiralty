@@ -1,5 +1,6 @@
 //! Daemon side of the hub tools, permissions, worktrees and merges.
 
+use std::collections::HashMap;
 use crate::{agent, err, notify, App, R, S};
 use axum::extract::{ConnectInfo, Path, State};
 use axum::Json;
@@ -115,6 +116,22 @@ pub fn headline(summary: &str, title: &str) -> String {
 
 pub fn under_way(t: &Value) -> bool { t["status"] == "open" && t["started"].as_i64().unwrap_or(0) > 0 }
 
+/// Every ship of the fleet as fleet_status shows her in operation `op`; /status reads the same.
+pub fn roster(app: &App, db: &crate::db::Db, op: i64, states: &HashMap<(i64, i64), (String, String)>) -> anyhow::Result<Vec<Value>> {
+    let wt = app.worktrees.lock().unwrap().clone();
+    let msgs = db.messages(op)?;
+    Ok(db.ships()?.into_iter().map(|x| {
+        let st = states.get(&(x.id, op));
+        // Her last words here: read without waking her (no tokens spent on her side).
+        let last = msgs.iter().rev().find(|m| m.kind == "text" && m.author == x.id.to_string())
+            .map(|m| m.body.chars().take(300).collect::<String>());
+        json!({"name": x.name, "class": x.class, "role": x.role, "in_operation": st.is_some(),
+               "state": st.map(|v| &v.0), "doing": st.map(|v| &v.1).filter(|d| !d.is_empty()),
+               "shells": app.shells_line(x.id, op), "last_message": last, "workdir": wt.get(&(x.id, op)),
+               "model": app.models.lock().unwrap().get(&(x.id, op)), "think": app.thinks.lock().unwrap().get(&(x.id, op))})
+    }).collect())
+}
+
 /// An order as list_tasks shows it: its headline, and the whole text only to the ship who still has it to do.
 fn board_line(t: &Value, me: &str) -> Value {
     const NOTE: usize = 200;
@@ -223,18 +240,7 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
         "fleet_status" => {
             let db = app.db.lock().await;
             let states = app.states.lock().unwrap().clone();
-            let wt = app.worktrees.lock().unwrap().clone();
-            let msgs = db.messages(op).map_err(err)?;
-            let roster: Vec<Value> = db.ships().map_err(err)?.into_iter().map(|x| {
-                let st = states.get(&(x.id, op));
-                // Her last words here: read without waking her (no tokens spent on her side).
-                let last = msgs.iter().rev().find(|m| m.kind == "text" && m.author == x.id.to_string())
-                    .map(|m| m.body.chars().take(300).collect::<String>());
-                json!({"name": x.name, "class": x.class, "role": x.role, "in_operation": st.is_some(),
-                       "state": st.map(|v| &v.0), "doing": st.map(|v| &v.1).filter(|d| !d.is_empty()),
-                       "shells": app.shells_line(x.id, op), "last_message": last, "workdir": wt.get(&(x.id, op)),
-                       "model": app.models.lock().unwrap().get(&(x.id, op)), "think": app.thinks.lock().unwrap().get(&(x.id, op))})
-            }).collect();
+            let roster = roster(&app, &db, op, &states).map_err(err)?;
             let runs: Vec<String> = crate::elsewhere::run_lines(&db, op).map_err(err)?.into_iter().map(|(_, l)| l).collect();
             let mut v = json!({"operation": db.operation(op).map_err(err)?, "fleet": roster, "admiral_plan_usage": app.usage_line()});
             if !runs.is_empty() { v["declared_runs"] = json!(runs); }
