@@ -284,6 +284,12 @@ pub enum Source { Board, Message, Climb(i64) }
 /// The effort Claude Code picks itself when nobody chose one.
 const AUTO: &str = "auto";
 
+/// The effort her process is given for the chosen one. Unchosen, Sonnet works at low: 8 to 13 % cheaper than at its own
+/// default on the token benchmark, with the same checks passed. Any other model keeps its default.
+fn effort_of<'a>(model: &str, think: &'a str) -> &'a str {
+    if think == AUTO && model.contains("sonnet") { "low" } else { think }
+}
+
 /// A line that Claude Code answers itself. `behind`: a message was sent after the /compact, and she has not answered it yet.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Own { Switch, Compaction { behind: bool } }
@@ -423,10 +429,12 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
                 tx.send(switch(format!("/model {target}"))).await?;
                 app.set_model(key, &target);
             }
-            if think != current_think {
-                tx.send(switch(format!("/effort {think}"))).await?;
-                app.set_think(key, &think);
+            // A change of model can change what "unchosen" stands for.
+            let effort = effort_of(&target, &think);
+            if effort != effort_of(current.as_deref().unwrap_or(&target), &current_think) {
+                tx.send(switch(format!("/effort {effort}"))).await?;
             }
+            if think != current_think { app.set_think(key, &think); }
             tx
         }
         _ => {
@@ -502,7 +510,9 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     // Not --add-dir (nor an Edit rule) for the fleet's other worktrees: with either, Claude Code runs rm there without
     // asking (tried on 2.1.356). fleet::approve grants her edits in them instead.
     cmd.args(["--allowedTools", "mcp__admiralty__*"]);
-    if let Some(t) = app.thinks.lock().unwrap().get(&(ship.id, op)).filter(|t| *t != AUTO) { cmd.args(["--effort", t]); }
+    let think = app.thinks.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or(AUTO.into());
+    let effort = effort_of(&ship.model, &think);
+    if effort != AUTO { cmd.args(["--effort", effort]); }
     if let Some(sid) = &resume { cmd.args(["--resume", sid]); }
     else { app.told.lock().unwrap().insert((ship.id, op), crate::elsewhere::Told::nothing()); }
     // Inherited by everything she starts: shells that outlive her turn are found by it.
@@ -969,7 +979,7 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
 
 #[cfg(test)]
 mod tests {
-    use super::{at_least, authors, batch, breaks_in, judges, lasting, next_level, open_orders, recipients, reply_target, with_context, Authors};
+    use super::{at_least, authors, batch, breaks_in, effort_of, judges, lasting, next_level, open_orders, recipients, reply_target, with_context, Authors};
 
     #[test]
     fn each_name_gets_the_report_once() {
@@ -1125,6 +1135,7 @@ mod tests {
         let s = |x: &str| Some(x.to_string());
         let v = |x: &[&str]| x.iter().map(|m| m.to_string()).collect::<Vec<_>>();
         let (ships, both, admiral) = (Authors::Ships, Authors::Both, Authors::Admiral);
+        assert_eq!([effort_of("sonnet", "auto"), effort_of("sonnet", "high"), effort_of("opus", "auto")], ["low", "high", "auto"]);
         assert_eq!(next_level(s("low"), v(&["high"]), ships, "auto"), "low");
         assert_eq!(next_level(None, v(&["low", "xhigh"]), ships, "auto"), "xhigh");
         assert_eq!(next_level(None, vec![], ships, "auto"), "auto"); // the light order is over
