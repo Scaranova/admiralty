@@ -385,6 +385,7 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
                 ship_by_name(&app, s(&b, "name")).await.ok_or_else(|| err("no such ship"))?
             };
             app.set_efforts.lock().unwrap().insert((who.id, op), (t.clone(), true));
+            app.emit(json!({"kind": "levels", "op": op}));
             if who.id != me.id { app.post_by(op, me.id, &format!("🎚 @{} sets @{}'s effort to {t}.", me.name, who.name)).await; }
             json!({"ok": true, "note": format!("{} thinks at {t} from {} next turn", who.name, if who.id == me.id { "your" } else { "her" }),
                    "admiral_plan_usage": app.usage_line()})

@@ -385,6 +385,17 @@ async fn tasks(State(app): S, Path(op): Path<i64>) -> R {
     Ok(Json(json!(app.db.lock().await.tasks(op).map_err(err)?)))
 }
 
+/// Every ship's model and effort in an operation (0: none yet), whether or not they differ from her own.
+async fn levels(State(app): S, Path(op): Path<i64>) -> R {
+    let db = app.db.lock().await;
+    let mut v = vec![];
+    for s in db.ships().map_err(err)? {
+        let (model, think) = agent::levels(&app, &db, &s, op).map_err(err)?;
+        v.push(json!({"ship": s.id, "model": model, "think": think}));
+    }
+    Ok(Json(json!(v)))
+}
+
 #[derive(Deserialize)]
 struct NewOp { text: String, workdir: Option<String>, dm: Option<i64> }
 
@@ -746,6 +757,7 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations", post(new_operation))
         .route("/api/operations/{id}/messages", get(messages).post(say))
         .route("/api/operations/{id}/tasks", get(tasks))
+        .route("/api/operations/{id}/levels", get(levels))
         .route("/api/operations/{id}/tasks/{task}", post(fleet::admiral_task))
         .route("/api/operations/{id}/merge/{ship}", post(fleet::merge))
         .route("/api/permissions/{id}", post(fleet::decide))

@@ -294,6 +294,31 @@ fn unchosen(model: &str, judging: bool) -> &'static str {
     if !model.contains("sonnet") { AUTO } else if judging { "medium" } else { "low" }
 }
 
+/// The model and effort of a ship in an operation, for the page: those of the turn she is in, else those her next turn
+/// starts on if nothing more is asked of her (as in `say`).
+pub fn levels(app: &App, db: &crate::db::Db, me: &Ship, op: i64) -> anyhow::Result<(String, String)> {
+    let key = (me.id, op);
+    if app.states.lock().unwrap().get(&key).is_some_and(|s| matches!(s.0.as_str(), "thinking" | "working" | "waiting")) {
+        let model = app.models.lock().unwrap().get(&key).cloned().unwrap_or(me.model.clone());
+        return Ok((model, app.thinks.lock().unwrap().get(&key).cloned().unwrap_or(AUTO.into())));
+    }
+    let tasks = db.tasks(op)?;
+    let open = open_orders(&tasks, me);
+    let kept = |given: &Option<String>, own: &str| given.clone().filter(|m| at_least(m.clone(), own) == *m);
+    let given = app.given.lock().unwrap().get(&key).cloned().unwrap_or_default();
+    let mut work: Vec<String> = open.iter().map(|t| crate::ladder::model_for(app, me, op, t)).collect();
+    work.extend(kept(&given.0, &me.model));
+    let model = next_level(None, work, Authors::Ships, &me.model);
+    // set_effort's goes before her open orders until the next order that asks for one.
+    let (set, just_set) = app.set_efforts.lock().unwrap().get(&key).cloned().map_or((None, false), |(t, just)| (Some(t), just));
+    let own = set.unwrap_or_else(|| unchosen(&model, false).into());
+    let mut thinks: Vec<String> = open.iter().map(|t| crate::models::think_of(t).unwrap_or(own.clone())).collect();
+    thinks.extend(kept(&given.1, &own));
+    if just_set { thinks.clear(); }
+    let think = next_level(None, thinks, Authors::Ships, &own);
+    Ok((model, think))
+}
+
 /// A line that Claude Code answers itself. `behind`: a message was sent after the /compact, and she has not answered it yet.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Own { Switch, Compaction { behind: bool } }
