@@ -61,7 +61,7 @@ speed gain is claimed. 1.0.0 was dearer than a normal session on the two smalles
 
 ## 1.2.0 with flexible effort against 1.2.0: the ladder
 
-Same commit (`cc538ac`, the code merged into `main` as `21a5aac`), only `ADMIRALTY_LADDER` differs. The ships choose model and effort
+Same commit (`202ff8a`, the code merged into `main` as `54acfac`), only `ADMIRALTY_LADDER` differs. The ships choose model and effort
 freely on both sides, so **do not compare these figures with the tables above**.
 
 | Case | 1.2.0 USD | with flexible effort, USD | 1.2.0 s | with flexible effort, s |

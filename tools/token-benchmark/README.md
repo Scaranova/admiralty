@@ -219,7 +219,7 @@ gets "Permission denied"; `Refused writes` counts the commands in which the shel
 `/tmp` itself is the machine's, shared with other programs. After a run the harness removes from it only what is new and named in the run's
 own calls (`tmp_removed`); a file of before that the run names and that changed is reported (`tmp_touched`). New files of the same user that no call names stay, since they may belong to
 other programs, and are listed (`tmp_unclaimed`). A private `/tmp` per run would
-be cleaner, but needs user namespaces, which this machine refuses. Up to commit 598c9f4 `/tmp` was closed: a refused session
+be cleaner, but needs user namespaces, which this machine refuses. Up to commit 55ae6bb `/tmp` was closed: a refused session
 wrote its script a second time, which cost a call and its output. This hit 16 of the first 49 runs. Those runs have another setting (no `tmp`), so they are never
 pooled with later ones.
 

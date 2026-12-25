@@ -1,13 +1,13 @@
 {
  "before": {"ref": "3e5c143", "switches": {}},
- "after": {"ref": "3a602956129ac9b9c2660da5c9d055920c9119b5",
+ "after": {"ref": "a2e0c45f34d64a4d0b33f26f4b63e4c4993d2180",
            "switches": {"ADMIRALTY_NAMED_NO_START": "1", "ADMIRALTY_SHORT_TOOLS": "1", "ADMIRALTY_ONE_CALL_VERDICT": "1",
                         "ADMIRALTY_COMPACT_ON_ORDER_END": "1", "ADMIRALTY_CACHE_5M": "1"}},
  "poc": {"ref": "cd0a05be89249f5a0fe31d02e32b03cd575d65f9",
          "switches": {"ADMIRALTY_NAMED_NO_START": "1", "ADMIRALTY_SHORT_TOOLS": "1", "ADMIRALTY_ONE_CALL_VERDICT": "1",
                       "ADMIRALTY_COMPACT_ON_ORDER_END": "1", "ADMIRALTY_CACHE_5M": "1", "ADMIRALTY_LADDER": "1"}},
- "v120": {"ref": "cc538ac5ae82846deb800b2f1041ff58abbe8089",
+ "v120": {"ref": "202ff8a6543bba6ed794588059a840b0b033668e",
            "switches": {"ADMIRALTY_SHORT_TOOLS": "1", "ADMIRALTY_CACHE_5M": "1", "ADMIRALTY_COMPACT_BY_DEBT": "1", "ADMIRALTY_COMPACT_AT_EXPIRY": "1", "ADMIRALTY_ONE_CALL_VERDICT": "1"}},
- "v130": {"ref": "cc538ac5ae82846deb800b2f1041ff58abbe8089",
+ "v130": {"ref": "202ff8a6543bba6ed794588059a840b0b033668e",
            "switches": {"ADMIRALTY_SHORT_TOOLS": "1", "ADMIRALTY_CACHE_5M": "1", "ADMIRALTY_COMPACT_BY_DEBT": "1", "ADMIRALTY_COMPACT_AT_EXPIRY": "1", "ADMIRALTY_ONE_CALL_VERDICT": "1", "ADMIRALTY_LADDER": "1"}}
 }

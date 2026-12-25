@@ -173,8 +173,8 @@ The program shows its version and the commit it was built from at the foot of th
 after the commit: the tree had uncommitted changes). To raise the version, change `version` in `Cargo.toml` and build.
 Before 1.2.1 the program showed none: these names stand for commits.
 
-- **1.0.0** (`c7d8764`, tag `before-1.2.0`): the chat, the fleet and its order board, reviews, permissions judged by risk.
-- **1.1.0** (`3a60295`): tokens, cost and time of every turn in the database, a stricter risk rule, fixes to permission
+- **1.0.0** (`5832396`, tag `before-1.2.0`): the chat, the fleet and its order board, reviews, permissions judged by risk.
+- **1.1.0** (`a2e0c45`): tokens, cost and time of every turn in the database, a stricter risk rule, fixes to permission
   requests and step reviews, and five cost switches, off by default. Measured with the five on: the six benchmark cases
   cost $2.97, against $3.83 for `3e5c143` (a little older than 1.0.0) and $4.04 for plain Claude Code (sums of medians of
   three runs). It was not faster than `3e5c143` (590 s against 531 s), and most of the gain comes from the five-minute cache.
