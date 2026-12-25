@@ -838,9 +838,19 @@ fn writes_outside(cmd: &str, dirs: &[String], cwd: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::risk;
+    use super::{glob_risk, risk};
 
     fn r(c: &str) -> Option<String> { risk(c, &["/work/repo".into(), "/work/trees".into()], "/work/repo") }
+
+    #[test]
+    fn a_glob_of_many_parts_costs_little() {
+        for g in ["{,,,,}".repeat(4), "x".repeat(20_000), "a".repeat(5_000) + "{rs,toml}"] { assert_eq!(glob_risk(&g), None); }
+        // One brace of very many parts, several in a row, and a long text behind two parts: gigabytes, were each written out.
+        for g in ["{".to_string() + &",".repeat(100_000) + "}" + &"x".repeat(100_000), format!("{{{}}}", ",".repeat(900)).repeat(10), "x".repeat(20_000) + "{a,b}"] {
+            assert_eq!(glob_risk(&g).as_deref(), Some("a glob too large to look through"));
+        }
+        assert!(glob_risk("*.{key,p{em,df}}").is_some());
+    }
 
     #[test]
     fn ordinary_work_is_the_ships_own_business() {
