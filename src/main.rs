@@ -148,6 +148,10 @@ pub struct App {
     pub in_review: std::sync::Mutex<HashMap<Key, u32>>,
     /// Step reviews asked for and not settled, in the order they were asked (review.rs).
     pub steps: std::sync::Mutex<Vec<review::Step>>,
+    /// The answer to a review on its way to its author: who gets the report she writes after it.
+    pub owed: std::sync::Mutex<HashMap<review::Answer, String>>,
+    /// Orders closed by another than the ship who had them: (operation, order).
+    pub accepted: std::sync::Mutex<HashSet<(i64, i64)>>,
     /// Required on /api/hub: only the hub processes of this daemon's ships know it.
     pub hub_key: String,
     pub home: String,
@@ -565,6 +569,7 @@ pub async fn remove_operation(app: &App, op: i64) -> anyhow::Result<()> {
     app.forget_files(op).await;
     app.db.lock().await.delete_operation(op)?;
     ladder::forget(app, op);
+    review::forget(app, op);
     app.worktrees.lock().unwrap().retain(|k, _| k.1 != op);
     app.emit(json!({"kind": "operations"}));
     Ok(())
@@ -605,6 +610,7 @@ pub async fn clear_operation(app: &App, op: i64) -> anyhow::Result<()> {
     app.forget_files(op).await;
     app.db.lock().await.clear_operation(op)?;
     ladder::forget(app, op);
+    review::forget(app, op);
     app.budget_warned.lock().await.remove(&op);
     app.progress(op);
     app.held.lock().unwrap().remove(&op);
@@ -725,7 +731,7 @@ fn open_app(data: &str, home: String) -> anyhow::Result<Arc<App>> {
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), unread: Default::default(), lost: Default::default(), resuming: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), ran: Default::default(), defaults: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), climbed: Default::default(), review_fails: Default::default(), in_review: Default::default(), steps: Default::default(), home,
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), climbed: Default::default(), review_fails: Default::default(), in_review: Default::default(), steps: Default::default(), owed: Default::default(), accepted: Default::default(), home,
     });
     Ok(app)
 }

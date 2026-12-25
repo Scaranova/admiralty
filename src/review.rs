@@ -5,6 +5,7 @@
 use crate::db::{Operation, Ship};
 use crate::{agent, err, App, R};
 use axum::Json;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 use tokio::process::Command;
@@ -119,27 +120,106 @@ Your four passes, then disprove. Reply with at most 5 findings, one line each, o
     app.progress(op);
     app.post(op, "system", "text", &format!("🔎 @{} reviews @{}'s step ({}): {summary}", reviewer.name, me.name, c.stat)).await;
     // The marker follows when she has answered.
-    app.steps.lock().unwrap().push(Step { author: me.id, name: me.name.clone(), op, reviewer: reviewer.id, head, commit: c.head, dir: c.dir, at: At::Sent, before: vec![] });
+    let work = work(&app, &me, op).await;
+    app.steps.lock().unwrap().push(Step { author: me.id, name: me.name.clone(), op, reviewer: reviewer.id, head, commit: c.head, dir: c.dir, at: At::Sent, before: vec![], work });
     let key = (reviewer.id, op);
     if let Err(e) = crate::deliver(app.clone(), reviewer, op, &me.name, &order).await { forget_steps(&app, key); return Err(err(e)); }
     Ok(Json(json!({"ok": true, "note": "Her findings will arrive as a message. Continue meanwhile."})))
 }
 
-/// A step review asked of an escort and not settled yet. In memory only: lost, its commits are reviewed once more.
+/// The work a review was asked for: who gave it (not the Admiral, who reads the channel), and her orders then open on the board.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Work { from: Vec<String>, orders: Vec<i64> }
+
+/// Taken when the review is asked for: she may have closed the order, or answered somebody else, before it is back.
+async fn work(app: &App, me: &Ship, op: i64) -> Work {
+    let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
+    let mine: Vec<_> = agent::open_orders(&tasks, me).into_iter().filter(|t| crate::fleet::under_way(t)).collect();
+    let mut from: Vec<String> = vec![];
+    let turn = app.reply_to.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or_default();
+    for name in turn.split(',').chain(mine.iter().filter_map(|t| t["author"].as_str())) {
+        if !name.is_empty() && name != "Admiral" && name != me.name && !from.iter().any(|f| f == name) { from.push(name.into()); }
+    }
+    Work { from, orders: mine.iter().filter_map(|t| t["id"].as_i64()).collect() }
+}
+
+/// An answer to a review: its author (ship, operation), who gives it, and whether it is a full review's.
+pub type Answer = (crate::Key, String, bool);
+
+const FULL: &str = "Report: full review of your branch";
+
+/// Whoever gave the work hears what she writes after the review: her last report went out without it. Not when it is clean and
+/// changes nothing for them: they have closed the orders themselves, or another review of hers is still to come.
+fn owe(app: &App, answer: Answer, work: &[&Work], clean: bool) {
+    let ((ship, op), _, _) = answer;
+    if clean {
+        let accepted = app.accepted.lock().unwrap();
+        if work.iter().all(|w| !w.orders.is_empty() && w.orders.iter().all(|id| accepted.contains(&(op, *id)))) { return; }
+        if app.in_review.lock().unwrap().contains_key(&(ship, op)) { return; }
+        if app.steps.lock().unwrap().iter().any(|s| (s.author, s.op) == (ship, op) && s.at != At::Answered) { return; }
+    }
+    let mut to: Vec<&str> = vec![];
+    for name in work.iter().flat_map(|w| &w.from) { if !to.contains(&name.as_str()) { to.push(name); } }
+    if !to.is_empty() { app.owed.lock().unwrap().insert(answer, to.join(",")); }
+}
+
+/// Who gets the report of the turn this message starts, when it is the answer to a review of hers; else empty.
+pub fn owed(app: &App, author: crate::Key, from: &str, text: &str) -> String {
+    if !text.starts_with("Report:") { return String::new(); }
+    app.owed.lock().unwrap().remove(&(author, from.to_string(), text.starts_with(FULL))).unwrap_or_default()
+}
+
+/// The same for a message kept through a pause.
+pub fn owe_again(app: &App, author: crate::Key, from: &str, text: &str, to: &str) {
+    if !to.is_empty() { app.owed.lock().unwrap().insert((author, from.to_string(), text.starts_with(FULL)), to.into()); }
+}
+
+/// The escort's report has gone out, or none was due: what it did not carry is no later one's.
+pub fn told(app: &App, reviewer: &Ship, op: i64) {
+    app.owed.lock().unwrap().retain(|((_, o), by, full), _| *full || *o != op || *by != reviewer.name);
+}
+
+/// The operation's orders are gone, and their numbers may be given again.
+pub fn forget(app: &App, op: i64) {
+    app.accepted.lock().unwrap().retain(|k| k.0 != op);
+    app.owed.lock().unwrap().retain(|((_, o), ..), _| *o != op);
+}
+
+/// "RAS", alone or with a sentence behind it: nothing was found.
+fn is_clean(answer: &str) -> bool {
+    answer.strip_prefix("RAS").is_some_and(|rest| matches!(rest.chars().next(), None | Some('.' | ':' | '!' | '\n'))) && !answer.contains(GAP)
+}
+
+const GAP: &str = "⚠ Not covered";
+
+/// The reviews still out, for a pause: what was before her stays before her, and her shells are gone.
+pub fn steps_out(app: &App) -> Vec<Step> {
+    app.steps.lock().unwrap().iter().map(|s| Step { before: vec![], ..s.clone() }).collect()
+}
+
+/// A step review asked of an escort and not settled yet. In memory, and in a pause: lost, its commits are reviewed once more.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Step {
     author: i64, name: String, op: i64, reviewer: i64,
     /// The first line of her order.
     head: String, commit: String, dir: String, at: At,
     /// The shells she already ran when she read it (a server, a watcher): the review is in none of them.
+    #[serde(skip)]
     before: Vec<crate::shells::Shell>,
+    work: Work,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 enum At {
     Sent,
     /// Before her in her current turn.
     Read,
     Answered,
+}
+
+impl Step {
+    /// Of this operation; with a ship, only what she was to review.
+    pub fn of(&self, reviewer: Option<i64>, op: i64) -> bool { self.op == op && reviewer.is_none_or(|r| r == self.reviewer) }
 }
 
 /// What `reviewer` (ship, operation) is given now: the steps in it are hers to answer in this turn.
@@ -152,8 +232,10 @@ pub fn steps_read(app: &App, reviewer: crate::Key, text: &str) {
 /// Her turn is over; `reached`: the ships her words went to, None when it broke off or brought nothing. A step is answered
 /// when they went to its author: not with the review still running in a shell she started since she read it, which starts a turn of
 /// its own when it ends, nor when the Admiral broke in and was answered instead. The marker moves over the steps answered, but never past one
-/// that was not: that one, and what came after it, is in the next step again.
-pub async fn steps_answered(app: &App, reviewer: crate::Key, reached: Option<&[&str]>) {
+/// that was not: that one, and what came after it, is in the next step again. `text`: her words.
+pub async fn steps_answered(app: &App, escort: &Ship, op: i64, reached: Option<&[&str]>, text: &str) {
+    let reviewer = (escort.id, op);
+    let mut answered: Vec<(i64, Vec<Work>)> = vec![];
     let settled: Vec<Step> = {
         let mut all = app.steps.lock().unwrap();
         let read = |s: &Step| (s.reviewer, s.op) == reviewer && s.at == At::Read;
@@ -163,7 +245,10 @@ pub async fn steps_answered(app: &App, reviewer: crate::Key, reached: Option<&[&
         let running = app.shells.lock().unwrap().get(&reviewer).map(|s| s.0.clone()).unwrap_or_default();
         let waits = |s: &Step| running.iter().any(|shell| !s.before.contains(shell));
         drop_steps(&mut all, |s| read(s) && !waits(s) && !reached.contains(&s.name.as_str()));
-        for s in all.iter_mut().filter(|s| read(s) && !waits(s)) { s.at = At::Answered; }
+        for s in all.iter_mut().filter(|s| read(s) && !waits(s)) {
+            s.at = At::Answered;
+            match answered.iter_mut().find(|(a, _)| *a == s.author) { Some((_, w)) => w.push(s.work.clone()), None => answered.push((s.author, vec![s.work.clone()])) }
+        }
         let mut open: Vec<crate::Key> = vec![];
         let (settled, left) = std::mem::take(&mut *all).into_iter().partition(|s| {
             let k = (s.author, s.op);
@@ -173,6 +258,8 @@ pub async fn steps_answered(app: &App, reviewer: crate::Key, reached: Option<&[&
         *all = left;
         settled
     };
+    // Before her report is handed over, which takes it along.
+    for (author, work) in &answered { owe(app, ((*author, op), escort.name.clone(), false), &work.iter().collect::<Vec<_>>(), is_clean(text)); }
     for s in settled { reviewed_to(app, s.author, s.op, &s.dir, &s.commit).await; }
 }
 
@@ -219,6 +306,7 @@ pub async fn request_review(app: Arc<App>, me: Ship, op: i64, summary: &str, tes
     let intent = format!("{}\nTests she ran: {tests}", intent(&app, &me, op, summary).await);
     app.post(op, "system", "text", &format!("🔎 Full review of @{} ({}): @{} runs four passes, @{} tries to disprove the findings.",
         me.name, c.stat, finder.name, judge.name)).await;
+    let work = work(&app, &me, op).await;
     let running = InReview::begin(&app, (me.id, op));
     tokio::spawn(async move {
         let outcome = full_review(&app, &me, &finder, &judge, &c, &intent).await;
@@ -240,13 +328,11 @@ pub async fn request_review(app: Arc<App>, me: Ship, op: i64, summary: &str, tes
             Err(e) => format!("the review could not be completed, the branch is NOT reviewed: {e}"),
         };
         app.post(op, &judge.id.to_string(), "text", &format!("→ @{}: {text}", me.name)).await;
-        // A report wakes the author without becoming an order: she still answers to whoever gave her the work. In the
-        // middle of a turn, the mark is that turn's.
-        let idle = !app.busy.lock().unwrap().contains(&(me.id, op));
-        let _ = crate::deliver(app.clone(), me.clone(), op, &judge.name, &format!("Report: full review of your branch.\n{goes_on}{text}\n\
+        // A report wakes the author without becoming an order: she still answers to whoever gave her the work.
+        owe(&app, ((me.id, op), judge.name.clone(), true), &[&work], is_clean(&text));
+        let _ = crate::deliver(app.clone(), me.clone(), op, &judge.name, &format!("{FULL}.\n{goes_on}{text}\n\
 This is information, not an order: what the Admiral or your flagship told you to do with it comes first. Otherwise check each \
 finding against the code, fix exactly what it asks and nothing more, and say what you fixed, what you left out, and why.")).await;
-        if idle { app.unreported.lock().unwrap().remove(&(me.id, op)); }
     });
     Ok(Json(json!({"ok": true, "note": "The findings that survive will arrive as a message. End your turn now."})))
 }
@@ -284,7 +370,7 @@ passes cover it. {FINDING} Answer with the findings only, or exactly RAS if ther
     if failed.len() == PASSES.len() { anyhow::bail!("every pass failed: {}", failed.join("; ")); }
     let found: Vec<String> = results.iter().filter_map(|(n, r)| r.as_ref().ok().map(|t| (n, t.trim())))
         .filter(|(_, t)| *t != "RAS").map(|(n, t)| format!("## {n}\n{t}")).collect();
-    let gap = if failed.is_empty() { String::new() } else { format!("\n\n⚠ Not covered, the pass failed: {}", failed.join("; ")) };
+    let gap = if failed.is_empty() { String::new() } else { format!("\n\n{GAP}, the pass failed: {}", failed.join("; ")) };
     let whole = failed.is_empty();
     if found.is_empty() { return Ok((format!("RAS: no finding.{gap}"), whole)); }
     app.state(finder.id, c.op.id, "standby", "");

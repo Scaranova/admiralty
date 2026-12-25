@@ -213,6 +213,7 @@ Before 1.2.1 the program showed none: these names stand for commits.
     directory you are asked;
   - an order for a ship that does not exist, or that waits for an order that does not exist, is refused;
   - a ship who opens an operation chooses its folder herself instead of asking you, and makes no new one while one fits;
+  - what a ship writes after a review reaches whoever gave her the order, also when the order was closed before the review came back;
   - commits count as reviewed only once the escort has answered; `lan.sh` no longer claims that the firewall is on.
 
 Flexible effort is off by default and needs no other build: turn it on at the start.

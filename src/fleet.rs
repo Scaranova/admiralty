@@ -157,6 +157,7 @@ async fn order_ended(app: &App, op: i64, id: i64, closed_by: Option<i64>) {
     let assignee = tasks.iter().find(|t| t["id"] == id).map(|t| s(t, "assignee").to_string()).unwrap_or_default();
     let ship = ship_by_name(app, &assignee).await.map(|x| x.id).or(closed_by);
     if let Some(x) = ship {
+        if closed_by != Some(x) { app.accepted.lock().unwrap().insert((op, id)); }
         app.order_ended.lock().unwrap().insert((x, op));
         app.given.lock().unwrap().remove(&(x, op));
     }

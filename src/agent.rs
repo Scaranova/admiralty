@@ -176,11 +176,13 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
         match t { Some(t) => { app.threads.lock().unwrap().insert((ship.id, op), t); }
                   None => { app.threads.lock().unwrap().remove(&(ship.id, op)); } }
     }
-    if app.queued(ship.id, op, from, text).await? { return Ok(()); }
+    // The answer to a review of hers: what she reports after it goes to whoever gave her the work.
+    let owed = crate::review::owed(&app, (ship.id, op), from, text);
+    if app.queued(ship.id, op, from, text, &owed).await? { return Ok(()); }
     // A report is an answer, not an order: answering it back would start a ping-pong.
     // Woken to decide a question herself: her report goes to whoever has ordered the work it is about.
     let before = app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
-    let reply_to = if from == crate::decisions::FROM { before.as_str() } else { reply_target(from, text) };
+    let reply_to = if from == crate::decisions::FROM { before.as_str() } else if !owed.is_empty() { owed.as_str() } else { reply_target(from, text) };
     let (urgent, text) = match breaks_in(from, text) { Some(t) => (true, t), None => (false, text) };
     let line = format!("[{from}] {text}");
     let waiting = {
@@ -256,7 +258,7 @@ fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::futur
             app.inbox.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default()
         };
         if mail.is_empty() { return; }
-        let to = recipients(&mail);
+        let to = recipients(mail.iter().map(|m| m.0.as_str()));
         let text = batch(&mail, crate::switches::on(crate::switches::ONE_CALL_VERDICT));
         app.orders.lock().unwrap().insert((ship.id, op), mail.iter().map(|m| m.1.clone()).collect());
         let key = (ship.id, op);
@@ -264,10 +266,10 @@ fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::futur
     })
 }
 
-/// Who gets the report of a turn that answers this mail (those to report to, the line): each name once.
-fn recipients(mail: &[(String, String)]) -> Vec<String> {
+/// Who gets the report of a turn that answers several messages, from those each is reported to: each name once.
+pub fn recipients<'a>(each: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut to: Vec<String> = vec![];
-    for name in mail.iter().flat_map(|(r, _)| r.split(',')) { if !name.is_empty() && !to.iter().any(|t| t == name) { to.push(name.into()); } }
+    for name in each.flat_map(|r| r.split(',')) { if !name.is_empty() && !to.iter().any(|t| t == name) { to.push(name.into()); } }
     to
 }
 
@@ -530,7 +532,8 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     }
     crate::review::steps_read(&app, key, text);
     // A report answers her own order and may come often: it stays bare.
-    let news = if reply_to.is_empty() && !judging { String::new() } else {
+    let report = text.starts_with('[') && text.split_once("] ").is_some_and(|(_, t)| t.starts_with("Report:"));
+    let news = if (reply_to.is_empty() || report && from == Authors::Ships) && !judging { String::new() } else {
         crate::elsewhere::news(&app, &ship, op, from != Authors::Ships).await.unwrap_or_default()
     };
     let line = json!({"type": "user", "message": {"role": "user",
@@ -649,7 +652,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
             let ids: Vec<i64> = unread.iter().flatten().map(|w| w.0).collect();
             // Its line would stay in her orders until a turn's result, and count as delivered. Her other orders stay.
             if let Some(v) = reader_app.orders.lock().unwrap().get_mut(&(ship.id, op)) { v.retain(|l| !crate::decisions::woken(l).is_some_and(|id| ids.contains(&id))); }
-            crate::review::steps_answered(&reader_app, (ship.id, op), None).await;
+            crate::review::steps_answered(&reader_app, &ship, op, None, "").await;
             for id in ids { reader_app.lost.lock().unwrap().entry(id).or_insert(true); }
             flush(reader_app.clone(), ship.clone(), op).await;
         }
@@ -764,7 +767,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             // Whom her words reached: those she reports to, and those she wrote to.
             let reached: Vec<&str> = froms.split(',').filter(|f| !f.is_empty() && !text.is_empty()).chain(sent.iter().map(String::as_str)).collect();
             let answered = v["is_error"] != true && (quiet || !reached.is_empty());
-            crate::review::steps_answered(app, (ship.id, op), answered.then_some(&reached[..])).await;
+            crate::review::steps_answered(app, ship, op, answered.then_some(&reached[..]), &text).await;
             app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));
             let asked = app.asked.lock().unwrap().contains(&(ship.id, op));
             let (state, detail) = after_turn(asked, v);
@@ -797,6 +800,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 }
             }
             }
+            crate::review::told(app, ship, op);
             let last = app.last_text.lock().unwrap().clone();
             if ship.role == "flagship" && last.0 == ship.id && last.2 { crate::notify(&ship.name, &last.1); }
             if v["is_error"] == true {
@@ -1095,7 +1099,7 @@ mod tests {
     #[test]
     fn each_name_gets_the_report_once() {
         let mail: Vec<(String, String)> = ["Nagato,Admiral", "", "Nagato", "Mutsu,Nagato"].iter().map(|r| (r.to_string(), String::new())).collect();
-        assert_eq!(recipients(&mail), ["Nagato", "Admiral", "Mutsu"]);
+        assert_eq!(recipients(mail.iter().map(|m| m.0.as_str())), ["Nagato", "Admiral", "Mutsu"]);
     }
 
     #[test]

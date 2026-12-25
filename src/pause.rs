@@ -17,7 +17,12 @@ struct Stopped { ship: i64, op: i64, doing: String, shells: Vec<String>, reply_t
 
 /// A message that arrived during the pause.
 #[derive(Serialize, Deserialize, Clone)]
-struct Mail { ship: i64, op: i64, from: String, text: String }
+struct Mail {
+    ship: i64, op: i64, from: String, text: String,
+    /// Who gets her report after it, when it is the answer to a review of hers (review.rs).
+    #[serde(default)]
+    owed: String,
+}
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Pause {
@@ -33,6 +38,8 @@ pub struct Pause {
     #[serde(default)]
     reviewed: Vec<(Key, String)>,
     worktrees: Vec<(Key, String)>,
+    #[serde(default)]
+    steps: Vec<crate::review::Step>,
 }
 
 impl App {
@@ -57,9 +64,9 @@ impl App {
     }
 
     /// True when the fleet is paused: the message then waits for /resume.
-    pub async fn queued(&self, ship: i64, op: i64, from: &str, text: &str) -> anyhow::Result<bool> {
+    pub async fn queued(&self, ship: i64, op: i64, from: &str, text: &str, owed: &str) -> anyhow::Result<bool> {
         match self.paused.lock().unwrap().as_mut() {
-            Some(p) => p.mail.push(Mail { ship, op, from: from.into(), text: text.into() }),
+            Some(p) => p.mail.push(Mail { ship, op, from: from.into(), text: text.into(), owed: owed.into() }),
             None => return Ok(false),
         }
         self.save_pause().await?;
@@ -106,6 +113,7 @@ impl App {
             p.ships.retain(|x| !gone(x.ship, x.op));
             p.mail.retain(|x| !gone(x.ship, x.op));
             p.asked.retain(|k| !gone(k.0, k.1));
+            p.steps.retain(|s| !s.of(ship, op));
             if ship.is_none() { p.held.retain(|o| *o != op); p.locks.retain(|l| l.2 != op); p.reviewed.retain(|r| r.0.1 != op); p.worktrees.retain(|w| w.0.1 != op); }
         }
         let _ = self.save_pause().await;
@@ -137,6 +145,7 @@ pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
         let (states, asked, reply, orders) = (app.states.lock().unwrap(), app.asked.lock().unwrap(), app.reply_to.lock().unwrap(), app.orders.lock().unwrap());
         let shells = app.shells.lock().unwrap();
         let busy = app.busy.lock().unwrap();
+        let inbox = app.inbox.lock().unwrap();
         let mut keys: Vec<Key> = states.keys().chain(shells.keys()).copied().collect();
         keys.sort_unstable(); keys.dedup();
         let ships: Vec<Stopped> = keys.into_iter().filter_map(|k| {
@@ -145,7 +154,9 @@ pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
             let midturn = matches!(state.as_str(), "thinking" | "working") || state == "waiting" && (!asked.contains(&k) || busy.contains(&k));
             let left: Vec<String> = shells.get(&k).map(|(a, b)| a.iter().chain(b).map(|s| s.label.clone()).collect()).unwrap_or_default();
             (midturn || !left.is_empty()).then(|| Stopped { ship: k.0, op: k.1, doing, shells: left,
-                reply_to: reply.get(&k).cloned().unwrap_or_default(), orders: orders.get(&k).cloned().unwrap_or_default(), midturn })
+                // Also whoever wrote to her during the turn: she reads that on waking, among her orders.
+                reply_to: agent::recipients([reply.get(&k).map_or("", String::as_str)].into_iter().chain(inbox.get(&k).into_iter().flatten().map(|m| m.0.as_str()))).join(","),
+                orders: orders.get(&k).cloned().unwrap_or_default(), midturn })
         }).collect();
         let mut ops: Vec<i64> = ships.iter().map(|s| s.op).collect();
         ops.sort_unstable(); ops.dedup();
@@ -153,7 +164,8 @@ pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
         *g = Some(Pause { at: crate::now(), ships, mail: vec![], asked: asked.iter().copied().collect(),
             held: app.held.lock().unwrap().iter().copied().collect(),
             locks: locks.into_iter().map(|(p, (who, op))| (p, who, op)).collect(), reviewed: vec![],
-            worktrees: app.worktrees.lock().unwrap().iter().map(|(k, v)| (*k, v.clone())).collect() });
+            worktrees: app.worktrees.lock().unwrap().iter().map(|(k, v)| (*k, v.clone())).collect(),
+            steps: crate::review::steps_out(app) });
         (n, ops)
     };
     // Written before anything is stopped. If that fails, nothing is.
@@ -213,6 +225,8 @@ pub async fn resume(app: &Arc<App>) -> anyhow::Result<String> {
         if db.reviewed(*ship, *op)?.is_none() { db.set_reviewed(*ship, *op, head)?; }
     }
     app.worktrees.lock().unwrap().extend(p.worktrees.iter().cloned());
+    // Empty when a resume that failed in part is done again: those are at work already.
+    if !p.steps.is_empty() { *app.steps.lock().unwrap() = p.steps.clone(); }
     app.emit(json!({"kind": "paused", "at": null}));
     for k in &p.asked { app.state(k.0, k.1, "waiting", "question to the Admiral"); }
     let ships: HashMap<i64, crate::db::Ship> = app.db.lock().await.ships()?.into_iter().map(|s| (s.id, s)).collect();
@@ -240,6 +254,7 @@ pub async fn resume(app: &Arc<App>) -> anyhow::Result<String> {
     let others = p.mail.iter().filter(|m| !woken.contains(&(m.ship, m.op))).count();
     for m in p.mail {
         let Some(ship) = ships.get(&m.ship) else { continue };
+        crate::review::owe_again(app, (m.ship, m.op), &m.from, &m.text, &m.owed);
         if let Err(e) = agent::send(app.clone(), ship.clone(), m.op, &m.from, &m.text).await { why.push(format!("@{}: {e}", ship.name)); failed.mail.push(m); }
     }
     for (op, names) in &back { app.post(*op, "system", "text", &format!("▶ Fleet resumed: {} back to work.", names.join(", "))).await; }
@@ -279,7 +294,7 @@ mod tests {
         let app = crate::open_app(":memory:", String::new()).unwrap();
         app.asked.lock().unwrap().insert((1, 1));
         // His message settles what decisions::answered says it does, not every question of hers.
-        let mail = |ship| Mail { ship, op: 1, from: "Admiral".into(), text: String::new() };
+        let mail = |ship| Mail { ship, op: 1, from: "Admiral".into(), text: String::new(), owed: String::new() };
         *app.paused.lock().unwrap() = Some(Pause { asked: vec![(2, 1), (3, 1)], mail: vec![mail(2)], ..Default::default() });
         assert_eq!(app.open_questions(), [(1, 1), (2, 1), (3, 1)].into());
         app.unasked(2, 1).await;
