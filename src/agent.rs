@@ -114,10 +114,12 @@ const HERSELF: &str = "\nRun the tests that cover your change before you report.
 status before you edit. Changes there that are not yours are his: never overwrite, undo or stash them, and give a job that needs one of \
 those files to a ship, unless it is about these very changes. Do not commit unless he asked.";
 
-pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
+pub fn system_prompt(ship: &Ship, op: &crate::db::Operation, fleet: &[Ship]) -> String {
+    // The others read the names when they join (context.rs); she has none before her on the first order of an operation.
+    let ships = || format!("\nThe ships, there are no others: {}.", fleet.iter().filter(|s| s.id != ship.id).map(|s| format!("{} ({})", s.name, s.role)).collect::<Vec<_>>().join(", "));
     let command = match op.kind.as_str() {
-        "op" if op.flagship == ship.id => [IN_COMMAND, HERSELF].concat(),
-        "dm" if ship.role == "flagship" => [DIRECT_COMMAND, HERSELF].concat(),
+        "op" if op.flagship == ship.id => [IN_COMMAND, &ships(), HERSELF].concat(),
+        "dm" if ship.role == "flagship" => [DIRECT_COMMAND, &ships(), HERSELF].concat(),
         _ => String::new(),
     };
     let place = if op.kind == "dm" {
@@ -485,16 +487,16 @@ fn no_input(path: &std::path::Path) -> Option<String> {
 }
 
 async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sender<String>> {
-    let (operation, resume) = {
+    let (operation, resume, fleet) = {
         let db = app.db.lock().await;
-        (db.operation(op)?.ok_or_else(|| anyhow::anyhow!("no operation {op}"))?, db.session(ship.id, op)?)
+        (db.operation(op)?.ok_or_else(|| anyhow::anyhow!("no operation {op}"))?, db.session(ship.id, op)?, db.ships()?)
     };
     let mut cmd = Command::new("claude");
     let dir = crate::fleet::workdir_for(&app, &ship, op, &operation.workdir).await;
     let exe = std::env::current_exe()?.to_string_lossy().trim_end_matches(" (deleted)").to_string();
     let mcp = serde_json::json!({"mcpServers": {"admiralty": {"command": exe,
         "args": ["mcp", ship.id.to_string(), op.to_string()]}}}).to_string();
-    let mut prompt = format!("{}\nYour working directory: {dir}", system_prompt(&ship, &operation));
+    let mut prompt = format!("{}\nYour working directory: {dir}", system_prompt(&ship, &operation, &fleet));
     if let Some(out) = crate::fleet::output_folder(&app, op) {
         prompt += &format!("\nThis operation's output folder, for files that do not belong in the repository (reports, scripts, results): {out}. You write there without asking; use no other.");
     }
@@ -1046,9 +1048,10 @@ mod tests {
         let other = ships.iter().find(|s| s.role == "battleship").unwrap();
         let op = |kind: &str, flagship: i64| crate::db::Operation { id: 1, name: "x".into(), kind: kind.into(), flagship,
             workdir: "/".into(), status: "active".into(), folder: String::new() };
-        let told = |s: &crate::db::Ship, o| super::system_prompt(s, &o);
+        let told = |s: &crate::db::Ship, o| super::system_prompt(s, &o, &ships);
         for s in [flag, other] {
             let hers = told(s, op("op", s.id));
+            assert!(hers.contains("Yukikaze (destroyer), Shimakaze (destroyer)") && !hers.contains(&format!("{} ({})", s.name, s.role)));
             assert!(hers.contains(super::IN_COMMAND) && hers.contains(super::HERSELF) && !hers.contains(super::DIRECT_COMMAND));
         }
         for rule in ["one ship is enough you do yourself", "no order on the board, no brief and no plan", "independent parts", "to ONE ship", "a full review", "goes on talking to you"] {
@@ -1059,9 +1062,9 @@ mod tests {
             assert!(super::HERSELF.contains(limit), "{limit}");
         }
         let another = told(other, op("op", flag.id));
-        assert!(!another.contains(super::IN_COMMAND) && !another.contains(super::HERSELF));
+        assert!(!another.contains("The ships, there are") && !another.contains(super::IN_COMMAND) && !another.contains(super::HERSELF));
         let line = told(flag, op("dm", flag.id));
-        assert!(line.contains(super::DIRECT_COMMAND) && line.contains(super::HERSELF) && !line.contains(super::IN_COMMAND));
+        assert!(line.contains("Yukikaze (destroyer)") && line.contains(super::DIRECT_COMMAND) && line.contains(super::HERSELF) && !line.contains(super::IN_COMMAND));
         let own_line = told(other, op("dm", other.id));
         assert!(!own_line.contains(super::DIRECT_COMMAND) && !own_line.contains(super::HERSELF) && !own_line.contains(super::IN_COMMAND));
     }
