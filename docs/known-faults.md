@@ -25,6 +25,21 @@ For whoever works on Admiralty next. Remove an entry in the commit that fixes it
 - **To fix:** count those lines after each run, store the number, and leave such a run's time out of the medians.
 - **Until then:** search the transcripts for `"subtype":"api_error"` before you quote a time.
 
+### A review in progress is lost when the program ends without a pause
+
+- **Seen:** by reading the code, 26 December 2026. When Admiralty is stopped or dies without `/pause`, the escort's turn, the
+  step reviews still out and who is owed the report are gone, and nobody is woken. The commits are reviewed again with the
+  next step, but the author who waits for the answer goes on waiting. A `/pause` keeps all of it.
+- **To fix:** keep the reviews still out in the database, and tell their authors at the start that they are to be asked again.
+
+### What a ship concludes from another ship's answer reaches nobody
+
+- **Seen:** by reading the code, 26 December 2026. A ship on an order asks another ship something with `send_message` and ends her turn.
+  The answer comes back as a "Report:", which owes no report, so what she writes after it is not forwarded to whoever gave
+  her the order. For the answers to reviews this is repaired (`owed` in `src/review.rs`).
+- **To fix:** remember who gave the work with such a question too, without waking the giver for each exchange.
+- **Until then:** she writes to the giver with `send_message`, or closes the order with a note.
+
 ### Merge does not see a branch named in an order
 
 - **Seen:** work committed on a branch the flagship named herself is not found by the Merge button.

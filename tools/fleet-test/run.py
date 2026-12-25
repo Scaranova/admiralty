@@ -2067,6 +2067,70 @@ def a_report_after_the_review_survives_a_restart(f):
     assert len(reports(f)) == 2 and marker(f), (reports(f), marker(f))
 
 
+def a_review_answered_during_a_pause_is_reported_after_it(f):
+    """The full review ends in the pause: its answer waits for her there, through a restart."""
+    tree = join(f, "Mutsu")
+    f.commit("a", tree)
+    do = [["request_review", {"summary": "all", "tests": "none"}], ["say", "In review."]]
+    f.tell("Nagato", "post_task", {"title": "build it\nDO: " + json.dumps(do), "assignee": "Mutsu"}, idle=False)
+    f.until(lambda: reports(f))
+    f.order("/pause")
+    f.until(lambda: "full review of your branch" in str(f.sql("SELECT body FROM pause")))
+    f.stop()
+    assert "full review of your branch" not in str(f.got("Mutsu"))
+    f.start()
+    f.order("/resume")
+    f.until(lambda: len(reports(f)) == 2)
+    f.idle()
+    assert len(reports(f)) == 2 and "full review of your branch" in f.got("Mutsu")[-1], (reports(f), f.got("Mutsu"))
+
+
+def accepted_work_stays_accepted_through_a_pause(f):
+    n = reviewed_after(f, close=False, busy=5)
+    f.tell("Nagato", "complete_task", {"id": n}, idle=False)
+    f.order("/pause")
+    f.stop()
+    f.start()
+    f.order("/resume")
+    f.until(lambda: [t for t in f.got("Mutsu") if "Report: RAS" in t])
+    f.idle()
+    assert len(reports(f)) == 1, reports(f)
+
+
+def a_full_review_with_every_finding_disproved_is_clean(f):
+    """@Nagato closed the order while the review ran."""
+    tree = join(f, "Mutsu")
+    f.commit("a", tree)
+    do = [["request_review", {"summary": "all", "tests": "none"}], ["say", "In review."]]
+    f.tell("Nagato", "post_task", {"title": "build it\nDO: " + json.dumps(do), "assignee": "Mutsu"}, idle=False)
+    f.until(lambda: reports(f))
+    f.tell("Nagato", "complete_task", {"id": 1}, idle=False)
+    told = lambda: [t for t in f.got("Mutsu") if "full review of your branch" in t]
+    assert not told(), "the review ended too early for this test"
+    f.until(told)
+    f.idle()
+    assert "SURVIVE: none" in told()[0] and len(reports(f)) == 1, (told(), reports(f))
+
+
+def findings_sent_as_a_message_are_reported_too(f):
+    """The escort writes to the author herself instead of ending her turn with the findings."""
+    reviewed_after(f)
+    f.until(lambda: "Fixed it." in str(reports(f)))
+    f.idle()
+    assert len(reports(f)) == 2, reports(f)
+
+
+def a_review_does_not_take_the_answer_of_a_shell(f):
+    """@Yukikaze waits for what a shell of the author's brings when the review comes back."""
+    reviewed_after(f, busy=2.5)
+    f.order("@Yukikaze join")
+    f.until(lambda: f.got("Yukikaze"))
+    f.tell("Yukikaze", "send_message", {"to": "Mutsu", "text": "measure it\nDO: " + json.dumps([["later", 5], ["say", "Running."]])}, idle=False)
+    f.until(lambda: "Fixed it." in str(reports(f)))
+    assert "the shell has ended" not in str(f.got("Yukikaze")), "the shell ended too early for this test"
+    f.until(lambda: "the shell has ended" in str(f.got("Yukikaze")))
+
+
 def a_clean_review_is_told_when_it_is_awaited(f):
     reviewed_after(f)
     f.until(lambda: "Nothing to fix." in str(reports(f)))
@@ -2177,7 +2241,11 @@ TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_aga
           (a_report_after_the_review_reaches_the_giver, FINDING), (a_report_after_the_review_of_an_open_order_reaches_the_giver, FINDING),
           (a_report_after_the_review_survives_a_restart, FINDING), (findings_on_accepted_work_are_told, FINDING),
           (a_clean_review_is_told_when_it_is_awaited, CLEAN), (a_clean_review_of_accepted_work_wakes_nobody, CLEAN),
-          (a_clean_step_waits_for_the_full_review, {**CLEAN, "FAKE_OFFICER_S": "2"}), (a_full_review_that_ends_during_her_turn_is_reported, {})]
+          (a_clean_step_waits_for_the_full_review, {**CLEAN, "FAKE_OFFICER_S": "2"}), (a_full_review_that_ends_during_her_turn_is_reported, {}),
+          (a_review_answered_during_a_pause_is_reported_after_it, {"FAKE_OFFICER_S": "2"}), (accepted_work_stays_accepted_through_a_pause, CLEAN),
+          (a_full_review_with_every_finding_disproved_is_clean, {"FAKE_OFFICER_S": "1", "FAKE_OFFICER_SAYS": "SURVIVE: none\nDISMISSED: 1. a guard upstream"}),
+          (findings_sent_as_a_message_are_reported_too, {"FAKE_STEP_SENDS": FINDING["FAKE_STEP_SAYS"]}),
+          (a_review_does_not_take_the_answer_of_a_shell, FINDING)]
 
 
 def run(test, env):

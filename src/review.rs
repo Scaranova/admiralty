@@ -121,7 +121,7 @@ Your four passes, then disprove. Reply with at most 5 findings, one line each, o
     app.post(op, "system", "text", &format!("🔎 @{} reviews @{}'s step ({}): {summary}", reviewer.name, me.name, c.stat)).await;
     // The marker follows when she has answered.
     let work = work(&app, &me, op).await;
-    app.steps.lock().unwrap().push(Step { author: me.id, name: me.name.clone(), op, reviewer: reviewer.id, head, commit: c.head, dir: c.dir, at: At::Sent, before: vec![], work });
+    app.steps.lock().unwrap().push(Step { author: me.id, name: me.name.clone(), op, reviewer: reviewer.id, escort: reviewer.name.clone(), head, commit: c.head, dir: c.dir, at: At::Sent, before: vec![], work });
     let key = (reviewer.id, op);
     if let Err(e) = crate::deliver(app.clone(), reviewer, op, &me.name, &order).await { forget_steps(&app, key); return Err(err(e)); }
     Ok(Json(json!({"ok": true, "note": "Her findings will arrive as a message. Continue meanwhile."})))
@@ -146,32 +146,43 @@ async fn work(app: &App, me: &Ship, op: i64) -> Work {
 /// An answer to a review: its author (ship, operation), who gives it, and whether it is a full review's.
 pub type Answer = (crate::Key, String, bool);
 
-const FULL: &str = "Report: full review of your branch";
+pub const FULL: &str = "Report: full review of your branch";
 
-/// Whoever gave the work hears what she writes after the review: her last report went out without it. Not when it is clean and
-/// changes nothing for them: they have closed the orders themselves, or another review of hers is still to come.
-fn owe(app: &App, answer: Answer, work: &[&Work], clean: bool) {
-    let ((ship, op), _, _) = answer;
+/// Whoever gave the work hears what the author writes after the review: her last report went out without it. Nobody when it is
+/// clean and changes nothing for them: somebody else has closed the orders, or another review of hers is still to come (`this`
+/// tells the steps now being answered).
+fn due(app: &App, (ship, op): crate::Key, work: &[&Work], clean: bool, this: impl Fn(&Step) -> bool) -> String {
     if clean {
         let accepted = app.accepted.lock().unwrap();
-        if work.iter().all(|w| !w.orders.is_empty() && w.orders.iter().all(|id| accepted.contains(&(op, *id)))) { return; }
-        if app.in_review.lock().unwrap().contains_key(&(ship, op)) { return; }
-        if app.steps.lock().unwrap().iter().any(|s| (s.author, s.op) == (ship, op) && s.at != At::Answered) { return; }
+        if work.iter().all(|w| !w.orders.is_empty() && w.orders.iter().all(|id| accepted.contains(&(op, *id)))) { return String::new(); }
+        if app.in_review.lock().unwrap().contains_key(&(ship, op)) { return String::new(); }
+        if app.steps.lock().unwrap().iter().any(|s| (s.author, s.op) == (ship, op) && s.at != At::Answered && !this(s)) { return String::new(); }
     }
-    let mut to: Vec<&str> = vec![];
-    for name in work.iter().flat_map(|w| &w.from) { if !to.contains(&name.as_str()) { to.push(name); } }
-    if !to.is_empty() { app.owed.lock().unwrap().insert(answer, to.join(",")); }
+    agent::recipients(work.iter().flat_map(|w| &w.from).map(String::as_str)).join(",")
 }
 
-/// Who gets the report of the turn this message starts, when it is the answer to a review of hers; else empty.
+/// Kept for the report that brings her the answer.
+fn owe(app: &App, answer: Answer, work: &[&Work], clean: bool) {
+    let to = due(app, answer.0, work, clean, |_| false);
+    if !to.is_empty() { app.owed.lock().unwrap().insert(answer, to); }
+}
+
+/// Who gets the report of the turn this message starts, when it is the answer to a review of hers; else empty. An escort may
+/// also write to her while she reviews, with her findings or a question: nothing tells which, so it counts as the answer.
 pub fn owed(app: &App, author: crate::Key, from: &str, text: &str) -> String {
-    if !text.starts_with("Report:") { return String::new(); }
+    if !text.starts_with("Report:") {
+        // A permission request gets no report at all.
+        if agent::reply_target(from, text).is_empty() { return String::new(); }
+        let this = |s: &Step| (s.author, s.op) == author && s.escort == from && s.at == At::Read;
+        let work: Vec<Work> = app.steps.lock().unwrap().iter().filter(|s| this(s)).map(|s| s.work.clone()).collect();
+        return if work.is_empty() { String::new() } else { due(app, author, &work.iter().collect::<Vec<_>>(), is_clean(crate::context::without_block(text).trim()), this) };
+    }
     app.owed.lock().unwrap().remove(&(author, from.to_string(), text.starts_with(FULL))).unwrap_or_default()
 }
 
 /// The same for a message kept through a pause.
 pub fn owe_again(app: &App, author: crate::Key, from: &str, text: &str, to: &str) {
-    if !to.is_empty() { app.owed.lock().unwrap().insert((author, from.to_string(), text.starts_with(FULL)), to.into()); }
+    if !to.is_empty() && text.starts_with("Report:") { app.owed.lock().unwrap().insert((author, from.to_string(), text.starts_with(FULL)), to.into()); }
 }
 
 /// The escort's report has gone out, or none was due: what it did not carry is no later one's.
@@ -185,9 +196,12 @@ pub fn forget(app: &App, op: i64) {
     app.owed.lock().unwrap().retain(|((_, o), ..), _| *o != op);
 }
 
-/// "RAS", alone or with a sentence behind it: nothing was found.
+/// "RAS", alone or with a sentence behind it, or a full review's "SURVIVE: none": nothing was found.
 fn is_clean(answer: &str) -> bool {
-    answer.strip_prefix("RAS").is_some_and(|rest| matches!(rest.chars().next(), None | Some('.' | ':' | '!' | '\n'))) && !answer.contains(GAP)
+    !answer.contains(GAP) && match answer.strip_prefix("RAS") {
+        Some(rest) => matches!(rest.chars().next(), None | Some('.' | ':' | '!' | '\n')),
+        None => crate::ladder::clean(answer),
+    }
 }
 
 const GAP: &str = "⚠ Not covered";
@@ -200,7 +214,7 @@ pub fn steps_out(app: &App) -> Vec<Step> {
 /// A step review asked of an escort and not settled yet. In memory, and in a pause: lost, its commits are reviewed once more.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Step {
-    author: i64, name: String, op: i64, reviewer: i64,
+    author: i64, name: String, op: i64, reviewer: i64, escort: String,
     /// The first line of her order.
     head: String, commit: String, dir: String, at: At,
     /// The shells she already ran when she read it (a server, a watcher): the review is in none of them.
@@ -222,10 +236,13 @@ impl Step {
     pub fn of(&self, reviewer: Option<i64>, op: i64) -> bool { self.op == op && reviewer.is_none_or(|r| r == self.reviewer) }
 }
 
+/// The shells she runs now. Asked before `steps` is locked, never under it: a pause locks them the other way round.
+fn shells(app: &App, ship: crate::Key) -> Vec<crate::shells::Shell> { app.shells.lock().unwrap().get(&ship).map(|s| s.0.clone()).unwrap_or_default() }
+
 /// What `reviewer` (ship, operation) is given now: the steps in it are hers to answer in this turn.
 pub fn steps_read(app: &App, reviewer: crate::Key, text: &str) {
+    let running = shells(app, reviewer);
     let mut all = app.steps.lock().unwrap();
-    let running = app.shells.lock().unwrap().get(&reviewer).map(|s| s.0.clone()).unwrap_or_default();
     for s in all.iter_mut().filter(|s| (s.reviewer, s.op) == reviewer && s.at == At::Sent && text.contains(&s.head)) { (s.at, s.before) = (At::Read, running.clone()); }
 }
 
@@ -236,13 +253,13 @@ pub fn steps_read(app: &App, reviewer: crate::Key, text: &str) {
 pub async fn steps_answered(app: &App, escort: &Ship, op: i64, reached: Option<&[&str]>, text: &str) {
     let reviewer = (escort.id, op);
     let mut answered: Vec<(i64, Vec<Work>)> = vec![];
+    let running = shells(app, reviewer);
     let settled: Vec<Step> = {
         let mut all = app.steps.lock().unwrap();
         let read = |s: &Step| (s.reviewer, s.op) == reviewer && s.at == At::Read;
         let Some(reached) = reached else { drop_steps(&mut all, read); return };
         // Only a report was read in this turn, or she waits for a shell: they are still hers to answer.
         if reached.is_empty() { return; }
-        let running = app.shells.lock().unwrap().get(&reviewer).map(|s| s.0.clone()).unwrap_or_default();
         let waits = |s: &Step| running.iter().any(|shell| !s.before.contains(shell));
         drop_steps(&mut all, |s| read(s) && !waits(s) && !reached.contains(&s.name.as_str()));
         for s in all.iter_mut().filter(|s| read(s) && !waits(s)) {

@@ -72,7 +72,7 @@ pub async fn climb(app: &App, me: &Ship, op: i64, trigger: &str, reason: &str) -
 
 /// A full review without a finding left: none was made ("RAS"), or every one was disproved ("SURVIVE: none", the form asked
 /// of the judge in review.rs, on one line or two, plain or in bold).
-fn clean(outcome: &str) -> bool {
+pub fn clean(outcome: &str) -> bool {
     let mut words = outcome.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).filter(|w| !w.is_empty());
     outcome.starts_with("RAS") || words.next() == Some("SURVIVE") && words.next().is_some_and(|w| w.eq_ignore_ascii_case("none"))
 }

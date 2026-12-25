@@ -122,6 +122,11 @@ for line in sys.stdin:
     # What an escort answers to a step; a DO line in it is acted out by the author, who gets it.
     if "STEP REVIEW of @" in text:
         said = os.environ.get("FAKE_STEP_SAYS", said)
+        # She sends it to the author herself, and ends her turn with a word.
+        if "FAKE_STEP_SENDS" in os.environ:
+            author = re.search(r"STEP REVIEW of @(\w+)", text)[1]
+            log(hub="send_message", answer=hub("send_message", {"to": author, "text": os.environ["FAKE_STEP_SENDS"]}))
+            said = "Sent."
     spend(10)
     out(type="assistant", message={"model": "fake", "content": [{"type": "text", "text": said}]})
     result(1, said)

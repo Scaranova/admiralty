@@ -40,6 +40,9 @@ pub struct Pause {
     worktrees: Vec<(Key, String)>,
     #[serde(default)]
     steps: Vec<crate::review::Step>,
+    /// Orders closed by another than the ship who had them (operation, order).
+    #[serde(default)]
+    accepted: Vec<(i64, i64)>,
 }
 
 impl App {
@@ -114,7 +117,7 @@ impl App {
             p.mail.retain(|x| !gone(x.ship, x.op));
             p.asked.retain(|k| !gone(k.0, k.1));
             p.steps.retain(|s| !s.of(ship, op));
-            if ship.is_none() { p.held.retain(|o| *o != op); p.locks.retain(|l| l.2 != op); p.reviewed.retain(|r| r.0.1 != op); p.worktrees.retain(|w| w.0.1 != op); }
+            if ship.is_none() { p.held.retain(|o| *o != op); p.accepted.retain(|a| a.0 != op); p.locks.retain(|l| l.2 != op); p.reviewed.retain(|r| r.0.1 != op); p.worktrees.retain(|w| w.0.1 != op); }
         }
         let _ = self.save_pause().await;
     }
@@ -165,7 +168,7 @@ pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
             held: app.held.lock().unwrap().iter().copied().collect(),
             locks: locks.into_iter().map(|(p, (who, op))| (p, who, op)).collect(), reviewed: vec![],
             worktrees: app.worktrees.lock().unwrap().iter().map(|(k, v)| (*k, v.clone())).collect(),
-            steps: crate::review::steps_out(app) });
+            steps: crate::review::steps_out(app), accepted: app.accepted.lock().unwrap().iter().copied().collect() });
         (n, ops)
     };
     // Written before anything is stopped. If that fails, nothing is.
@@ -219,6 +222,7 @@ pub async fn resume(app: &Arc<App>) -> anyhow::Result<String> {
     let Some(p) = app.paused.lock().unwrap().take() else { return Ok("The fleet is not paused.".into()) };
     app.asked.lock().unwrap().extend(p.asked.iter().copied());
     app.held.lock().unwrap().extend(p.held.iter().copied());
+    app.accepted.lock().unwrap().extend(p.accepted.iter().copied());
     app.locks.lock().await.extend(p.locks.iter().cloned().map(|(path, who, op)| (path, (who, op))));
     for ((ship, op), head) in &p.reviewed {
         let db = app.db.lock().await;

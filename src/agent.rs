@@ -182,7 +182,13 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
     // A report is an answer, not an order: answering it back would start a ping-pong.
     // Woken to decide a question herself: her report goes to whoever has ordered the work it is about.
     let before = app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
-    let reply_to = if from == crate::decisions::FROM { before.as_str() } else if !owed.is_empty() { owed.as_str() } else { reply_target(from, text) };
+    let both;
+    let reply_to = if from == crate::decisions::FROM { before.as_str() } else if owed.is_empty() { reply_target(from, text) } else {
+        // A shell of hers may still hold the answer to somebody else: the turn it starts reports to them as well.
+        let shell = if app.shells_line(ship.id, op).is_some() { before.as_str() } else { "" };
+        both = recipients([shell, reply_target(from, text), &owed].into_iter()).join(",");
+        &both
+    };
     let (urgent, text) = match breaks_in(from, text) { Some(t) => (true, t), None => (false, text) };
     let line = format!("[{from}] {text}");
     let waiting = {
@@ -202,7 +208,7 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
         app.orders.lock().unwrap().entry((ship.id, op)).or_default().push(line);
         return Ok(());
     }
-    say(app.clone(), ship.clone(), op, reply_to, &line).await?;
+    say(app.clone(), ship.clone(), op, reply_to, &line, is_report(&line)).await?;
     app.orders.lock().unwrap().entry((ship.id, op)).or_default().push(line);
     Ok(())
 }
@@ -229,7 +235,7 @@ pub fn reply_target<'a>(from: &'a str, text: &str) -> &'a str {
 
 /// After a pause: she takes up her work, for whoever had ordered it.
 pub async fn wake(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str, orders: &[String]) -> anyhow::Result<()> {
-    say(app.clone(), ship.clone(), op, reply_to, text).await?;
+    say(app.clone(), ship.clone(), op, reply_to, text, false).await?;
     app.orders.lock().unwrap().insert((ship.id, op), orders.to_vec());
     Ok(())
 }
@@ -262,9 +268,12 @@ fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::futur
         let text = batch(&mail, crate::switches::on(crate::switches::ONE_CALL_VERDICT));
         app.orders.lock().unwrap().insert((ship.id, op), mail.iter().map(|m| m.1.clone()).collect());
         let key = (ship.id, op);
-        if say(app.clone(), ship, op, &to.join(","), &text).await.is_err() { crate::review::forget_steps(&app, key); }
+        if say(app.clone(), ship, op, &to.join(","), &text, mail.iter().all(|m| is_report(&m.1))).await.is_err() { crate::review::forget_steps(&app, key); }
     })
 }
+
+/// A message as she reads it ("[Atago] Report: …") that is a report.
+fn is_report(line: &str) -> bool { line.starts_with('[') && line.split_once("] ").is_some_and(|(_, t)| t.starts_with("Report:")) }
 
 /// Who gets the report of a turn that answers several messages, from those each is reported to: each name once.
 pub fn recipients<'a>(each: impl Iterator<Item = &'a str>) -> Vec<String> {
@@ -441,7 +450,7 @@ impl Drop for Claim<'_> {
     fn drop(&mut self) { if self.2 { self.0.busy.lock().unwrap().remove(&self.1); } }
 }
 
-async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> anyhow::Result<()> {
+async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str, reports: bool) -> anyhow::Result<()> {
     let key = (ship.id, op);
     // The Admiral breaking in.
     let mid_turn = !app.busy.lock().unwrap().insert(key);
@@ -532,8 +541,7 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     }
     crate::review::steps_read(&app, key, text);
     // A report answers her own order and may come often: it stays bare.
-    let report = text.starts_with('[') && text.split_once("] ").is_some_and(|(_, t)| t.starts_with("Report:"));
-    let news = if (reply_to.is_empty() || report && from == Authors::Ships) && !judging { String::new() } else {
+    let news = if (reply_to.is_empty() || reports && from == Authors::Ships) && !judging { String::new() } else {
         crate::elsewhere::news(&app, &ship, op, from != Authors::Ships).await.unwrap_or_default()
     };
     let line = json!({"type": "user", "message": {"role": "user",
@@ -857,7 +865,7 @@ fn still_open(tasks: &[Value], ship: &Ship, from: &str) -> Option<(String, bool)
 /// behind. Nothing for any other message, nor while her order goes on (a review, a run, an answer she waits for: `tasks`,
 /// from board_if_idle, is empty then); nothing is closed here.
 pub fn close_hint(db: &crate::db::Db, tasks: &[Value], o: &crate::db::Operation, to: &Ship, from: &str, text: &str) -> String {
-    if to.id != o.flagship || to.name == from || !text.starts_with("Report:") || text.starts_with("Report: with the grant") || text.starts_with("Report: full review of your branch") { return String::new(); }
+    if to.id != o.flagship || to.name == from || !text.starts_with("Report:") || text.starts_with("Report: with the grant") || text.starts_with(crate::review::FULL) { return String::new(); }
     let Some(sender) = db.ships().ok().and_then(|v| v.into_iter().find(|s| s.name == from)) else { return String::new() };
     let ids: Vec<String> = open_orders(tasks, &sender).into_iter().filter(|t| t["author"] == to.name.as_str()).map(|t| t["id"].to_string()).collect();
     // Orders she closed herself: the flagship is reminded of their plan step once.
