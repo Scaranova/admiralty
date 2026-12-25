@@ -186,7 +186,7 @@ Before 1.2.1 the program showed none: these names stand for commits.
   independent proof. Slightly worse: the bug fix takes about 1 s longer, the permission probe costs $0.159 against $0.136.
   Against plain Claude Code ($4.04 above) that is about 31 % less. This comparison is indirect: the two were measured hours
   apart on slightly different setups, on which 1.1.0 cost $2.97 and $2.94. About half of the saving is the cheaper cache.
-- **1.3.0** (included, not enabled: no benefit proven): 1.2.0 with flexible effort and models. An order of the board starts at most one model
+- **1.2.0 with flexible effort** (included, not enabled: no benefit proven; older notes called it 1.3.0): effort and models that move. An order of the board starts at most one model
   below the one its effort allows, and climbs to it when the ship says she is stuck or a second full review still has findings.
   In its trial of 12 runs, the feature job was finished in 0 of 3 runs with it on, against 3 of 3 with it off.
 
@@ -201,7 +201,7 @@ Before 1.2.1 the program showed none: these names stand for commits.
     the job has separate parts; an output folder for each operation; a report that says when its order is still open;
   - `/remember` and `/forget` for the shared knowledge, and ships who can no longer delete another repository's facts;
   - the version shown.
-- **After 1.2.1** (no version number yet):
+- **1.3.0**:
   - the ship in command does a job herself when one ship is enough. She gives out only work that splits into independent parts,
     long jobs, jobs that need a full review, and work you want done while you go on talking to her;
   - long work that does not split and whose result can be checked goes to one ship on Sonnet, not to Opus;
@@ -215,7 +215,7 @@ Before 1.2.1 the program showed none: these names stand for commits.
   - a ship who opens an operation chooses its folder herself instead of asking you, and makes no new one while one fits;
   - commits count as reviewed only once the escort has answered; `lan.sh` no longer claims that the firewall is on.
 
-1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
+Flexible effort is off by default and needs no other build: turn it on at the start.
 
 ```sh
 ADMIRALTY_LADDER=1 ./lan.sh     # or in front of ./target/release/admiralty

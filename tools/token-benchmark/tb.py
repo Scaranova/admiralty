@@ -92,7 +92,7 @@ SWITCHES_110 = dict.fromkeys(("ADMIRALTY_NAMED_NO_START", "ADMIRALTY_SHORT_TOOLS
 # Not a switch: a daemon from 1.2.0 on tells each ship with it whether she is the flagship ("1") or not ("0").
 OWN_MARK = "ADMIRALTY_FLAGSHIP"
 
-# 1.2.0 and 1.3.0 are one commit: `v120` with exactly these switches, `v130` with these and the ladder.
+# 1.2.0 and 1.2.0 with flexible effort are one commit: `v120` with exactly these switches, `v130` with these and the ladder.
 SWITCHES_120 = dict.fromkeys(("ADMIRALTY_SHORT_TOOLS", "ADMIRALTY_CACHE_5M", "ADMIRALTY_COMPACT_BY_DEBT",
                               "ADMIRALTY_COMPACT_AT_EXPIRY", "ADMIRALTY_ONE_CALL_VERDICT"), "1")
 
