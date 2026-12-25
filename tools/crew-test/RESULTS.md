@@ -8,8 +8,9 @@
 - **Finished work** (`tools/token-benchmark`): whole jobs with real ships and checks. One run per case and version.
 
 In short, on the present version (`757b719`, 25 December 2026): the flagship does a one-ship job herself. With her on Opus,
-the bug fix and the feature cost what they cost on 1.2.0, and the 12-turn conversation is **a little dearer and slower** (4 %
-and 17 %, median of 3, two of them on a shared machine). With her on Sonnet the same cases cost about half as much, the
+the bug fix and the feature cost what they cost on 1.2.0, and the 12-turn conversation has a median **4 % dearer and 18 % slower**,
+but **that difference is not established**: it rests on two runs made on a shared machine, and the one run made alone was cheaper
+than 1.2.0 ($0.802 against $0.872) and no slower (164 s against 166 s). With her on Sonnet the same cases cost about half as much, the
 feature is faster, and the bug fix and the conversation are **not faster**. All runs passed their checks.
 
 ## Why
@@ -218,7 +219,7 @@ Large jobs, **one run each**, so the sizes of these gaps are rough:
   ship on Sonnet did.
 - **Quality, what was seen beyond the checks**: the bug fix is the same one line on both models. On Sonnet she writes fewer
   tests (feature: 36, 36 and 39 tests in all, against 40, 40 and 41 on Opus; conversation: 38, 39 and 42 against 41, 41 and
-  42), and on L2 shorter documents (720 to 960 words against 780 to 1,120) without checking each citation against its
+  42), and on L2 shorter documents (720 to 960 words against 990 to 1,120) without checking each citation against its
   statement. Opus also tried its fixes for six faults on a copy. No one has judged the texts or the design advice.
 - **Shared machine**: from 16:10 other benchmarks of this operation (three or four processes) and one build ran beside these.
   This holds for the second and third case 5 run of each model, L1 and both L2 runs; their times may be too long. The earlier
