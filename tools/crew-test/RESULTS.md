@@ -7,9 +7,10 @@
   total cost. Three runs per order and version.
 - **Finished work** (`tools/token-benchmark`): whole jobs with real ships and checks. One run per case and version.
 
-In short: in the runs made, the flagship no longer split jobs that share their reading (not measured on the present version).
-But the small benchmark cases have become **dearer and slower than on
-1.2.0**, in all five that were run.
+In short, on the present version (`757b719`, 25 December 2026): the flagship does a one-ship job herself. With her on Opus,
+the bug fix and the feature cost what they cost on 1.2.0, and the 12-turn conversation is **a little dearer and slower** (4 %
+and 17 %, median of 3, two of them on a shared machine). With her on Sonnet the same cases cost about half as much, the
+feature is faster, and the bug fix and the conversation are **not faster**. All runs passed their checks.
 
 ## Why
 
@@ -36,7 +37,7 @@ One large order, a full audit, took 1.0.0 16 min 43 s and about $8, with the fla
 
 ## The rule
 
-In the instructions of the ship in command (`IN_COMMAND` in `src/agent.rs`). It changed five times on 24 December 2026, and once more on the 25th.
+In the instructions of the ship in command (`IN_COMMAND` in `src/agent.rs`). It changed five times on 24 December 2026, and once more on the 25th (`ecdbe05`, `757b719`).
 
 **First version (`885c322`)**, measured in the table below: look at the size of the job, then give all of it to one ship;
 another only for a part that shares hardly any reading and saves time worth her price; no carrier for long reading or
@@ -69,7 +70,8 @@ ships' five-minute cache, which is cheaper to write.
 gives out independent parts that are minutes long each, long jobs, a job that needs a full review when she has no worktree of
 her own, and work the Admiral wants done while he talks to her. A full review runs only when the order asks for it or the
 change is really risky (security, permissions, migration or loss of data, concurrency); an ordinary feature that touches
-stored data or money is not. Not measured yet.
+stored data or money is not. A job that needs a full review goes to an operation also from the direct line (`757b719`).
+Measured below.
 
 ## The choice, before (`389bd1e`) and after the first version (`885c322`)
 
@@ -113,7 +115,8 @@ median of 3:
   1.2.0; without it, the difference ($0.361 to $0.317) is too small to tell from one run.
 - What is left of the gap is most likely the price of giving the work out: two ships each load their instructions and tools, an order and
   two reports are written, and the ship reads the repository. The flagship's own part was $0.078 (case 2) and $0.110 (case 3).
-  1.2.0's flagship did these jobs herself. That she gives out all work is the Admiral's rule: she stays free for his next message.
+  1.2.0's flagship did these jobs herself. That she gave out all work was the Admiral's rule then, so that she stayed free for his next message; he lifted it on
+  25 December 2026 for jobs that need only one ship.
 
 **The ship in command does very small jobs herself** (`ff36049`, free model choice, the five cost switches, 24 December 2026).
 Cases 2 and 3 run three times each, case 5 once; all seven passed. Median (lowest to highest):
@@ -178,6 +181,50 @@ so the times hold no waiting for a person.
 
 Cases 1 to 4 passed. The flagship's part was 39 % of the cost, the reason for the third version.
 
+## The present version: one-ship jobs done by the flagship (`757b719`), 25 December 2026
+
+Free model choice, the five cost switches, Claude Code 2.1.358 (the stored 1.2.0 runs: 2.1.357). "Sonnet" is the same build
+with only the flagship's own model set to Sonnet, which only the harness does here (`--flagship sonnet`); the default is still
+Opus. Median (lowest to highest):
+
+| Case | Version | Runs | USD | Seconds | Who did the job | Full review | Checks | Orders left open |
+|---|---|---|---|---|---|---|---|---|
+| 2 bug fix | 1.2.0 | 3 | 0.136 (0.131–0.141) | 15 (15–17) | flagship | none | passed | 0 |
+| | `ff36049` | 3 | 0.203 (0.192–0.279) | 40 (39–45) | another ship | none | passed | 2 runs of 3 |
+| | Opus | 3 | 0.135 (0.131–0.141) | 15 (13–16) | flagship | none | 4/4 each | 0 |
+| | Sonnet | 3 | **0.066** (0.064–0.074) | 16 (12–21) | flagship | none | 4/4 each | 0 |
+| 3 feature | 1.2.0 | 3 | 0.317 (0.306–0.323) | 57 (53–60) | flagship | none | passed | 0 |
+| | `ff36049` | 3 | 0.879 (0.336–0.961) | 134 (64–280) | another ship | 2 runs of 3 | passed | 0 |
+| | Opus | 3 | 0.316 (0.311–0.347) | 56 (56–62) | flagship | none | 12/12 each | 0 |
+| | Sonnet | 3 | **0.143** (0.138–0.145) | **41** (38–58) | flagship | none | 12/12 each | 0 |
+| 5 conversation | 1.2.0 | 3 | 0.872 (0.862–0.881) | 166 (158–171) | flagship | none | passed | 0 |
+| | `ff36049` | 1 | 1.316 | 239 | both | none | passed | 0 |
+| | Opus | 3 | 0.906 (0.802–0.917), **dearer** | 195 (164–203), **slower** | flagship | none | 11/11 each | 0 |
+| | Sonnet | 3 | **0.455** (0.454–0.470) | 183 (177–190), **slower** | flagship | none | 11/11 each | 0 |
+
+Large jobs, **one run each**, so the sizes of these gaps are rough:
+
+| Job | Version | USD | Time | Ships, with the flagship | Faults found | Checks |
+|---|---|---|---|---|---|---|
+| L2 | `625a5b4` | 0.837 | 256 s | 2 | 6 of 6 | passed |
+| L2 | Opus | 1.128, **dearer** | 248 s | 1 | 6 of 6 | 21/21 |
+| L2 | Sonnet | **0.449** | **157 s** | 1 | 6 of 6 | 21/21 |
+| L1 | `de6817b` | 2.181 | 220 s | 5 | 11 of 12 | passed |
+| L1 | Sonnet | **1.505** | **188 s** | 5 | 11 of 12 | passed |
+
+- L1 on Sonnet was still split, one library to each of four ships, all on Sonnet; the flagship kept no part. The fault missed
+  is the same as before (`_count_to_size`). No order left open, no full review.
+- L2 was not split by either model, as before. On Opus the flagship doing it herself costs a third more than giving it to a
+  ship on Sonnet did.
+- **Quality, what was seen beyond the checks**: the bug fix is the same one line on both models. On Sonnet she writes fewer
+  tests (feature: 36, 36 and 39 tests in all, against 40, 40 and 41 on Opus; conversation: 38, 39 and 42 against 41, 41 and
+  42), and on L2 shorter documents (720 to 960 words against 780 to 1,120) without checking each citation against its
+  statement. Opus also tried its fixes for six faults on a copy. No one has judged the texts or the design advice.
+- **Shared machine**: from 16:10 other benchmarks of this operation (three or four processes) and one build ran beside these.
+  This holds for the second and third case 5 run of each model, L1 and both L2 runs; their times may be too long. The earlier
+  runs ran alone, among them the first case 5 of each model (164 s Opus, 190 s Sonnet) and all of cases 2 and 3.
+- The runs of this section cost $9.09.
+
 ## Finished work: two large jobs
 
 `L1`: four libraries that share no reading. `L2`: five documents and a fault list on one library.
@@ -189,8 +236,8 @@ Cases 1 to 4 passed. The flagship's part was 39 % of the cost, the reason for th
 | L2 | `625a5b4` | free choice | passed, 6 of 6 faults | 0.837 | 256.1 s | 2 |
 | L2 | plain Claude Code | Opus, medium | passed, 6 of 6 faults | 1.50 | not valid | |
 
-- In these runs she split the job that shares no reading, and did not split the one that does. Neither was run on the
-  present version.
+- In these runs she split the job that shares no reading, and did not split the one that does. Both were run again on the
+  present version in the table above; see the section before this one.
 - L1 is from before the sentence that ends a job with its report, and from one run. The fault it missed: `_count_to_size` in
   `libs/plist/plistlib.py`, a `<` turned into `<=` at 256.
 - The first L2 run went over finished work again and again; that sentence was added because of it.
@@ -218,7 +265,7 @@ of three runs of case 3.
 
 - The choice: three orders, three runs each, one flagship model, and the first version of the rule. The audit that raised the
   question was not run again.
-- Finished work: one run each, so a difference of a few cents or seconds says nothing. No case was run on every version.
-- The present version was measured on cases 2 and 3 only. Cases 1 and 4 to 6, L1 and L2 were not run on it.
-- Case 5, the long conversation, was never finished on any new version. It is the case closest to daily use, and at the point
-  where it was stopped it had cost over three times all twelve turns of 1.2.0.
+- Finished work before `ff36049`: one run each, so a difference of a few cents or seconds says nothing. No case was run on
+  every version.
+- On the present version: cases 1, 4 and 6 were not run here, and the large jobs only once each.
+- Case 5 is the case closest to daily use. It is now finished, three times on each model.
