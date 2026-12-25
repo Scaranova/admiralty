@@ -471,7 +471,7 @@ const NO_INPUT: &str = "case \"$BASH_EXECUTION_STRING\" in *'pwd -P >| '*) exec 
 
 fn no_input(path: &std::path::Path) -> Option<String> {
     if std::fs::read_to_string(path).ok().as_deref() != Some(NO_INPUT) { std::fs::write(path, NO_INPUT).ok()?; }
-    Some(path.to_string_lossy().into_owned())
+    Some(std::path::absolute(path).ok()?.to_string_lossy().into_owned())
 }
 
 async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sender<String>> {
@@ -1061,6 +1061,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("admiralty-no-input-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = super::no_input(&dir.join("no-input.sh")).unwrap();
+        // Relative (a relative ADMIRALTY_DB), bash would look for it in the folder she works in.
+        let up: std::path::PathBuf = std::env::current_dir().unwrap().components().skip(1).map(|_| "..").collect();
+        let relative = up.join(dir.strip_prefix("/").unwrap()).join("no-input.sh");
+        assert!(std::path::Path::new(&super::no_input(&relative).unwrap()).is_absolute());
         // Its input stays open, as Claude Code leaves it.
         let runs = |command: &str| {
             let mut c = Command::new("bash").args(["-c", command]).env("BASH_ENV", &file).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();

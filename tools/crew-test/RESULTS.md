@@ -36,7 +36,7 @@ One large order, a full audit, took 1.0.0 16 min 43 s and about $8, with the fla
 
 ## The rule
 
-In the instructions of the ship in command (`IN_COMMAND` in `src/agent.rs`). It changed four times on 24 December 2026.
+In the instructions of the ship in command (`IN_COMMAND` in `src/agent.rs`). It changed five times on 24 December 2026, and once more on the 25th.
 
 **First version (`885c322`)**, measured in the table below: look at the size of the job, then give all of it to one ship;
 another only for a part that shares hardly any reading and saves time worth her price; no carrier for long reading or
@@ -54,14 +54,22 @@ she looks first only when the order names several things or a whole area, to see
 checks and their results is not gone through again. Why: in the small benchmark cases her own part was 39 % of the cost, much
 of it reading what the ship read as well.
 
-**Now (`3f38b2e`, `6cd6813`)**: full reviews in proportion. `request_review` runs when the order asks for it, when the change
+**Fourth version (`3f38b2e`, `6cd6813`)**: full reviews in proportion. `request_review` ran when the order asks for it, when the change
 is large or risky (security, permissions, data or migrations, concurrency, a public interface, many files), and in doubt;
-also when the order said no but the change proves large or risky. A small job whose result the ship's tests check has none,
-and her report says so. **This loosens a rule**: until now a ship in her own worktree was to ask for a full review of
-everything she finished. Why: up to 1.2.0 the flagship did small jobs herself, without a review. Since all work goes to a
+also when the order said no but the change proves large or risky. A small job whose result the ship's tests check had none,
+and her report said so. **This loosened a rule**: until then a ship in her own worktree was to ask for a full review of
+everything she finished. Why: up to 1.2.0 the flagship did small jobs herself, without a review. Once all work went to a
 ship, the Sonnet ships of the benchmark asked for one after each change of code, ten lines long or three hundred, and it cost
 about as much as all the rest of the run, or more. The same version moves the review processes from the one-hour to the
 ships' five-minute cache, which is cheaper to write.
+
+**Fifth version (`5994b5e`, `6e27566`)**: the ship in command may do a very small job herself, at most two files and no risk.
+
+**Now (`ecdbe05`)**: she does herself every job one ship is enough for, with no order on the board, no brief and no plan. She
+gives out independent parts that are minutes long each, long jobs, a job that needs a full review when she has no worktree of
+her own, and work the Admiral wants done while he talks to her. A full review runs only when the order asks for it or the
+change is really risky (security, permissions, migration or loss of data, concurrency); an ordinary feature that touches
+stored data or money is not. Not measured yet.
 
 ## The choice, before (`389bd1e`) and after the first version (`885c322`)
 
