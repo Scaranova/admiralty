@@ -762,6 +762,16 @@ def review_processes_follow(f):
     assert len(passes) == 4 and all(p == hers for p in passes), (passes, hers)
 
 
+def a_ships_command_gets_no_input(f):
+    """bash reads a file of Admiralty's before a ship's command, which closes the input Claude Code leaves open."""
+    [file] = f.entries("Nagato", "bash_env")
+    assert os.path.dirname(file) == f.dir and "exec </dev/null" in open(file).read(), file
+
+
+def the_admirals_bash_env_stays(f):
+    assert f.entries("Nagato", "bash_env") == ["/his/own.sh"]
+
+
 def shell_output_is_short(f):
     assert f.entries("Nagato", "env") == [{"BASH_MAX_OUTPUT_LENGTH": "10000"}]
 
@@ -1678,6 +1688,7 @@ TESTS += [(orders_start_on_their_rating, {}), (orders_start_under_their_rating, 
           (no_room_no_climb, LADDER), (failed_reviews_climb, {**LADDER, **FAULTS}), (clean_reviews_do_not_climb, LADDER),
           (clean_reviews_do_not_climb, {**LADDER, "FAKE_OFFICER_SAYS": "SURVIVE: none\nDISMISSED: 1. a guard upstream"}),
           (failed_reviews_as_shipped, FAULTS)]
+TESTS += [(a_ships_command_gets_no_input, {"BASH_ENV": ""}), (the_admirals_bash_env_stays, {"BASH_ENV": "/his/own.sh"})]
 TESTS += [(test, {}) for test in (the_admiral_writes_and_deletes_facts, ships_see_general_facts_and_cannot_delete_them, no_message_of_a_ship_is_a_command,
                                   a_ships_shell_cannot_use_the_admirals_commands, a_fact_grants_nothing,
                                   what_the_daemon_starts_cannot_use_the_admirals_commands, a_ships_script_cannot_write_in_another_ships_name)]

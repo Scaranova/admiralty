@@ -464,6 +464,16 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     Ok(())
 }
 
+/// Claude Code leaves the input of a ship's command open for ever: a stray `cat` then waits two minutes, until it is cut off. bash
+/// reads this file first (BASH_ENV) and closes it, for the shell of a ship's command alone, known by how Claude Code (2.1.358) ends
+/// it; hooks need theirs. Should that change, commands wait as before.
+const NO_INPUT: &str = "case \"$BASH_EXECUTION_STRING\" in *'pwd -P >| '*) exec </dev/null; unset BASH_ENV ;; esac\n";
+
+fn no_input(path: &std::path::Path) -> Option<String> {
+    if std::fs::read_to_string(path).ok().as_deref() != Some(NO_INPUT) { std::fs::write(path, NO_INPUT).ok()?; }
+    Some(path.to_string_lossy().into_owned())
+}
+
 async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sender<String>> {
     let (operation, resume) = {
         let db = app.db.lock().await;
@@ -501,6 +511,10 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     cmd.env(crate::guard::HUB_ENV, &app.hub_key);
     cmd.env(crate::night_watch::FLAGSHIP_ENV, if operation.flagship == ship.id { "1" } else { "0" });
     if let Some(life) = cache(operation.flagship == ship.id).0 { cmd.env("CLAUDE_CODE_PROMPT_CACHE_TTL", life); }
+    // The Admiral's own stays; an empty one names no file.
+    if std::env::var_os("BASH_ENV").is_none_or(|v| v.is_empty()) {
+        if let Some(file) = no_input(&app.files.with_file_name("no-input.sh")) { cmd.env("BASH_ENV", file); }
+    }
     if crate::switches::on(crate::switches::SMALL_OUTPUT) { cmd.env("BASH_MAX_OUTPUT_LENGTH", crate::switches::SMALL_OUTPUT_CHARS); }
     cmd.current_dir(&dir)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
@@ -1039,6 +1053,35 @@ mod tests {
     #[test]
     fn stored_data_or_money_alone_asks_for_no_full_review() {
         assert!(super::RULES.contains("security, permissions, migration or loss of data, concurrency") && !super::RULES.contains("large or risky"));
+    }
+
+    #[test]
+    fn a_command_of_a_ship_that_waits_for_input_ends() {
+        use std::process::{Command, Stdio};
+        let dir = std::env::temp_dir().join(format!("admiralty-no-input-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = super::no_input(&dir.join("no-input.sh")).unwrap();
+        // Its input stays open, as Claude Code leaves it.
+        let runs = |command: &str| {
+            let mut c = Command::new("bash").args(["-c", command]).env("BASH_ENV", &file).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            let _open = c.stdin.take();
+            for _ in 0..200 {
+                if c.try_wait().unwrap().is_some() { break; }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let ended = c.try_wait().unwrap().is_some();
+            let _ = c.kill();
+            let out = String::from_utf8(c.wait_with_output().unwrap().stdout).unwrap();
+            (ended, out)
+        };
+        // How Claude Code 2.1.358 wraps a command.
+        let ship = |command: &str| runs(&format!("eval '{command}' && pwd -P >| /dev/null"));
+        assert_eq!(ship("cat; echo on"), (true, "on\n".into()));
+        // What a command gives its own children still reaches them, bash among them.
+        assert_eq!(ship("echo piped | bash -c cat; cat <<E\nhere\nE\necho [$BASH_ENV]"), (true, "piped\nhere\n[]\n".into()));
+        // Any other shell, a hook for one, keeps its input.
+        assert_eq!(runs("cat"), (false, String::new()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

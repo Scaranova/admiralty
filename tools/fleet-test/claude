@@ -34,7 +34,7 @@ if opt("--input-format") != "stream-json":
     sys.exit()
 ship, op = map(int, json.loads(opt("--mcp-config"))["mcpServers"]["admiralty"]["args"][1:])
 log(args=args, env={k: v for k, v in os.environ.items() if k.startswith("CLAUDE_CODE_") or k == "BASH_MAX_OUTPUT_LENGTH"},
-    flagship=os.environ.get("ADMIRALTY_FLAGSHIP"))
+    flagship=os.environ.get("ADMIRALTY_FLAGSHIP"), bash_env=os.environ.get("BASH_ENV"))
 
 
 def hub(tool, body):

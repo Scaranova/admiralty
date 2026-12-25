@@ -201,7 +201,8 @@ Before 1.2.1 the program showed none: these names stand for commits.
   - the ship in command does a job herself when one ship is enough. She gives out only work that splits into independent parts,
     long jobs, jobs that need a full review, and work you want done while you go on talking to her;
   - in your own folder she leaves your uncommitted changes alone, and commits only when you ask;
-  - full reviews only when you ask or the change is really risky: security, permissions, migration or loss of data, concurrency.
+  - full reviews only when you ask or the change is really risky: security, permissions, migration or loss of data, concurrency;
+  - a ship's command that waits for input ends at once instead of after two minutes.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 
