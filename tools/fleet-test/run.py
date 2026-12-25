@@ -139,7 +139,7 @@ def model_is_kept(f):
     f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "look", "effort": "light"}, idle=False)
     f.order("!@Mutsu quick")
     f.idle()
-    assert models()[6:] == ["haiku"] and "quick" in f.got("Mutsu")[-4] and "look" in f.got("Mutsu")[-1], f.got("Mutsu")
+    assert models()[6:] == ["haiku"] and "quick" in f.got("Mutsu")[-3] and "look" in f.got("Mutsu")[-1], f.got("Mutsu")
     # Breaking in goes straight into her turn: no line for Claude Code before it.
     f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "design\nDO: " + json.dumps([["sleep", 1.5]]), "effort": "deep"}, idle=False)
     f.until(lambda: "design" in f.got("Mutsu")[-1])
@@ -153,26 +153,49 @@ def an_effort_ends_with_its_order(f):
     said = lambda text, **k: f.tell("Nagato", "send_message", {"to": "Mutsu", "text": text, **k})
     said("first")
     said("look", effort="light")
-    assert efforts() == ["low"], efforts()
+    # Unchosen, a ship on Sonnet works at low as well: nothing to tell her.
     f.order("@Mutsu and you?")
     f.idle()
-    assert efforts() == ["low", "auto"], efforts()
+    assert efforts() == [], efforts()
     # An order of the board: until it is done, the Admiral's own words apart.
     f.tell("Nagato", "post_task", {"title": "build", "summary": "build", "assignee": "Mutsu", "think": "xhigh"})
     said("a finding")
     f.order("@Mutsu and you?")
     f.idle()
     said("another finding")
-    assert efforts()[2:] == ["xhigh", "auto", "xhigh"], efforts()
+    assert efforts() == ["xhigh", "low", "xhigh"], efforts()
     # Her own setting goes before it, and is still hers when the order is done.
     f.tell("Mutsu", "set_effort", {"think": "medium"})
     said("go on")
     said("quick", think="low")
     said("go on")
-    assert efforts()[5:] == ["auto", "medium", "low", "xhigh"], efforts()
+    assert efforts()[3:] == ["low", "medium", "low", "xhigh"], efforts()
     f.tell("Mutsu", "complete_task", {"id": 1})
     said("thanks")
-    assert efforts()[9:] == ["medium"], efforts()
+    assert efforts()[7:] == ["medium"], efforts()
+
+
+def an_unchosen_effort_follows_the_model(f):
+    """On Sonnet it is low, on any other model the model's own default; one chosen by hand stays through a change of model."""
+    lines = lambda: [t for t in f.got("Mutsu") if t.startswith("/")]
+
+    def on(model):
+        with sqlite3.connect(f.db) as c:
+            c.execute("UPDATE ships SET model=? WHERE name='Mutsu'", (model,))
+        f.order("@Mutsu and you?")
+        f.idle()
+
+    on("sonnet")
+    args = f.entries("Mutsu", "args")[0]
+    assert args[args.index("--effort") + 1] == "low", args
+    assert "--effort" not in f.entries("Nagato", "args")[0]  # on Opus
+    on("opus")
+    on("sonnet")
+    assert lines() == ["/model opus", "/effort auto", "/model sonnet", "/effort low"], lines()
+    f.tell("Mutsu", "set_effort", {"think": "high"})
+    on("opus")
+    on("sonnet")
+    assert lines()[4:] == ["/model opus", "/effort high", "/model sonnet"], lines()
 
 
 def a_light_model_does_not_judge(f):
@@ -1315,13 +1338,13 @@ def a_climb_leaves_how_hard_she_thinks(f):
     said(f, "think\nDO: " + json.dumps([["escalate", {"reason": "stuck"}]]), think="max")
     assert switched(f, "Mutsu", "effort") == ["high", "max"] and models(f, "Mutsu") == ["sonnet", "opus"], f.got("Mutsu")
     f.tell("Mutsu", "complete_task", {"id": n})
-    assert switched(f, "Mutsu", "effort")[2:] == ["auto"], f.got("Mutsu")
+    assert switched(f, "Mutsu", "effort")[2:] == ["low"], f.got("Mutsu")
     # Her own setting goes before what the order asked, climbed or not.
     n = post(f, "Mutsu")
     f.tell("Mutsu", "set_effort", {"think": "medium"})
     f.tell("Mutsu", "escalate", {"reason": "stuck"})
     said(f, "a finding")
-    assert switched(f, "Mutsu", "effort")[3:] == ["high", "auto", "medium"] and models(f, "Mutsu")[2:] == ["sonnet", "opus"], f.got("Mutsu")
+    assert switched(f, "Mutsu", "effort")[3:] == ["high", "low", "medium"] and models(f, "Mutsu")[2:] == ["sonnet", "opus"], f.got("Mutsu")
 
 
 def the_admiral_breaks_into_a_climb(f):
@@ -1675,7 +1698,7 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (a_grant_with_a_note_leaves_the_daemon_answering, {}), (a_grant_with_a_note_leaves_the_daemon_answering, ON),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_report_with_the_order_still_open_says_so, {}), (an_order_closed_by_its_ship_recalls_the_plan_step, {}), (an_order_is_under_way_until_it_is_done, {}), (an_open_order_is_told_when_nothing_goes_on, {}), (an_old_question_does_not_hide_an_open_order, {}), (nobody_is_told_to_close_an_order_in_review, {"FAKE_OFFICER_S": "2"}), (the_output_folder_needs_no_permission, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_report_with_the_order_still_open_says_so, {}), (an_order_closed_by_its_ship_recalls_the_plan_step, {}), (an_order_is_under_way_until_it_is_done, {}), (an_open_order_is_told_when_nothing_goes_on, {}), (an_old_question_does_not_hide_an_open_order, {}), (nobody_is_told_to_close_an_order_in_review, {"FAKE_OFFICER_S": "2"}), (the_output_folder_needs_no_permission, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (an_unchosen_effort_follows_the_model, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 LADDER = {"ADMIRALTY_LADDER": "1"}
 FAULTS = {"FAKE_OFFICER_SAYS": "1. high start:1 broken"}
