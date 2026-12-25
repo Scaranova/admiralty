@@ -184,9 +184,10 @@ pub async fn send(app: Arc<App>, ship: Ship, op: i64, from: &str, text: &str) ->
     let before = app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
     let both;
     let reply_to = if from == crate::decisions::FROM { before.as_str() } else if owed.is_empty() { reply_target(from, text) } else {
-        // A shell of hers may still hold the answer to somebody else: the turn it starts reports to them as well.
-        let shell = if app.shells_line(ship.id, op).is_some() { before.as_str() } else { "" };
-        both = recipients([shell, reply_target(from, text), &owed].into_iter()).join(",");
+        // A shell she started since they wrote may still hold the answer to somebody else: the turn it starts reports to them as well.
+        let running = crate::review::shells(&app, (ship.id, op));
+        let waits = { let ran = app.ran_before.lock().unwrap(); running.iter().any(|s| !ran.get(&(ship.id, op)).is_some_and(|r| r.contains(s))) };
+        both = recipients([if waits { before.as_str() } else { "" }, reply_target(from, text), &owed].into_iter()).join(",");
         &both
     };
     let (urgent, text) = match breaks_in(from, text) { Some(t) => (true, t), None => (false, text) };
@@ -557,7 +558,10 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str, rep
     if reply_to.is_empty() { app.unreported.lock().unwrap().insert(key); }
     else {
         app.unreported.lock().unwrap().remove(&key);
-        app.reply_to.lock().unwrap().insert(key, reply_to.to_string());
+        let running = crate::review::shells(&app, key);
+        let last = app.reply_to.lock().unwrap().insert(key, reply_to.to_string()).unwrap_or_default();
+        // Those before are still among them: so is what they wait for.
+        if last.is_empty() || !last.split(',').all(|l| reply_to.split(',').any(|r| r == l)) { app.ran_before.lock().unwrap().insert(key, running); }
     }
     app.turn.lock().unwrap().insert((ship.id, op), Default::default());
     app.state(ship.id, op, "thinking", "");

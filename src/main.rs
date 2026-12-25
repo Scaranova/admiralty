@@ -75,6 +75,8 @@ pub struct App {
     pub last_text: std::sync::Mutex<(i64, String, bool)>,
     /// Who last gave each ship an order in each operation.
     pub reply_to: std::sync::Mutex<HashMap<Key, String>>,
+    /// The shells each ship already ran when those in `reply_to` wrote to her: none of these is their answer.
+    pub ran_before: std::sync::Mutex<HashMap<Key, Vec<shells::Shell>>>,
     /// Ships whose current turn answers a message that wants no report; `reply_to` holds again for the next one.
     pub unreported: std::sync::Mutex<HashSet<Key>>,
     /// Ships in the middle of a turn, and what reached them meanwhile (sender, line): handed over together when
@@ -729,7 +731,7 @@ fn open_app(data: &str, home: String) -> anyhow::Result<Arc<App>> {
     let app = Arc::new(App {
         paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
-        pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), unread: Default::default(), lost: Default::default(), resuming: Default::default(), turn: Default::default(),
+        pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), ran_before: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), unread: Default::default(), lost: Default::default(), resuming: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), ran: Default::default(), defaults: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
         files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), climbed: Default::default(), review_fails: Default::default(), in_review: Default::default(), steps: Default::default(), owed: Default::default(), accepted: Default::default(), home,
     });

@@ -2131,6 +2131,21 @@ def a_review_does_not_take_the_answer_of_a_shell(f):
     f.until(lambda: "the shell has ended" in str(f.got("Yukikaze")))
 
 
+def a_review_leaves_out_who_waits_for_no_shell(f):
+    """The author's server ran before @Yukikaze asked, and @Yukikaze has the answer."""
+    f.order("@Mutsu serve", ["later", 60])
+    f.idle()
+    reviewed_after(f, busy=2.5)
+    f.order("@Yukikaze join")
+    f.until(lambda: f.got("Yukikaze"))
+    f.tell("Yukikaze", "send_message", {"to": "Mutsu", "text": "how far?\nDO: " + json.dumps([["say", "Half way."]])}, idle=False)
+    f.until(lambda: "Half way." in str(f.got("Yukikaze")))
+    assert "Fixed it." not in str(reports(f)), "the review ended too early for this test"
+    f.until(lambda: "Fixed it." in str(reports(f)))
+    f.idle()
+    assert "Fixed it." not in str(f.got("Yukikaze")), f.got("Yukikaze")
+
+
 def a_clean_review_is_told_when_it_is_awaited(f):
     reviewed_after(f)
     f.until(lambda: "Nothing to fix." in str(reports(f)))
@@ -2245,7 +2260,7 @@ TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_aga
           (a_review_answered_during_a_pause_is_reported_after_it, {"FAKE_OFFICER_S": "2"}), (accepted_work_stays_accepted_through_a_pause, CLEAN),
           (a_full_review_with_every_finding_disproved_is_clean, {"FAKE_OFFICER_S": "1", "FAKE_OFFICER_SAYS": "SURVIVE: none\nDISMISSED: 1. a guard upstream"}),
           (findings_sent_as_a_message_are_reported_too, {"FAKE_STEP_SENDS": FINDING["FAKE_STEP_SAYS"]}),
-          (a_review_does_not_take_the_answer_of_a_shell, FINDING)]
+          (a_review_does_not_take_the_answer_of_a_shell, FINDING), (a_review_leaves_out_who_waits_for_no_shell, FINDING)]
 
 
 def run(test, env):

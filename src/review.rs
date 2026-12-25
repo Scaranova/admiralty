@@ -237,7 +237,7 @@ impl Step {
 }
 
 /// The shells she runs now. Asked before `steps` is locked, never under it: a pause locks them the other way round.
-fn shells(app: &App, ship: crate::Key) -> Vec<crate::shells::Shell> { app.shells.lock().unwrap().get(&ship).map(|s| s.0.clone()).unwrap_or_default() }
+pub fn shells(app: &App, ship: crate::Key) -> Vec<crate::shells::Shell> { app.shells.lock().unwrap().get(&ship).map(|s| s.0.clone()).unwrap_or_default() }
 
 /// What `reviewer` (ship, operation) is given now: the steps in it are hers to answer in this turn.
 pub fn steps_read(app: &App, reviewer: crate::Key, text: &str) {
