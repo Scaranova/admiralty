@@ -204,14 +204,21 @@ pub fn secret(path: &str) -> Option<&'static str> {
 
 /// Why a search that picks its files by this glob needs an approval. It may hold several, apart by spaces or commas; !… leaves out.
 pub fn glob_risk(glob: &str) -> Option<String> {
+    const TOO_LARGE: &str = "a glob too large to look through";
+    // Written out, its text is there once for each part.
+    if glob.contains('{') && glob.len() > 10_000 { return Some(TOO_LARGE.into()); }
     let mut left = vec![glob.to_string()];
     let mut seen = 0;
     while let Some(g) = left.pop() {
         seen += 1;
-        if seen > 1000 { return Some("a glob too large to look through".into()); }
         // The innermost braces first: one glob for each of their parts.
         let braces = g.rfind('{').and_then(|a| g[a..].find('}').map(|b| (a, a + b)));
-        if let Some((a, b)) = braces { left.extend(g[a + 1..b].split(',').map(|part| format!("{}{part}{}", &g[..a], &g[b + 1..]))); continue; }
+        if let Some((a, b)) = braces {
+            // Counted before they are written out.
+            if seen + left.len() + g[a + 1..b].split(',').count() > 1000 { return Some(TOO_LARGE.into()); }
+            left.extend(g[a + 1..b].split(',').map(|part| format!("{}{part}{}", &g[..a], &g[b + 1..])));
+            continue;
+        }
         if let Some(p) = g.split([' ', '\t', '\n', ',']).filter(|p| !p.starts_with('!')).find_map(secret) { return Some(format!("touches {p}")); }
     }
     None
