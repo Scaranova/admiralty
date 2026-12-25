@@ -1551,7 +1551,8 @@ def every_ship_has_a_model_and_an_effort(f):
     def of(ship):
         v = next(v for v in f.api(f"operations/{f.op}/levels") if v["ship"] == f.id[ship])
         return v["model"], v["think"]
-    low = lambda model: "low" if "sonnet" in model else "auto"
+    # Nothing chosen: the model's default, never "auto".
+    low = lambda model: "low" if "sonnet" in model else "medium"
     # Never joined, and standing by after her turn: her own.
     assert of("Yahagi") == (own["Yahagi"], low(own["Yahagi"])) and of("Nagato") == (own["Nagato"], low(own["Nagato"])), (of("Yahagi"), of("Nagato"))
     assert [v["model"] for v in f.api("operations/0/levels")] == list(own.values())
@@ -1564,6 +1565,20 @@ def every_ship_has_a_model_and_an_effort(f):
     f.start()
     # set_effort is forgotten by a restart, as her next turn will have it; the order is not.
     assert of("Mutsu") == ("haiku", "high") and of("Yahagi") == (own["Yahagi"], low(own["Yahagi"])), (of("Mutsu"), of("Yahagi"))
+
+
+def the_effort_shown_is_the_one_the_log_holds(f):
+    opus = [v["name"] for v in f.api("snapshot")["ships"] if "opus" in v["model"]]
+    first, other = opus[0], opus[1]
+    def of(ship):
+        return next(v for v in f.api(f"operations/{f.op}/levels") if v["ship"] == f.id[ship])["think"]
+    # Before any turn of Opus, its known default; then what a turn with nothing chosen logged, standing by too.
+    assert of(other) == "medium", of(other)
+    f.order(f"@{first} go", ["effort", "high"], ["sleep", 3])
+    # In the middle of the turn, before its result.
+    f.until(lambda: of(first) == "high")
+    f.idle()
+    assert of(first) == "high" and of(other) == "high", (of(first), of(other))
 
 
 def knows(f):
@@ -1996,7 +2011,7 @@ TESTS += [(test, {}) for test in (the_admiral_writes_and_deletes_facts, ships_se
                                   what_the_daemon_starts_cannot_use_the_admirals_commands, a_ships_script_cannot_write_in_another_ships_name)]
 TESTS += [(test, {}) for test in (status_in_an_operation_recaps_it_and_asks_the_flagship, status_of_a_busy_flagship_waits_its_turn,
                                   status_all_and_the_direct_line_keep_the_list, status_of_a_closed_operation_wakes_nobody,
-                                  every_ship_has_a_model_and_an_effort)]
+                                  every_ship_has_a_model_and_an_effort, the_effort_shown_is_the_one_the_log_holds)]
 # Order 85: what was found open in the audit of 25 December 2026.
 TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_again_keeps_her_tools, {"FAKE_DIE_ON": "DIE-HERE"}),
           (no_order_waits_for_one_that_is_not_there, {}), (no_order_is_for_a_ship_that_does_not_exist, {}),

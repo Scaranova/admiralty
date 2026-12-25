@@ -294,13 +294,63 @@ fn unchosen(model: &str, judging: bool) -> &'static str {
     if !model.contains("sonnet") { AUTO } else if judging { "medium" } else { "low" }
 }
 
+/// What a model works at when nobody chose an effort and none of its turns was seen yet: `medium` for every current
+/// one (code.claude.com/docs/en/model-config).
+const MODEL_DEFAULT: &str = "medium";
+
+/// What the last turn on a model of this name ran at when nothing was chosen.
+fn default_effort(app: &App, model: &str) -> String {
+    app.defaults.lock().unwrap().get(family(model)).cloned().unwrap_or(MODEL_DEFAULT.into())
+}
+
+fn family(model: &str) -> &str {
+    ["haiku", "sonnet", "opus", "fable"].into_iter().find(|f| model.contains(f)).unwrap_or(model)
+}
+
+/// The effort Claude Code wrote in her session's log for the message `id`: the stream does not carry it. None while the
+/// line is not written yet. Only the end of the file is read.
+fn logged_effort(session: &str, id: &str) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from)
+        .or_else(|| Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".claude")))?;
+    let name = format!("{session}.jsonl");
+    let path = std::fs::read_dir(config.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())?;
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(1 << 20))).ok()?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+    String::from_utf8_lossy(&tail).lines().rev().filter(|l| l.contains(id)).find_map(|l| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        if v["message"]["id"] != id { return None; }
+        v["effort"].as_str().map(String::from)
+    })
+}
+
+/// Notes what her turn really runs at, from the log of the message `id`, for the page.
+async fn note_effort(app: &App, ship: &Ship, op: i64, id: &str, model: &str) {
+    let key = (ship.id, op);
+    let Ok(Some(session)) = app.db.lock().await.session(ship.id, op) else { return };
+    let Some(effort) = logged_effort(&session, id) else { return };
+    // Nothing chosen: this is the model's own default, shown for those who stand by on it.
+    if app.thinks.lock().unwrap().get(&key).is_none_or(|t| t == AUTO) && !model.is_empty() {
+        app.defaults.lock().unwrap().insert(family(model).to_string(), effort.clone());
+    }
+    let new = app.ran.lock().unwrap().insert(key, (id.to_string(), Some(effort.clone()))).and_then(|r| r.1) != Some(effort);
+    if new { app.emit(serde_json::json!({"kind": "levels", "op": op})); }
+}
+
 /// The model and effort of a ship in an operation, for the page: those of the turn she is in, else those her next turn
 /// starts on if nothing more is asked of her (as in `say`).
 pub fn levels(app: &App, db: &crate::db::Db, me: &Ship, op: i64) -> anyhow::Result<(String, String)> {
     let key = (me.id, op);
     if app.states.lock().unwrap().get(&key).is_some_and(|s| matches!(s.0.as_str(), "thinking" | "working" | "waiting")) {
         let model = app.models.lock().unwrap().get(&key).cloned().unwrap_or(me.model.clone());
-        return Ok((model, app.thinks.lock().unwrap().get(&key).cloned().unwrap_or(AUTO.into())));
+        // What the log says of this turn, else what was asked, else the model's own.
+        let ran = app.ran.lock().unwrap().get(&key).and_then(|r| r.1.clone());
+        let think = ran.or_else(|| app.thinks.lock().unwrap().get(&key).cloned().filter(|t| t != AUTO));
+        let think = think.unwrap_or_else(|| default_effort(app, &model));
+        return Ok((model, think));
     }
     let tasks = db.tasks(op)?;
     let open = open_orders(&tasks, me);
@@ -316,6 +366,7 @@ pub fn levels(app: &App, db: &crate::db::Db, me: &Ship, op: i64) -> anyhow::Resu
     thinks.extend(kept(&given.1, &own));
     if just_set { thinks.clear(); }
     let think = next_level(None, thinks, Authors::Ships, &own);
+    let think = if think == AUTO { default_effort(app, &model) } else { think };
     Ok((model, think))
 }
 
@@ -627,6 +678,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             let idle = app.states.lock().unwrap().get(&(ship.id, op)).is_some_and(|s| s.0 == "standby" || s.0 == "error");
             if idle { app.state(ship.id, op, "thinking", ""); }
             app.busy.lock().unwrap().insert((ship.id, op));
+            app.ran.lock().unwrap().remove(&(ship.id, op));
             app.meters.lock().unwrap().entry((ship.id, op)).or_default().began = Some(std::time::Instant::now());
         }
         Some("system") if v["subtype"] == "compact_boundary" => {
@@ -652,6 +704,10 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 e.1 = ctx;
             }
             if v["parent_tool_use_id"].is_null() {
+                if let Some(id) = v["message"]["id"].as_str() {
+                    app.ran.lock().unwrap().entry((ship.id, op)).or_default().0 = id.to_string();
+                    note_effort(app, ship, op, id, v["message"]["model"].as_str().unwrap_or("")).await;
+                }
                 let first = app.meters.lock().unwrap().entry((ship.id, op)).or_default().call(v["message"]["id"].as_str().unwrap_or(""), ctx,
                     u["cache_creation_input_tokens"].as_u64().unwrap_or(0), v["message"]["model"].as_str().unwrap_or(""));
                 let row = if first { app.compaction_rows.lock().unwrap().remove(&(ship.id, op)) } else { None };
@@ -689,6 +745,12 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             if let Some(usd) = v["total_cost_usd"].as_f64() { app.add_cost(ship.id, op, usd).await; }
         }
         Some("result") => {
+            // The last line of the log may have come after its message.
+            let last = app.ran.lock().unwrap().get(&(ship.id, op)).map(|r| r.0.clone());
+            if let Some(id) = last {
+                let model = app.models.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or(ship.model.clone());
+                note_effort(app, ship, op, &id, &model).await;
+            }
             // What belongs to this turn is taken before anything that takes time. She counts as busy until flush: a message
             // that arrives meanwhile waits for it, instead of having its own marks used up here.
             app.orders.lock().unwrap().remove(&(ship.id, op));
