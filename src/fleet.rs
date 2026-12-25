@@ -27,35 +27,55 @@ fn want(app: &App, to: &crate::db::Ship, op: i64, from: &str, order: &Value, boa
     app.wanted.lock().unwrap().entry((to.id, op)).or_default().push(agent::Wanted { from: from.into(), model, think, with });
 }
 
-/// One order on the board; handed to its assignee now, or once its prerequisites are done.
-async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> Result<i64, (axum::http::StatusCode, String)> {
-    let assignee = s(b, "assignee");
-    let after: Vec<String> = b["after"].as_array().into_iter().flatten().filter_map(|v| v.as_i64()).map(|v| v.to_string()).collect();
-    let after = after.join(",");
-    let effort = crate::models::effort_of(b);
+/// Why these orders cannot stand on the board: one waits for an order that is not there, and would wait for ever. It may
+/// name an earlier one of the same call by the number that one gets (`first`: the number of the first).
+fn astray(orders: &[Value], board: &[Value], first: i64) -> Option<String> {
+    orders.iter().enumerate().find_map(|(n, b)| {
+        let given = match &b["after"] { Value::Null => return None, Value::Array(v) => v.clone(), v => vec![v.clone()] };
+        let known = |v: &Value| v.as_i64().is_some_and(|id| (first..first + n as i64).contains(&id) || board.iter().any(|t| t["id"] == id));
+        let stray = given.iter().find(|v| !known(v))?;
+        let nth = if orders.len() == 1 { String::new() } else { format!(" of order {} of this call", n + 1) };
+        let here = if n == 0 { String::new() } else { format!(" The orders of this call would now get the numbers {first} to {}, in this order, and one may wait for those before it.", first + orders.len() as i64 - 1) };
+        Some(format!("nothing was posted: `after`{nth} names {stray}, which is no order of this operation's board (list_tasks shows them).{here}"))
+    })
+}
+
+/// Orders on the board, all of them or none; each is handed to its assignee now, or once its prerequisites are done.
+async fn post_all(app: &Arc<App>, me: &crate::db::Ship, op: i64, orders: &[Value]) -> Result<Result<Vec<i64>, String>, (axum::http::StatusCode, String)> {
+    let after = |b: &Value| b["after"].as_array().into_iter().flatten().filter_map(|v| v.as_i64()).map(|v| v.to_string()).collect::<Vec<_>>().join(",");
     // The headline the board and the chat show; the ship receives the whole order.
-    let summary = headline(s(b, "summary"), s(b, "title"));
-    // Under one lock: a prerequisite closed meanwhile either counts here, or finds the order waiting and releases it.
-    let (id, waits) = {
+    let summary = |b: &Value| headline(s(b, "summary"), s(b, "title"));
+    // Under one lock: a prerequisite closed meanwhile either counts here, or finds the order waiting and releases it; and
+    // no other operation takes a number in between.
+    let posted = {
         let db = app.db.lock().await;
-        let id = db.add_task(op, s(b, "title"), &summary, assignee, &me.name, &after, effort.as_deref().unwrap_or(""),
-            crate::models::think_of(b).as_deref().unwrap_or("")).map_err(err)?;
-        (id, db.tasks(op).map_err(err)?.iter().any(|t| t["id"] == id && t["status"] == "waiting"))
+        if let Some(why) = astray(orders, &db.tasks(op).map_err(err)?, db.next_order().map_err(err)?) { return Ok(Err(why)); }
+        let mut ids = vec![];
+        for b in orders {
+            ids.push(db.add_task(op, s(b, "title"), &summary(b), s(b, "assignee"), &me.name, &after(b), crate::models::effort_of(b).as_deref().unwrap_or(""),
+                crate::models::think_of(b).as_deref().unwrap_or("")).map_err(err)?);
+        }
+        let board = db.tasks(op).map_err(err)?;
+        ids.into_iter().map(|id| (id, board.iter().any(|t| t["id"] == id && t["status"] == "waiting"))).collect::<Vec<_>>()
     };
-    app.post_by(op, me.id, &format!("📋 Order {id}: {summary}{}{}",
-        if assignee.is_empty() { String::new() } else { format!(" → @{assignee}") },
-        if waits { format!(" (after {after})") } else { String::new() })).await;
-    if !waits {
+    let mut failed = None;
+    for (b, (id, waits)) in orders.iter().zip(&posted) {
+        let assignee = s(b, "assignee");
+        app.post_by(op, me.id, &format!("📋 Order {id}: {}{}{}", summary(b),
+            if assignee.is_empty() { String::new() } else { format!(" → @{assignee}") },
+            if *waits { format!(" (after {})", after(b)) } else { String::new() })).await;
+        if *waits { continue; }
         if let Some(to) = ship_by_name(app, assignee).await {
             // Her own order reaches her by no message: she has it in hand.
-            if to.id == me.id { started(app, op, &[id]).await; }
+            if to.id == me.id { started(app, op, &[*id]).await; }
             else if app.allow_chatter(op).await {
                 want(app, &to, op, &me.name, b, true);
-                crate::deliver(app.clone(), to, op, &me.name, &format!("Order {id} for you: {}", s(b, "title"))).await.map_err(err)?;
+                // The others are on the board already: they are handed over all the same.
+                if let Err(e) = crate::deliver(app.clone(), to, op, &me.name, &format!("Order {id} for you: {}", s(b, "title"))).await { failed = Some(err(e)); }
             }
         }
     }
-    Ok(id)
+    match failed { Some(e) => Err(e), None => Ok(Ok(posted.into_iter().map(|p| p.0).collect())) }
 }
 
 /// These orders are under way from now on; the board follows.
@@ -208,12 +228,13 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
             if !runs.is_empty() { v["declared_runs"] = json!(runs); }
             v
         }
-        "post_task" => json!({"id": post_one(&app, &me, op, &b).await?}),
+        "post_task" => match post_all(&app, &me, op, std::slice::from_ref(&b)).await? { Ok(ids) => json!({"id": ids[0]}), Err(why) => json!({"error": why}) },
         // Several orders in one call: one flagship turn instead of one per order.
         "post_tasks" => {
-            let mut ids = vec![];
-            for t in b["tasks"].as_array().cloned().unwrap_or_default() { ids.push(post_one(&app, &me, op, &t).await?); }
-            json!({"ids": ids, "note": "Reports come back to you automatically: end your turn now."})
+            match post_all(&app, &me, op, &b["tasks"].as_array().cloned().unwrap_or_default()).await? {
+                Ok(ids) => json!({"ids": ids, "note": "Reports come back to you automatically: end your turn now."}),
+                Err(why) => json!({"error": why}),
+            }
         }
         "reassign_task" => {
             let to = ship_by_name(&app, s(&b, "assignee")).await.ok_or_else(|| err("no such ship"))?;

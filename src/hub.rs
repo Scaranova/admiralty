@@ -51,7 +51,7 @@ fn tools_for(flagship: bool, ladder: bool) -> Value {
          "inputSchema": s(json!({"title": {"type": "string", "description": "the whole order, as the ship must receive it"}, "summary": summary(),
                                  "assignee": {"type": "string"}, "effort": order_effort(), "think": think(),
                                  "after": {"type": "array", "items": {"type": "integer"}}}), &["title", "summary"])},
-        {"name": "post_tasks", "description": "Post several orders at once (each with title, assignee, optional after): one call to dispatch a whole plan. Prefer it over several post_task.",
+        {"name": "post_tasks", "description": "Post several orders at once (each with title, assignee, optional after): one call to dispatch a whole plan, posted whole or not at all. Prefer it over several post_task.",
          "inputSchema": s(json!({"tasks": {"type": "array", "items": {"type": "object", "properties": {
              "title": {"type": "string"}, "summary": summary(), "assignee": {"type": "string"}, "effort": order_effort(), "think": think(), "after": {"type": "array", "items": {"type": "integer"}}},
              "required": ["title", "summary"]}}}), &["tasks"])},

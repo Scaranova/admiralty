@@ -1738,6 +1738,31 @@ def a_ship_started_again_keeps_her_tools(f):
     f.idle()
 
 
+def no_order_waits_for_one_that_is_not_there(f):
+    board = lambda: [(t["id"], t["status"]) for t in f.api(f"operations/{f.op}/tasks")]
+    post = lambda *tasks: f.tell("Nagato", "post_tasks", {"tasks": [{"title": f"part {i}", "summary": "part", "assignee": "Mutsu", "after": a} for i, a in enumerate(tasks)]})
+    # An order of another operation is not there either.
+    there = channel(f, f.repo)
+    f.api(f"operations/{there}/messages", {"text": "@Nagato go\nDO: " + json.dumps([["post_task", {"title": "elsewhere", "summary": "x"}]])})
+    f.until(lambda: f.api(f"operations/{there}/tasks"))
+    f.idle()
+    for after in ([99], [1], ["2"], 99, [0]):
+        r = f.tell("Nagato", "post_task", {"title": "x", "summary": "x", "assignee": "Mutsu", "after": after})
+        assert "nothing was posted" in r.get("error", ""), (after, r)
+    # One wrong number and no order of the call is posted; the numbers it would have had are told.
+    r = post([], [2], [40])
+    assert "names 40" in r.get("error", "") and "2 to 4" in r["error"], r
+    assert "names 2," in post([2], []).get("error", ""), "an order waits for itself"
+    assert "names 3," in post([3], [])["error"], "for a later one"
+    assert not board() and not f.got("Mutsu")
+    # A chain in one call.
+    assert post([], [2], [2, 3])["ids"] == [2, 3, 4]
+    assert board() == [(2, "open"), (3, "waiting"), (4, "waiting")], board()
+    for id in (2, 3, 4):
+        assert f.tell("Mutsu", "complete_task", {"id": id})["ok"]
+    assert [sum(f"part {i}" in t.split("Order ")[-1] for t in f.got("Mutsu") if "Order " in t) for i in range(3)] == [1, 1, 1], f.got("Mutsu")
+
+
 ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "COMPACT_BY_DEBT", "COMPACT_AT_EXPIRY",
                                        "CACHE_5M", "CACHE_BY_ROLE", "SMALL_OUTPUT")}
 
@@ -1789,7 +1814,8 @@ TESTS += [(test, {}) for test in (the_admiral_writes_and_deletes_facts, ships_se
                                   a_ships_shell_cannot_use_the_admirals_commands, a_fact_grants_nothing,
                                   what_the_daemon_starts_cannot_use_the_admirals_commands, a_ships_script_cannot_write_in_another_ships_name)]
 # Order 85: what was found open in the audit of 25 December 2026.
-TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_again_keeps_her_tools, {"FAKE_DIE_ON": "DIE-HERE"})]
+TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_again_keeps_her_tools, {"FAKE_DIE_ON": "DIE-HERE"}),
+          (no_order_waits_for_one_that_is_not_there, {})]
 
 
 def run(test, env):
