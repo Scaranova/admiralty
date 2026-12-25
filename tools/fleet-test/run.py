@@ -1695,6 +1695,49 @@ def a_fact_grants_nothing(f):
     assert pending(f) == id and f.sql("SELECT * FROM plans") and len(f.got("Nagato")) == n
 
 
+def no_tool_can_be_called_in_another_ships_name(f):
+    """A script of hers grants her own request as her supervisor, or gives orders as another ship."""
+    script = f"{f.dir}/hub.py"
+    with open(script, "w") as out:
+        out.write(HUB)
+    f.order("@Yamato join")
+    f.idle()
+    f.order("@Mutsu work", ["approve", RM])
+    id = pending(f)
+    as_nagato = {"ship": f.id["Nagato"], "op": f.op}
+
+    def forge(tool, body):
+        n = len(f.entries("Yamato", "shell"))
+        f.order("@Yamato go", ["shell", [sys.executable, script, tool, json.dumps({**as_nagato, **body})]])
+        f.until(lambda: len(f.entries("Yamato", "shell")) > n)
+        return f.entries("Yamato", "shell")[-1]
+
+    for tool, body in (("answer_permission", {"id": id, "allow": True}), ("post_task", {"title": "PLANTED", "summary": "x"}), ("set_brief", {"text": "PLANTED"}),
+                       ("read_operation", {"name": "x"}), ("approve", {"tool_name": "Bash", "input": {"command": "ls"}})):
+        assert "another ship" in forge(tool, body), tool
+    assert pending(f) == id and not f.api(f"operations/{f.op}/tasks")
+    f.order("@Nagato go", ["answer_permission", {"id": id, "allow": True}])
+    f.until(lambda: f.entries("Mutsu", "answer"))
+    assert f.entries("Mutsu", "answer")[-1]["allow"] is True
+
+
+def a_ship_started_again_keeps_her_tools(f):
+    """Recalled, or gone in the middle of a turn, or with the daemon restarted: her new process is told as hers."""
+    mine = lambda: f.tell("Mutsu", "list_tasks", {}) == []
+    assert mine()
+    f.api(f"operations/{f.op}/recall/{f.id['Mutsu']}", {})
+    assert mine()
+    f.order("@Mutsu now DIE-HERE")
+    f.order("@Mutsu and then")
+    f.until(lambda: "and then" in f.got("Mutsu")[-1])
+    assert mine()
+    f.stop()
+    f.start()
+    assert mine()
+    f.order("@Mutsu a shell of hers", ["shell", ["true"]])
+    f.idle()
+
+
 ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "COMPACT_BY_DEBT", "COMPACT_AT_EXPIRY",
                                        "CACHE_5M", "CACHE_BY_ROLE", "SMALL_OUTPUT")}
 
@@ -1745,6 +1788,8 @@ TESTS += [(a_ships_command_gets_no_input, {"BASH_ENV": ""}), (the_admirals_bash_
 TESTS += [(test, {}) for test in (the_admiral_writes_and_deletes_facts, ships_see_general_facts_and_cannot_delete_them, no_message_of_a_ship_is_a_command,
                                   a_ships_shell_cannot_use_the_admirals_commands, a_fact_grants_nothing,
                                   what_the_daemon_starts_cannot_use_the_admirals_commands, a_ships_script_cannot_write_in_another_ships_name)]
+# Order 85: what was found open in the audit of 25 December 2026.
+TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_again_keeps_her_tools, {"FAKE_DIE_ON": "DIE-HERE"})]
 
 
 def run(test, env):

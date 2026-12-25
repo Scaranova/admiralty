@@ -529,7 +529,8 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     cmd.current_dir(&dir)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let mut child = cmd.spawn()?;
-    if let Some(pid) = child.id() { app.pids.lock().unwrap().insert((ship.id, op), pid); }
+    let pid = child.id();
+    if let Some(pid) = pid { app.pids.lock().unwrap().insert((ship.id, op), pid); }
     app.set_model((ship.id, op), &ship.model);
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
@@ -570,7 +571,11 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
             for id in ids { reader_app.lost.lock().unwrap().entry(id).or_insert(true); }
             flush(reader_app.clone(), ship.clone(), op).await;
         }
-        reader_app.pids.lock().unwrap().remove(&(ship.id, op));
+        {
+            // Not that of the process flush may have just started for what waited.
+            let mut pids = reader_app.pids.lock().unwrap();
+            if pids.get(&(ship.id, op)).copied() == pid { pids.remove(&(ship.id, op)); }
+        }
         reader_app.set_followed((ship.id, op), vec![]);
         reader_app.state(ship.id, op, "docked", "");
         reader_app.attention_changed(); // her permission requests went with her
