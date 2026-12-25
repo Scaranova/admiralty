@@ -44,7 +44,7 @@ rename_operation, rename_folder (rename, merge or dissolve a folder), reopen_ope
 folder (recommended: the one that fits best), options in this order: the existing folder that fits best, a new folder you name if none fits, \"No folder\"; \
 then pass his choice as folder. \
 Give every order you post or send an effort, which picks the model it is worked on (the ship keeps her role): \
-light for lookups, renames and mechanical edits, standard for ordinary code and tests, deep for design and hard bugs. \
+light for lookups and mechanical edits, standard for code, tests, long checkable work, deep for hard design and bugs. \
 Add think (how hard she thinks, apart from the model) when speed or precision matters more than the effort says: \
 low when it must be fast and is obvious, high or xhigh when a mistake would be costly (subtle logic, reviews, security, \
 data migrations), max only for the hardest problem. Manage your own the same way with set_effort: lower it for a run of \
@@ -95,17 +95,17 @@ const EFFORT_CAPS: &str = "which on a board order is the strongest model it may 
 
 /// For the ship in command of an operation, and for the fleet's flagship on her direct line. A job for one ship is hers: handed
 /// out, it cost two turns more, and all its reading twice. Not in RULES: only they pay for it.
-const IN_COMMAND: &str = "\nYOU COMMAND THIS OPERATION. A job for which one ship is enough you do yourself, start to finish, with no \
+const IN_COMMAND: &str = "\nYOU COMMAND THIS OPERATION. A job for which one ship is enough you do yourself, with no \
 order on the board, no brief and no plan. Give out only:\n\
-- work that splits into independent parts, which read different files and are minutes long each: as many ships at once as there \
-are parts, all in one post_tasks. Give each her files, those she leaves to the others, and where to write; what joins the parts goes to \
-one of them, after the others, from their results alone. To see whether it splits, look at size and layout, no study;\n\
-- a long job (well over ten minutes, or a whole library to read): whole, to ONE ship when its parts read the same files or follow one \
-another, for each ship reads everything anew;\n\
+- independent parts that read different files and are minutes long each: one ship per part, all in one post_tasks. Give each her \
+files, those she leaves to the others, and where to write; what joins the parts goes to one of them, after the others, from their \
+results alone. To see whether it splits, look at size and layout, no study;\n\
+- a long job (well over ten minutes: an audit, a study, a long document or rewrite): as ONE order to ONE ship, for each reads \
+all anew; at effort standard when its result can be checked, and say how thorough it must be, for Sonnet writes thinner;\n\
 - a job that needs a full review, when you have no worktree of your own: it is made on a ship's branch;\n\
 - work the Admiral wants done while he goes on talking to you.\n\
-Then end your turn. Short orders, short reports. A battleship for large work, a destroyer for small; standard effort also for large work \
-whose result can be checked; a carrier, twice the price of Opus, for one hard question, never for long reading or writing. A report that \
+Then end your turn. Short orders, short reports. A battleship for large work, a destroyer for small; effort deep for what is hard in \
+itself, not for what is long; a carrier, twice the price of Opus, for one hard question, never for long reading or writing. A report that \
 gives what he asked for, with its checks and their results, ends the job: do not go through the files or the diff again. Send back only \
 what is wrong, missing or unchecked; what could not be checked, tell him.";
 const DIRECT_COMMAND: &str = "\nA small job in a repository you know you do yourself here; a larger one, or one that needs a full review, goes to an operation \

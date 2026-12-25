@@ -30,10 +30,10 @@ fn tools_for(flagship: bool, ladder: bool) -> Value {
     let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
     let summary = || json!({"type": "string", "description": "headline of the order for the board, at most 8 words (e.g. \"Fix the login redirect\")"});
     let effort = || json!({"type": "string", "enum": crate::models::EFFORTS,
-        "description": "model the order is worked on: light = Haiku (lookups, renames, mechanical edits), standard = Sonnet (ordinary code, tests), deep = Opus or the ship's own top model (design, hard bugs). Omit it on a board order to run that on her own model, on a message to follow the work she is on."});
+        "description": "model the order is worked on: light = Haiku (lookups, mechanical edits), standard = Sonnet (code, tests, long checkable work), deep = Opus or the ship's own top model (hard design, bugs). Omit it on a board order to run that on her own model, on a message to follow the work she is on."});
     // With the ladder, what an order of the board says is where it may end, not where it starts.
     let order_effort = || if !ladder { effort() } else { json!({"type": "string", "enum": crate::models::EFFORTS,
-        "description": "the strongest model the order may climb to: light = Haiku (lookups, renames, mechanical edits), standard = Sonnet (ordinary code, tests), deep = Opus or the ship's own top model (design, hard bugs). She starts on her own model, at most one step under it, and climbs when she is stuck or full reviews keep finding faults; with think xhigh or max she starts on it. Omit it to run the order on her own model."}) };
+        "description": "the strongest model the order may climb to: light = Haiku (lookups, mechanical edits), standard = Sonnet (code, tests, long checkable work), deep = Opus or the ship's own top model (hard design, bugs). She starts on her own model, at most one step under it, and climbs when she is stuck or full reviews keep finding faults; with think xhigh or max she starts on it. Omit it to run the order on her own model."}) };
     let think = || json!({"type": "string", "enum": crate::models::THINKS,
         "description": "how hard the assignee thinks, apart from the model: low = fast (mechanical, obvious), medium = ordinary, high = careful (subtle logic, reviews), xhigh/max = the hardest bugs, proofs, security. Omit to follow effort (light→low, standard→medium, deep→high)."});
     let few = crate::switches::on(crate::switches::NAMED_NO_START);
