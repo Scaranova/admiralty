@@ -406,10 +406,10 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
             // Which one fits is hers to judge, not to be guessed here.
             if asked.is_empty() && !folders.is_empty() {
                 let list = folders.iter().map(|(f, active)| format!("\"{f}\" ({active} active)")).collect::<Vec<_>>().join(", ");
-                return Ok(Json(json!({"error": format!("nothing was opened: give `folder`. Do not ask the Admiral, choose the one that fits best; one for running work fits every new operation, one for finished or paused work none. The folders are {list}.")})));
+                return Ok(Json(json!({"error": format!("nothing was opened: give `folder`. Do not ask the Admiral, choose the one that fits best; one for running work fits every new operation, one for finished or paused work none. Only if the Admiral wants it in no folder, give \"none\". The folders are {list}.")})));
             }
             // The one that exists, however she wrote it.
-            let folder = folders.into_iter().map(|f| f.0).find(|f| f.to_lowercase() == asked.to_lowercase()).unwrap_or_else(|| asked.to_string());
+            let folder = folders.into_iter().map(|f| f.0).find(|f| f.to_lowercase() == asked.to_lowercase()).unwrap_or_else(|| if asked.eq_ignore_ascii_case("none") { String::new() } else { asked.to_string() });
             let dir = match opens_on(&app, op, s(&b, "workdir")).await.map_err(err)? {
                 (None, asked) => return Ok(Json(json!({"error": format!("nothing was opened: there is no directory {asked}")}))),
                 (Some((dir, true)), _) => dir,

@@ -1918,6 +1918,7 @@ def an_operation_goes_into_a_folder_that_exists(f):
         assert "nothing was opened" in r.get("error", "") and '"Under way" (1 active)' in r["error"] and count() == n, r
     assert folder(opens("c", folder="under way")["id"]) == "Under way"
     assert folder(opens("d", folder="New")["id"]) == "New"
+    assert folder(opens("e", folder="None")["id"]) == ""
     assert not f.sql("SELECT * FROM messages WHERE kind='question'")
 
 
@@ -1945,6 +1946,15 @@ def a_step_counts_once_the_escort_has_answered(f):
     f.idle()
     both = [t for t in f.got("Yahagi") if "STEP REVIEW" in t]
     assert len(both) == 1 and f"({base}..{a}," in both[0] and f"({a}..{b}," in both[0], both
+
+
+def a_shell_she_ran_before_the_step_does_not_hold_it(f):
+    tree = join(f, "Mutsu", "Yahagi")
+    a = f.commit("a", tree)
+    f.order("@Yahagi serve", ["later", 30])
+    f.idle()
+    assert f.tell("Mutsu", "checkpoint", {"summary": "a"}, idle=False)["ok"]
+    f.until(lambda: marker(f) == a)
 
 
 def a_step_is_answered_when_her_report_reaches_its_author(f):
@@ -2068,7 +2078,7 @@ TESTS += [(test, {}) for test in (status_in_an_operation_recaps_it_and_asks_the_
 TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_again_keeps_her_tools, {"FAKE_DIE_ON": "DIE-HERE"}),
           (no_order_waits_for_one_that_is_not_there, {}), (no_order_is_for_a_ship_that_does_not_exist, {}),
           (an_operation_opens_where_its_author_may_work, {}), (an_operation_goes_into_a_folder_that_exists, {}), (a_step_counts_once_the_escort_has_answered, {}),
-          (a_step_is_answered_when_her_report_reaches_its_author, {}), (a_step_never_answered_is_reviewed_again, {"FAKE_DIE_ON": "+DIE-HERE"}), (a_review_with_a_pass_missing_moves_no_marker, {"FAKE_OFFICER_FAILS": "load"})]
+          (a_step_is_answered_when_her_report_reaches_its_author, {}), (a_shell_she_ran_before_the_step_does_not_hold_it, {}), (a_step_never_answered_is_reviewed_again, {"FAKE_DIE_ON": "+DIE-HERE"}), (a_review_with_a_pass_missing_moves_no_marker, {"FAKE_OFFICER_FAILS": "load"})]
 
 
 def run(test, env):
