@@ -22,6 +22,7 @@ efficiency council's changes (`after`): tokens, API-equivalent cost, time, and w
                                                    one of `poc` exactly those and ADMIRALTY_LADDER
     --stage NAME                                   keeps these runs apart from those of another stage, such as a pilot
     --model, --effort                              another pin than claude-opus-5-6 at medium
+    --flagship MODEL                               with the free model choice: the flagship starts from this model
 
     python3 tests/test_cases.py                    the checks: fail untouched, pass on the reference solution (20 s)
     python3 tests/test_harness.py                  all sides end to end with a fake claude, through the real daemon (1 min)

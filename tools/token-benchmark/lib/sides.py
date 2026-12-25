@@ -175,6 +175,8 @@ class Fleet(Side):
         with sqlite3.connect(database, timeout=10) as db:
             if job.pin:
                 db.execute("UPDATE ships SET model=?", (job.pin["model"],))
+            elif job.flagship:
+                db.execute("UPDATE ships SET model=? WHERE role='flagship'", (job.flagship,))
             # Whose models the free choice starts from: runs of ships with other models are never compared.
             self.fleet = dict(db.execute("SELECT name, model FROM ships ORDER BY id").fetchall())
             # Operation numbers no other instance uses, so that no path can meet another one's.

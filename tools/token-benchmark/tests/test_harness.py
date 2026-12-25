@@ -72,7 +72,7 @@ def kill_helpers(root):
 # All at once: each has its own root, port, database and collector.
 PLANS = {
     "A2": ("2", "plain"), "B2": ("2", "before"), "A5": ("5", "plain"), "B5": ("5", "before"), "B1": ("1", "before"), "A6": ("6", "plain"),
-    "B3auto": ("3", "before", "", "--auto"), "P1": ("p1", "before"), "P2": ("p2", "before"), "P3": ("p3", "before"),
+    "B3auto": ("3", "before", "", "--auto"), "B1flag": ("1", "before", "", "--auto", "--flagship", "sonnet"), "P1": ("p1", "before"), "P2": ("p2", "before"), "P3": ("p3", "before"),
     "Bswitch": ("1", "other", "", "--build", "other=3e5c143,ADMIRALTY_TEST_SWITCH=1"),
     "C2": ("2", "after"), "Cp1": ("p1", "after"),       # the after build of builds.json, with its switches
     "CF3": ("F3", "after"), "AF3": ("F3", "plain"), "CF4": ("F4", "after", "", "--stage", "pilot"),
@@ -162,6 +162,12 @@ class Runs(unittest.TestCase):
         self.assertEqual(record["setting"]["model"], "free choice")
         self.assertIn("ship: claude-haiku-5-5 low", record["efforts"])
         self.assertIn("one-shot: claude-sonnet-5-6 medium", record["efforts"])
+
+    def test_the_flagship_alone_starts_from_another_model(self):
+        record, _ = self.good("B1flag")
+        self.assertEqual((record["setting"]["flagship"], record["fleet"]["Nagato"], record["fleet"]["Yamato"]), ("sonnet", "sonnet", "opus"))
+        self.assertEqual({p.split()[1] for p in record["efforts"] if p.startswith("ship: ")}, {"claude-sonnet-5-6"})
+        self.assertNotIn("flagship", self.good("B3auto")[0]["setting"])
 
     def test_long_conversation_and_compaction(self):
         self.assertEqual(self.good("A5")[0]["compactions"], 0)
