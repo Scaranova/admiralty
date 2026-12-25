@@ -430,11 +430,19 @@ impl Db {
         Ok(())
     }
 
+    /// The number the next order gets, whatever its operation.
+    pub fn next_order(&self) -> Result<i64> {
+        Ok(self.0.query_row("SELECT 1+max((SELECT COALESCE(max(id),0) FROM tasks),(SELECT COALESCE(max(id),0) FROM retired_orders))", [], |r| r.get(0))?)
+    }
+
+    /// It waits while one of the orders in `after` (their numbers, with commas) is not done in this operation.
     pub fn add_task(&self, op: i64, title: &str, summary: &str, assignee: &str, author: &str, after: &str, effort: &str, think: &str) -> Result<i64> {
-        let status = if after.is_empty() { "open" } else { "waiting" };
+        let done = |id: &str| self.0.query_row("SELECT 1 FROM tasks WHERE id=? AND op=? AND status='done'", params![id.parse::<i64>().unwrap_or(0), op], |_| Ok(())).optional();
+        let mut status = "open";
+        for id in after.split(',').filter(|x| !x.is_empty()) { if done(id)?.is_none() { status = "waiting"; } }
         self.0.execute("INSERT INTO tasks(id,op,title,assignee,status,note,author,after,effort,summary,think)
-             VALUES(1+max((SELECT COALESCE(max(id),0) FROM tasks),(SELECT COALESCE(max(id),0) FROM retired_orders)),?,?,?,?,'',?,?,?,?,?)",
-                       params![op, title, assignee, status, author, after, effort, summary, think])?;
+             VALUES(?,?,?,?,?,'',?,?,?,?,?)",
+                       params![self.next_order()?, op, title, assignee, status, author, after, effort, summary, think])?;
         Ok(self.0.last_insert_rowid())
     }
 
@@ -468,9 +476,9 @@ impl Db {
         Ok(self.0.execute("UPDATE tasks SET started=0, assignee=? WHERE id=? AND op=? AND status<>'done'", params![assignee, id, op])?)
     }
 
-    pub fn set_task_status(&self, op: i64, id: i64, status: &str) -> Result<()> {
-        self.0.execute("UPDATE tasks SET status=? WHERE id=? AND op=?", params![status, id, op])?;
-        Ok(())
+    /// A waiting order becomes open; false when it was not waiting (any more).
+    pub fn release_task(&self, op: i64, id: i64) -> Result<bool> {
+        self.0.execute("UPDATE tasks SET status='open' WHERE id=? AND op=? AND status='waiting'", params![id, op]).map(|n| n > 0).map_err(Into::into)
     }
 
     pub fn brief(&self, op: i64) -> Result<String> {
@@ -740,6 +748,27 @@ mod tests {
         assert_eq!(started(&Db::open(path).unwrap()), [1, 0, 0]);
         assert_eq!(started(&Db::open(path).unwrap()), [1, 0, 0]);
         let _ = (c, std::fs::remove_file(path));
+    }
+
+    #[test]
+    fn an_order_waits_only_for_what_is_not_done() {
+        let db = Db::open(":memory:").unwrap();
+        let add = |op: i64, after: &str| db.add_task(op, "t", "", "Mutsu", "Nagato", after, "", "").unwrap();
+        let status = |id: i64| db.tasks(1).unwrap().into_iter().find(|t| t["id"] == id).unwrap()["status"].as_str().unwrap().to_string();
+        let (a, b, elsewhere) = (add(1, ""), add(1, ""), add(2, ""));
+        db.complete_task(1, a, "").unwrap();
+        db.complete_task(2, elsewhere, "").unwrap();
+        assert_eq!([add(1, "1"), add(1, "1,1"), add(1, "1,2"), add(1, "2"), add(1, "99"), add(1, "3")].map(status), ["open", "open", "waiting", "waiting", "waiting", "waiting"]);
+        db.complete_task(1, b, "").unwrap();
+        assert_eq!(status(add(1, "1,2")), "open");
+    }
+
+    #[test]
+    fn a_waiting_order_is_released_once() {
+        let db = Db::open(":memory:").unwrap();
+        let add = |after: &str| db.add_task(1, "t", "", "Mutsu", "Nagato", after, "", "").unwrap();
+        let (a, b) = (add(""), add("1"));
+        assert_eq!([db.release_task(1, a), db.release_task(1, b), db.release_task(1, b)].map(Result::unwrap), [false, true, false]);
     }
 
     #[test]

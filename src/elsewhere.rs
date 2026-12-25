@@ -170,8 +170,11 @@ pub async fn news(app: &App, to: &Ship, op: i64, admiral: bool) -> anyhow::Resul
 
 /// The ships who take the Admiral's orders and engage others: they get the whole picture with his messages.
 pub fn commands(ship: &Ship, o: &Operation) -> bool {
-    matches!(ship.role.as_str(), "flagship" | "battleship" | "escort-lead") || o.flagship == ship.id
+    ranks(ship) || o.flagship == ship.id
 }
+
+/// Those who command wherever they are.
+pub fn ranks(ship: &Ship) -> bool { matches!(ship.role.as_str(), "flagship" | "battleship" | "escort-lead") }
 
 /// declare_run: a new run, or with `id` one of this operation described afresh. The answer says what is going on elsewhere:
 /// she has to know it before she starts.

@@ -92,7 +92,7 @@ SWITCHES_110 = dict.fromkeys(("ADMIRALTY_NAMED_NO_START", "ADMIRALTY_SHORT_TOOLS
 # Not a switch: a daemon from 1.2.0 on tells each ship with it whether she is the flagship ("1") or not ("0").
 OWN_MARK = "ADMIRALTY_FLAGSHIP"
 
-# 1.2.0 and 1.3.0 are one commit: `v120` with exactly these switches, `v130` with these and the ladder.
+# 1.2.0 and 1.2.0 with flexible effort are one commit: `v120` with exactly these switches, `v130` with these and the ladder.
 SWITCHES_120 = dict.fromkeys(("ADMIRALTY_SHORT_TOOLS", "ADMIRALTY_CACHE_5M", "ADMIRALTY_COMPACT_BY_DEBT",
                               "ADMIRALTY_COMPACT_AT_EXPIRY", "ADMIRALTY_ONE_CALL_VERDICT"), "1")
 
@@ -181,7 +181,8 @@ def users_defaults() -> dict:
 def setting_of(case: dict, auto: bool, options, version: str) -> dict:
     """Runs are put together, compared or skipped as done only when all of this is the same."""
     return {"model": "free choice" if auto else options.model, "effort": "free choice" if auto else options.effort,
-            "models": MODELS, "claude": version, "case": fixture.digest(case), "user": users_defaults(), "stage": options.stage, "tmp": "open", "output": "open"}
+            "models": MODELS, "claude": version, "case": fixture.digest(case), "user": users_defaults(), "stage": options.stage, "tmp": "open", "output": "open",
+            **({"flagship": options.flagship} if auto and getattr(options, "flagship", None) else {})}
 
 
 def without_output(setting: dict) -> dict:
@@ -274,6 +275,7 @@ class Job:
         self.case = case if build else case | {"turns": case.get("plain_turns", case["turns"])}
         self.side, self.build = side, build
         self.pin = None if auto else {"model": options.model, "effort": options.effort}
+        self.flagship = getattr(options, "flagship", None)
         self.plan = {"pin": self.pin, "models": MODELS}
         self.quiet = options.quiet
         self.max_minutes, self.max_usd = options.minutes or case["max_minutes"], options.usd or case["max_usd"]
@@ -1073,6 +1075,7 @@ def main() -> int:
     spending = argparse.ArgumentParser(add_help=False)
     spending.add_argument("--model", default=PIN["model"])
     spending.add_argument("--effort", default=PIN["effort"])
+    spending.add_argument("--flagship", choices=list(MODELS), help="with the free choice: the flagship's own model, instead of the one she has")
     spending.add_argument("--minutes", type=float, help="time limit instead of the case's")
     spending.add_argument("--usd", type=float, help="spend limit instead of the case's")
     spending.add_argument("--claude", help="another claude to run (the tests' fake one)")

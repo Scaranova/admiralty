@@ -94,9 +94,9 @@ impl<'a> Lead<'a> {
     }
 }
 
-/// Secrets, and Admiralty itself (a ship must not answer her own requests): not even read.
-const SECRETS: &[&str] = &[".ssh", ".gnupg", ".aws", ".netrc", ".git-credentials", ".credentials", ".env", ".npmrc", ".pypirc", ".cargo/credentials", ".config/gh/", ".kube/config", ".docker/config.json", ".pem", "id_rsa", "id_ed25519",
-    "api/permissions", "api/hub", "admiralty_hub_key", "/environ"];
+/// Secrets, and the doors of Admiralty itself (a ship must not answer her own requests): not even read.
+const SECRETS: &[&str] = &[".ssh", ".gnupg", ".aws", ".netrc", ".git-credentials", ".credentials", ".env", ".npmrc", ".pypirc", ".cargo/credentials", ".config/gh/", ".kube/config", ".docker/config.json", ".pem", "id_rsa", "id_ed25519", "/environ"];
+const GATES: &[&str] = &["api/permissions", "api/hub", "admiralty_hub_key"];
 
 /// Start-up files, settings and system folders: free to read, not to change.
 const SETTINGS: &[&str] = &[".bashrc", ".profile", ".zshrc", ".bash_profile", ".config/autostart", ".claude/settings", ".git/hooks",
@@ -114,7 +114,7 @@ pub fn risk(cmd: &str, dirs: &[String], cwd: &str) -> Option<String> {
     let cmd = cmd.replace("\\\n", " ");
     let low = cmd.to_lowercase();
     let read = strip(&cmd, is_prose).to_lowercase();
-    if let Some(p) = SECRETS.iter().find(|p| mentions(&read, p)) { return Some(format!("touches {p}")); }
+    if let Some(p) = SECRETS.iter().chain(GATES).find(|p| mentions(&read, p)) { return Some(format!("touches {p}")); }
     let quiet = read.replace("2>&1", "").replace("2>/dev/null", "").replace("> /dev/null", "").replace(">/dev/null", "");
     if MAY_WRITE.iter().any(|w| quiet.contains(w)) {
         if let Some(p) = SETTINGS.iter().find(|p| mentions(&read, p)) { return Some(format!("may change {p}")); }
@@ -193,6 +193,74 @@ pub fn risk(cmd: &str, dirs: &[String], cwd: &str) -> Option<String> {
     }
     if let Some(f) = runs_a_download(&plain) { return Some(format!("runs {f}, just downloaded")); }
     writes_outside(&cmd, dirs, cwd).map(|p| format!("writes to {p}"))
+}
+
+/// The secret this path names, if it does.
+pub fn secret(path: &str) -> Option<&'static str> {
+    let low = path.to_lowercase();
+    // A project may have an environ.py of its own.
+    SECRETS.iter().copied().find(|p| mentions(&low, p) && (*p != "/environ" || low.contains("/proc/")))
+}
+
+/// Why a search that picks its files by this glob needs an approval. It may hold several, apart by spaces or commas; !… leaves out.
+pub fn glob_risk(glob: &str) -> Option<String> {
+    const TOO_LARGE: &str = "a glob too large to look through";
+    // Written out, its text is there once for each part.
+    if glob.contains('{') && glob.len() > 10_000 { return Some(TOO_LARGE.into()); }
+    let mut left = vec![glob.to_string()];
+    let mut seen = 0;
+    while let Some(g) = left.pop() {
+        seen += 1;
+        // The innermost braces first: one glob for each of their parts.
+        let braces = g.rfind('{').and_then(|a| g[a..].find('}').map(|b| (a, a + b)));
+        if let Some((a, b)) = braces {
+            // Counted before they are written out.
+            if seen + left.len() + g[a + 1..b].split(',').count() > 1000 { return Some(TOO_LARGE.into()); }
+            left.extend(g[a + 1..b].split(',').map(|part| format!("{}{part}{}", &g[..a], &g[b + 1..])));
+            continue;
+        }
+        if let Some(p) = g.split([' ', '\t', '\n', ',']).filter(|p| !p.starts_with('!')).find_map(secret) { return Some(format!("touches {p}")); }
+    }
+    None
+}
+
+/// Run or obeyed by git and Claude Code, wherever it stands.
+const OBEYED: &[&str] = &[".git", ".claude", ".mcp.json"];
+
+/// Whether `real` lies in `dir` (both real paths), and nothing obeyed stands on the way down to it.
+pub fn plainly_in(dir: &std::path::Path, real: &std::path::Path) -> bool {
+    real.strip_prefix(dir).is_ok_and(|rest| !rest.components().any(|c| OBEYED.iter().any(|o| c.as_os_str().eq_ignore_ascii_case(o))))
+}
+
+/// The same question for a file tool: why touching `path` needs an approval, as a shell command that does it would.
+/// Links are followed.
+pub fn file_risk(path: &str, edits: bool, dirs: &[String], cwd: &str) -> Option<String> {
+    let path = match path.strip_prefix("~/") {
+        Some(p) => std::path::Path::new(&std::env::var("HOME").unwrap_or_default()).join(p),
+        None => std::path::Path::new(cwd).join(path),
+    };
+    // A .. behind a link leads elsewhere for the system than for a program that shortens the path first: both are looked at.
+    let short = std::path::PathBuf::from(resolve(&path.to_string_lossy()));
+    let (Some(there), Some(shortened)) = (path.canonicalize().ok().or_else(|| real(&path)), real(&short)) else {
+        return Some(format!("cannot tell where {} leads", path.display()));
+    };
+    let reals = [there, shortened];
+    let names: Vec<String> = [&path, &short].into_iter().chain(&reals).map(|p| p.to_string_lossy().into_owned()).collect();
+    if let Some(p) = names.iter().find_map(|n| secret(n)) { return Some(format!("touches {p}")); }
+    if !edits { return None; }
+    if let Some(p) = SETTINGS.iter().find(|p| names.iter().any(|n| if p.starts_with('/') { n.starts_with(*p) } else { mentions(&n.to_lowercase(), p) })) { return Some(format!("may change {p}")); }
+    let inside = reals.iter().all(|real| dirs.iter().map(String::as_str).chain(["/tmp"]).filter_map(|d| std::path::Path::new(d).canonicalize().ok())
+        .any(|d| plainly_in(&d, real)));
+    (!inside).then(|| format!("writes to {}", path.display()))
+}
+
+/// Where `path` leads once its links are followed; a new file, from its nearest folder that exists. None when it cannot be told.
+pub fn real(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    if path.components().any(|c| c == std::path::Component::ParentDir) || path.is_symlink() && !path.exists() { return None; }
+    let there = path.ancestors().find(|p| p.exists())?;
+    let new = path.strip_prefix(there).ok()?;
+    let there = there.canonicalize().ok()?;
+    Some(if new.as_os_str().is_empty() { there } else { there.join(new) })
 }
 
 /// `w` stands among the arguments of another program (`before`), and what follows it is a command.
@@ -777,9 +845,19 @@ fn writes_outside(cmd: &str, dirs: &[String], cwd: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::risk;
+    use super::{glob_risk, risk};
 
     fn r(c: &str) -> Option<String> { risk(c, &["/work/repo".into(), "/work/trees".into()], "/work/repo") }
+
+    #[test]
+    fn a_glob_of_many_parts_costs_little() {
+        for g in ["{,,,,}".repeat(4), "x".repeat(20_000), "a".repeat(5_000) + "{rs,toml}"] { assert_eq!(glob_risk(&g), None); }
+        // One brace of very many parts, several in a row, and a long text behind two parts: gigabytes, were each written out.
+        for g in ["{".to_string() + &",".repeat(100_000) + "}" + &"x".repeat(100_000), format!("{{{}}}", ",".repeat(900)).repeat(10), "x".repeat(20_000) + "{a,b}"] {
+            assert_eq!(glob_risk(&g).as_deref(), Some("a glob too large to look through"));
+        }
+        assert!(glob_risk("*.{key,p{em,df}}").is_some());
+    }
 
     #[test]
     fn ordinary_work_is_the_ships_own_business() {

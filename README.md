@@ -29,15 +29,20 @@ a web UI, and an optional desktop window.
 **Fleet work**
 - Ships talk to each other through a fleet hub (an MCP server): messages, an order board with dependencies, file
   locks, operation brief, broadcasts, questions to the Admiral, creating and reading other operations.
+  Only the flagship, the battleships, the escort leader and a ship you gave an operation to open another one, on this
+  one's directory, below it, or in its fleet worktrees; for any other directory, and for a `.git` or `.claude`, you are
+  asked each time.
 - A ship ordered by another reports back automatically (one hop, no ping-pong).
 - Ships may write to each other as much as they need. Every 25 messages without a finished order or a committed step,
   the ship that receives the last one is reminded to wrap up; at 75 you are notified. Nothing is blocked.
 - Battleships and destroyers work in their own git worktree and branch; you merge them from the UI.
 - `checkpoint`: after each committed step, an escort reviews the new diff while the author goes on.
-- `request_review`: before a ship reports a large or risky change done, or when the order asks for it, her branch goes
+- `request_review`: before a ship reports a really risky change done (security, permissions, migration or loss of data,
+  concurrency), or when the order asks for it, her branch goes
   through four read-only review passes (security, correctness, load, project rules), each in a fresh Claude Code
-  process, then a fifth pass tries to disprove every finding. A failed pass is reported as not covered, never as clean.
-  A small job is not reviewed this way: the ship tests it, and says in her report that no full review ran.
+  process, then a fifth pass tries to disprove every finding. A failed pass is reported as not covered, never as clean,
+  and those commits stay to be reviewed. A checkpoint's commits do too, until the escort has answered.
+  Other changes are not reviewed this way: the ship tests them, and says in her report that no full review ran.
 - **Effort per order and per ship**: besides the model (effort light/standard/deep), an order or a message can carry
   `think` — how hard the assignee thinks (Claude Code's `--effort`: low, medium, high, xhigh, max). By default it
   follows the effort (light→low, standard→medium, deep→high). A ship tunes her own with `set_effort`; the flagship and
@@ -54,8 +59,8 @@ a web UI, and an optional desktop window.
   layer. The page then blends those layers live: blinks, gaze following the cursor, speech, smiles, worry, focus.
 - **Folders**: operations can be stored in folders that fold in the sidebar (click to unfold; drag an operation onto a
   folder, or use its folder button). The flagship and the battleships manage them: move, rename, merge or dissolve folders,
-  rename, reopen, close or delete operations. A ship asked to open an operation first offers the Admiral the folder
-  that fits best.
+  rename, reopen, close or delete operations. A ship who opens an operation chooses the folder herself and
+  names it in her report: the one you named, else the existing one that fits best. A folder for running work fits every new one.
 - **Messages during a turn**: what reaches a busy ship waits for the end of her turn, then comes as one message
   asking her to handle each in order (a 📥 line says so). Start an order with `!` to break into her turn instead.
 - **Aware of each other**: with your message, a ship who commands (a flagship, a battleship, the escort leader, the
@@ -181,7 +186,7 @@ Before 1.2.1 the program showed none: these names stand for commits.
   independent proof. Slightly worse: the bug fix takes about 1 s longer, the permission probe costs $0.159 against $0.136.
   Against plain Claude Code ($4.04 above) that is about 31 % less. This comparison is indirect: the two were measured hours
   apart on slightly different setups, on which 1.1.0 cost $2.97 and $2.94. About half of the saving is the cheaper cache.
-- **1.3.0** (included, not enabled: no benefit proven): 1.2.0 with flexible effort and models. An order of the board starts at most one model
+- **1.2.0 with flexible effort** (included, not enabled: no benefit proven; older notes called it 1.3.0): effort and models that move. An order of the board starts at most one model
   below the one its effort allows, and climbs to it when the ship says she is stuck or a second full review still has findings.
   In its trial of 12 runs, the feature job was finished in 0 of 3 runs with it on, against 3 of 3 with it off.
 
@@ -196,8 +201,22 @@ Before 1.2.1 the program showed none: these names stand for commits.
     the job has separate parts; an output folder for each operation; a report that says when its order is still open;
   - `/remember` and `/forget` for the shared knowledge, and ships who can no longer delete another repository's facts;
   - the version shown.
+- **1.3.0**:
+  - the ship in command does a job herself when one ship is enough. She gives out only work that splits into independent parts,
+    long jobs, jobs that need a full review, and work you want done while you go on talking to her;
+  - long work that does not split and whose result can be checked goes to one ship on Sonnet, not to Opus;
+  - a ship on Sonnet for whom nobody chose an effort works at low; when she judges another's work, at medium;
+  - in your own folder she leaves your uncommitted changes alone, and commits only when you ask;
+  - full reviews only when you ask or the change is really risky: security, permissions, migration or loss of data, concurrency;
+  - a ship's command that waits for input ends at once instead of after two minutes;
+  - every fleet tool counts only from the ship it names; opening an operation is for the ships that command, and on another
+    directory you are asked;
+  - an order for a ship that does not exist, or that waits for an order that does not exist, is refused;
+  - a ship who opens an operation chooses its folder herself instead of asking you, and makes no new one while one fits;
+  - what a ship writes after a review reaches whoever gave her the order, also when the order was closed before the review came back;
+  - commits count as reviewed only once the escort has answered; `lan.sh` no longer claims that the firewall is on.
 
-1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
+Flexible effort is off by default and needs no other build: turn it on at the start.
 
 ```sh
 ADMIRALTY_LADDER=1 ./lan.sh     # or in front of ./target/release/admiralty
@@ -214,12 +233,12 @@ Open faults, and what was tried and dropped: [docs/known-faults.md](docs/known-f
 
 ## Commands
 
-Type `/` in the chat. Direct commands are answered by the daemon and wake no ship:
+Type `/` in the chat. Direct commands are answered by the daemon and wake no ship (but `/status` in an operation also asks its flagship):
 
 | Command | What it does |
 |---|---|
 | `/help [command]` | the list, or the full text of one command |
-| `/status` | who is doing what, in every operation, and the plan usage |
+| `/status [all]` | in an operation: a recap of it at once, then its flagship says how it is going; `all`, or on a direct line: who is doing what, in every operation, and the plan usage |
 | `/orders` | the order board of this channel |
 | `/knowledge [query]` | what the ships learned about this channel's repository |
 | `/remember [--all] <fact>` | add a fact of your own for this channel's repository, `--all` for every one (yours alone) |
@@ -259,22 +278,22 @@ sees a fact only when what she looks up matches it.
 **What this does not protect.** Admiralty has no login. The daemon refuses these two commands when the request comes from
 a process a ship started (it reads in `/proc` who holds the other end of the connection), also a script written first
 and run later from her shell, or a git hook she wrote and the daemon's own git runs: of all that the daemon starts, only
-its window is yours. The ships' `remember` and `forget_fact` tools are checked the same way, so that a script cannot
-call them in another ship's name. A ship that sets out to get round it can:
+its window is yours. Every call to the ships' own tools is checked the same way, so that a script cannot make it in
+another ship's name, for example to grant a permission she asked for herself. A ship that sets out to get round it can:
 - start a process that is detached from hers and stripped of her mark (`env -u ADMIRALTY_CREW setsid -f …`) or with
   another ship's mark written over it, or have one started by the system (`systemd-run`, `at`, cron). Such a process can
-  use your commands, or the two tools in another ship's name;
+  use your commands, or the ships' tools in another ship's name;
 - write the database file directly, author included: the file belongs to the same user. A script that does so is not
   seen by the permission check;
 - drive a browser of yours that is already open, or act from another machine or another user's account. When the daemon
   listens beyond loopback, a container with its own network counts as another machine.
 
 So `Admiral (manual)` tells your facts from the ships' in ordinary work; it is not proof against a hostile ship. The same
-holds for the rest of the page's API (orders in your name, permission answers) and of the ships' tools, which have no
-such check. Closing this needs a login for the page. Where there is no `/proc` (macOS), nothing is refused at all.
+holds for the rest of the page's API (orders in your name, permission answers), which has no such check. Closing this
+needs a login for the page. Where there is no `/proc` (macOS), nothing is refused at all.
 
 A ship can delete a fact you saved without `--all` when it belongs to her repository: for one that must stay, such as a
-canary, use `--all`. From another program of yours the two commands are refused when it was started by a ship or by the
+canary, use `--all`. From another program of yours these two commands, and `/status`, are refused when it was started by a ship or by the
 daemon (for example a browser a ship opened), or when it cannot be told apart (an SSH tunnel).
 
 ## The fleet
@@ -316,11 +335,18 @@ A desktop hotkey can open the window, e.g. on Hyprland: `bind = SUPER, A, exec, 
   a site you visit cannot drive the daemon or read its WebSocket.
 - **The fleet hub is keyed**: `/api/hub/*` requires a secret generated at each start and passed to the ships' hub
   processes through their environment.
-- **The flagship's permission requests are granted automatically.** Content she reads (a web page, a file) can steer
-  her like any agent. To approve her requests yourself, remove that rule at the top of `approve` in `src/fleet.rs`.
+- **The flagship asks like the others.** Content she reads (a web page, a file) can steer her like any agent. Her
+  ordinary requests are granted at once; what `src/risk.rs` objects to goes to you, never to another ship.
+- **"Always" is not a blank cheque**: it grants that tool for the rest of the operation, except what `src/risk.rs`
+  objects to, which is asked for each time. For `Bash` it therefore changes nothing: harmless commands are free anyway.
+  File tools are judged by the same rule as a shell command on the same file (secrets, settings, writing elsewhere).
 - `/pause` stops every process carrying the `ADMIRALTY_CREW` mark, that is everything a ship started, including a
   long-lived server or `tmux` she may have launched.
 - Sent files are copies kept beside the database until the operation is cleared or deleted.
+- `send_file` refuses secrets (by name, and private keys by content), hidden files, Admiralty's own data, and whatever
+  lies outside the operation's folder, the fleet's worktrees, the output folder and `/tmp`, links followed. It does not
+  look inside archives, and does not recognise a copy: a ship who copies the database, or another operation's file, into
+  one of these folders under another name can send it.
 
 ## How it works
 

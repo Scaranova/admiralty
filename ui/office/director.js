@@ -6,6 +6,10 @@
 const TALK_MS = 4000;
 /** And at most, should she never arrive (hidden tab, superseded walk). */
 const TALK_MAX_MS = 20000;
+/** How long she stays beside the one she asked for a permission, counted from her arrival. */
+const ASK_MS = 1000;
+/** She finishes that walk whatever comes, unless one of these takes her. */
+const NO_ERRAND = new Set(['off', 'unknown', 'damaged']);
 const BUBBLE_CHARS = 120;
 /** One idle ship sets off each time, whatever their number: few walk at once, and the scene stays light. */
 const STROLL_MS = [1200, 3000];
@@ -88,11 +92,14 @@ function withShells(states, shells) {
   return out;
 }
 
-export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TALK_MAX_MS, strollMs = STROLL_MS }) {
+export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TALK_MAX_MS, askMs = ASK_MS, strollMs = STROLL_MS }) {
   let recent = [];              // messages being delivered
   const shown = new Map();      // ship id → what the scene was last told
   const decisions = new Map();  // ship id → decide()
   const strolls = new Map();    // idle ship id → where her stroll has taken her
+  // Ship id → the permission walk she is on: {to: a ship id or 'Admiral', next: those asked since, arrived, timer}.
+  // Only the drawing: the answer may well be there already, and `describe` says what is true.
+  const errands = new Map();
   let offs = [], legs = 0, strolling = null;
 
   function end(talk) {
@@ -121,8 +128,50 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
     if (shown.get(from)?.there) arrived(from);
   }
 
+  function drop(shipId) {
+    clearTimeout(errands.get(shipId)?.timer);
+    errands.delete(shipId);
+  }
+
+  /** Sets her off to `to`; `talkMaxMs` ends the walk should she never arrive. */
+  function send(shipId, to, next) {
+    drop(shipId);
+    errands.set(shipId, { to, next, arrived: false, timer: setTimeout(() => done(shipId), talkMaxMs) });
+  }
+
+  /** Seen there long enough: on to the next one she asked meanwhile, else back to what she really does. */
+  function done(shipId) {
+    const [to, ...next] = errands.get(shipId).next;
+    if (to == null) drop(shipId); else send(shipId, to, next);
+    refresh();
+    reached(shipId);
+  }
+
+  /** Where her errand takes her is where she stands: the short stay starts. */
+  function reached(shipId) {
+    const e = errands.get(shipId);
+    if (!e || e.arrived || !shown.get(shipId)?.there) return;
+    e.arrived = true;
+    clearTimeout(e.timer);
+    e.timer = setTimeout(() => done(shipId), askMs);
+  }
+
+  function onState(v) {
+    const name = v.state === 'waiting' && ASKS.exec(v.detail || '')?.[1];
+    const to = !name ? null : name === 'Admiral' ? name : byName(store.state.ships, name)?.id;
+    // With nobody to see a walk, there is nothing to hold her for.
+    if (to != null && to !== v.ship && !scene.isStill()) {
+      const e = errands.get(v.ship);
+      if (!e) send(v.ship, to, []);
+      else if (to !== e.to && !e.next.includes(to)) e.next.push(to);
+    }
+    refresh();
+    reached(v.ship);
+  }
+
   /** Once she is beside the recipient, the conversation lasts `talkMs`. */
   function arrived(shipId) {
+    if (errands.has(shipId)) return reached(shipId); // not at her talk's place yet
     const talk = recent.findLast(t => t.from === shipId);
     if (!talk || talk.arrived) return;
     talk.arrived = true;
@@ -131,9 +180,9 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
     scene.bubble(shipId, talk.text, talkMs);
   }
 
-  function place(shipId, d, previous) {
+  function place(shipId, d, previous, drawn) {
     // A ship walking to another follows her when that one changes place.
-    const at = d.target?.ship != null ? JSON.stringify(decisions.get(d.target.ship)?.target ?? null) : '';
+    const at = d.target?.ship != null ? JSON.stringify(drawn.get(d.target.ship)?.target ?? null) : '';
     const where = JSON.stringify(d.target) + at;
     if (where !== previous?.where) {
       shown.get(shipId).there = false;
@@ -155,7 +204,8 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
     strolling = setTimeout(stroll, least + Math.random() * (most - least));
     if (scene.isStill()) return;
     const joined = new Set([...decisions.values()].map(d => d.target?.ship));
-    const free = [...decisions].filter(([id, d]) => IDLE.has(d.activity) && shown.get(id)?.there && !joined.has(id));
+    for (const e of errands.values()) joined.add(e.to);
+    const free = [...decisions].filter(([id, d]) => IDLE.has(d.activity) && shown.get(id)?.there && !joined.has(id) && !errands.has(id));
     if (!free.length) return;
     strolls.set(free[Math.floor(Math.random() * free.length)][0], somewhere());
     refresh();
@@ -181,22 +231,31 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
       decisions.set(s.id, d);
     }
     for (const id of [...shown.keys()]) if (!decisions.has(id)) { shown.delete(id); strolls.delete(id); }
+    const drawn = new Map();
     for (const [id, d] of decisions) {
+      const e = errands.get(id);
+      if (e && (NO_ERRAND.has(d.activity) || (e.to !== 'Admiral' && !decisions.has(e.to)))) drop(id);
+      drawn.set(id, !errands.has(id) ? d : e.to === 'Admiral'
+        ? { activity: 'attention', target: { room: 'front' } } : { activity: 'wait', target: { ship: e.to } });
+    }
+    for (const id of [...errands.keys()]) if (!decisions.has(id)) drop(id);
+    for (const [id, d] of drawn) {
       const was = shown.get(id);
-      const now = { activity: d.activity, where: was?.where, there: was?.there };
+      // The marker calls the Admiral: it goes with the answer, though she may still be walking to him.
+      const marked = decisions.get(id).activity === 'attention';
+      const now = { activity: d.activity, marked, where: was?.where, there: was?.there };
       shown.set(id, now);
       if (!was) scene.setVisible(id, true);
-      if (!was || was.activity !== d.activity) {
-        scene.setActivity(id, d.activity === 'unknown' ? 'off' : d.activity);
-        scene.setMarker(id, d.activity === 'attention' ? 'attention' : null);
-      }
-      now.where = place(id, d, was);
+      if (!was || was.activity !== d.activity) scene.setActivity(id, d.activity === 'unknown' ? 'off' : d.activity);
+      if (!was || was.marked !== marked) scene.setMarker(id, marked ? 'attention' : null);
+      now.where = place(id, d, was, drawn);
     }
   }
 
   return {
     start() {
-      offs = ['change', 'state', 'shells', 'attention', 'paused'].map(k => store.on(k, refresh));
+      offs = ['change', 'shells', 'attention', 'paused'].map(k => store.on(k, refresh));
+      offs.push(store.on('state', onState));
       offs.push(store.on('message', onMessage));
       refresh();
       strolling = setTimeout(stroll, strollMs[1]);
@@ -207,6 +266,7 @@ export function createDirector({ store, scene, talkMs = TALK_MS, talkMaxMs = TAL
       offs = [];
       recent.forEach(t => clearTimeout(t.timer));
       recent = [];
+      for (const id of [...errands.keys()]) drop(id);
       shown.clear();
       strolls.clear();
     },

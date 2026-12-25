@@ -110,6 +110,99 @@ test('a page opened late shows the current states and what already awaits', asyn
   store.stop();
 });
 
+/** A scene where a walk ends only when the test says so. */
+function walkingScene() {
+  const scene = fakeScene(), walks = new Map();
+  scene.moveTo = (id, place) => { scene.calls.push(['moveTo', id, place]); return new Promise(r => walks.set(id, r)); };
+  scene.arrive = async id => { walks.get(id)(); await tick(); };
+  return scene;
+}
+
+async function asking(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const daemon = fakeDaemon({ states: [1, 2, 3].map(ship => ({ ship, op: 1, state: 'working', detail: 'x' })) });
+  const store = createStore({ fetch: daemon.fetch, WebSocket: daemon.WebSocket, url: () => '' });
+  const scene = walkingScene();
+  const director = createDirector({ store, scene });
+  director.start();
+  started.push(director);
+  await store.start();
+  await tick();
+  const says = (state, detail = '') => daemon.send({ kind: 'state', ship: 2, op: 1, state, detail });
+  return {
+    scene, director, store,
+    asks: who => says('waiting', `asks @${who}: ▶ cargo test`),
+    answered: () => says('working', 'x'),
+    recalled: () => says('docked'),
+    wait: async ms => { t.mock.timers.tick(ms); await tick(); },
+    last: () => scene.moves(2).at(-1),
+    activity: () => scene.calls.filter(c => c[0] === 'setActivity' && c[1] === 2).at(-1)[2],
+  };
+}
+
+test('an answer that comes at once: she still walks there, stays a moment, and goes back', async t => {
+  const a = await asking(t);
+  await a.asks('Atago');
+  await a.answered();
+  assert.equal(a.director.describe(2).activity, 'work', 'the lists say what is true at once');
+  assert.deepEqual([a.activity(), a.last()], ['wait', { ship: 3 }]);
+  await a.wait(5000);
+  assert.deepEqual(a.last(), { ship: 3 }, 'not there yet');
+  await a.scene.arrive(2);
+  await a.wait(999);
+  assert.deepEqual(a.last(), { ship: 3 });
+  await a.wait(1);
+  assert.deepEqual([a.activity(), a.last()], ['work', { room: 'desk' }]);
+  a.store.stop();
+});
+
+test('an answer that comes on the way, from the Admiral: the walk ends, the marker goes at once', async t => {
+  const a = await asking(t);
+  await a.asks('Admiral');
+  assert.deepEqual(a.last(), { room: 'front' });
+  await a.wait(500);
+  await a.answered();
+  assert.deepEqual([a.activity(), a.last()], ['attention', { room: 'front' }]);
+  assert.equal(a.scene.calls.filter(c => c[0] === 'setMarker' && c[1] === 2).at(-1)[2], null);
+  await a.scene.arrive(2);
+  await a.wait(1000);
+  assert.deepEqual([a.activity(), a.last()], ['work', { room: 'desk' }]);
+  a.store.stop();
+});
+
+test('requests in a row: one trip to the same ship, a new one is visited next', async t => {
+  const a = await asking(t);
+  const trips = () => a.scene.moves(2).slice(1);
+  for (const who of ['Atago', 'Atago', 'Nagato', 'Nagato']) { await a.asks(who); await a.answered(); }
+  await a.scene.arrive(2);
+  await a.wait(1000);
+  await a.scene.arrive(2);
+  await a.wait(1000);
+  assert.deepEqual(trips(), [{ ship: 3 }, { ship: 1 }, { room: 'desk' }]);
+  // Asked again when she already stands there: a moment more, not the long give-up delay.
+  await a.asks('Atago');
+  await a.scene.arrive(2);
+  await a.wait(1000);
+  await a.asks('Atago');
+  await a.answered();
+  await a.wait(1000);
+  assert.deepEqual(a.last(), { room: 'desk' });
+  a.store.stop();
+});
+
+test('no walk to hold when nobody would see it, and none for a ship gone off duty', async t => {
+  const a = await asking(t);
+  a.scene.calls.still = true;
+  await a.asks('Atago');
+  await a.answered();
+  assert.deepEqual(a.last(), { room: 'desk' });
+  a.scene.calls.still = false;
+  await a.asks('Atago');
+  await a.recalled();
+  assert.deepEqual([a.activity(), a.last()], ['off', { room: 'lounge' }]);
+  a.store.stop();
+});
+
 test('idle ships stroll one at a time, stop for work, and rest in the lounge after it', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const daemon = fakeDaemon({ operations: [] });

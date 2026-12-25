@@ -29,12 +29,15 @@ def spend(n):
 if opt("--input-format") != "stream-json":
     log(args=args, env={k: v for k, v in os.environ.items() if k.startswith("CLAUDE_CODE_")})
     time.sleep(float(os.environ.get("FAKE_OFFICER_S", 0)))
+    # The pass of that name, and no other.
+    if "FAKE_OFFICER_FAILS" in os.environ and f"with this single question: {os.environ['FAKE_OFFICER_FAILS']}" in sys.stdin.read():
+        sys.exit(1)
     spend(1)
     result(1, os.environ.get("FAKE_OFFICER_SAYS", "RAS"))
     sys.exit()
 ship, op = map(int, json.loads(opt("--mcp-config"))["mcpServers"]["admiralty"]["args"][1:])
 log(args=args, env={k: v for k, v in os.environ.items() if k.startswith("CLAUDE_CODE_") or k == "BASH_MAX_OUTPUT_LENGTH"},
-    flagship=os.environ.get("ADMIRALTY_FLAGSHIP"))
+    flagship=os.environ.get("ADMIRALTY_FLAGSHIP"), bash_env=os.environ.get("BASH_ENV"))
 
 
 def hub(tool, body):
@@ -50,6 +53,7 @@ context = 0
 
 def shell_ends():
     """As Claude Code does when a shell in the background ends: a turn that no message began."""
+    out(type="system", subtype="background_tasks_changed", tasks=[])
     out(type="system", subtype="init", session_id=sid)
     out(type="assistant", message={"model": "fake", "content": [{"type": "text", "text": "the shell has ended"}]})
     result(1, "the shell has ended")
@@ -89,9 +93,18 @@ for line in sys.stdin:
     for what, v in json.loads(last.split("DO: ", 1)[1]) if "DO: " in last else []:
         if what == "say":
             said = v
+        elif what == "effort":
+            # As Claude Code does: the effort of a turn stands in the session's log, not in the stream.
+            logs = os.path.join(os.environ["HOME"], ".claude", "projects", "fake")
+            os.makedirs(logs, exist_ok=True)
+            mid = f"msg-{ship}-{v}"
+            with open(os.path.join(logs, f"{sid}.jsonl"), "a") as f:
+                f.write(json.dumps({"type": "assistant", "effort": v, "message": {"id": mid}}) + "\n")
+            out(type="assistant", message={"id": mid, "model": "claude-opus-5-6", "content": []})
         elif what == "sleep":
             time.sleep(v)
         elif what == "later":
+            out(type="system", subtype="background_tasks_changed", tasks=[{"description": "tests", "task_type": "local_bash"}])
             threading.Timer(v, shell_ends).start()
         elif what == "shell":
             r = subprocess.run(v, capture_output=True, text=True, timeout=20)
@@ -106,6 +119,14 @@ for line in sys.stdin:
         said = verdicts.pop(0).replace("{id}", asked[1])
         if "FAKE_JUDGE_CONTEXT" in os.environ:
             out(type="assistant", message={"model": "fake", "usage": {"input_tokens": int(os.environ["FAKE_JUDGE_CONTEXT"])}, "content": []})
+    # What an escort answers to a step; a DO line in it is acted out by the author, who gets it.
+    if "STEP REVIEW of @" in text:
+        said = os.environ.get("FAKE_STEP_SAYS", said)
+        # She sends it to the author herself, and ends her turn with a word.
+        if "FAKE_STEP_SENDS" in os.environ:
+            author = re.search(r"STEP REVIEW of @(\w+)", text)[1]
+            log(hub="send_message", answer=hub("send_message", {"to": author, "text": os.environ["FAKE_STEP_SENDS"]}))
+            said = "Sent."
     spend(10)
     out(type="assistant", message={"model": "fake", "content": [{"type": "text", "text": said}]})
     result(1, said)

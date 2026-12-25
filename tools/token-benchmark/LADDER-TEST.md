@@ -1,8 +1,8 @@
-# The ladder alone: 1.2.0 against 1.3.0 on cases with orders
+# The ladder alone: 1.2.0 against 1.2.0 with flexible effort on cases with orders
 
 Written on 24 December 2026, before any run of this set.
 
-**Why.** 1.2.0 and 1.3.0 are one commit (`cc538ac`); 1.3.0 has `ADMIRALTY_LADDER=1` as its only difference. The ladder acts only on
+**Why.** 1.2.0 and 1.2.0 with flexible effort are one commit (`cc538ac`); `ADMIRALTY_LADDER=1` is the only difference. The ladder acts only on
 orders posted on the board above the ship's own model. The six cases post none, and the probes p2 and p3 ask for effort `light`, the
 lowest rung. So those runs cannot show what the ladder does.
 

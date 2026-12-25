@@ -1,9 +1,9 @@
-# Token benchmark: normal session, 1.0.0, 1.1.0, 1.2.0 and 1.3.0
+# Token benchmark: normal session, 1.0.0, 1.1.0, 1.2.0 and 1.2.0 with flexible effort
 
 24 December 2026. Claude Code 2.1.357, API-equivalent cost at the official prices read on 22 December 2026 (`../prices.json`).
 
 **Best version: 1.2.0.** On these six tasks it costs about 31 % less than a normal Claude Code session, with every check passed on both sides
-and about the same time. 1.3.0 (the ladder) shows no gain and can leave work unfinished: keep it off.
+and about the same time. Flexible effort (the ladder) shows no gain and can leave work unfinished: keep it off.
 
 ## Overall: all six cases, Opus 5.6 at medium effort
 
@@ -59,12 +59,12 @@ speed gain is claimed. 1.0.0 was dearer than a normal session on the two smalles
   1.2.0: 171 (170-183).
 - 1.1.0's runs of case 4 were made earlier in the night than 1.2.0's, not in turn with them.
 
-## 1.3.0 against 1.2.0: the ladder
+## 1.2.0 with flexible effort against 1.2.0: the ladder
 
 Same commit (`cc538ac`, the code merged into `main` as `21a5aac`), only `ADMIRALTY_LADDER` differs. The ships choose model and effort
 freely on both sides, so **do not compare these figures with the tables above**.
 
-| Case | 1.2.0 USD | 1.3.0 USD | 1.2.0 s | 1.3.0 s |
+| Case | 1.2.0 USD | with flexible effort, USD | 1.2.0 s | with flexible effort, s |
 |---|---|---|---|---|
 | 1 | 0.127 (0.119-0.142) | 0.130 (0.125-0.135) | 14 | 13 |
 | 2 | 0.136 (0.131-0.141) | 0.140 (0.133-0.175) | 15 | 15 |

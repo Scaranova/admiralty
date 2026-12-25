@@ -8,6 +8,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tower::ServiceExt;
 
 impl App {
@@ -114,20 +115,70 @@ async fn copy_in(app: &App, me: &Ship, op: i64, path: &str) -> anyhow::Result<Re
     let path = path.trim();
     let from = match path.strip_prefix("~/") {
         Some(rest) => PathBuf::from(std::env::var("HOME")?).join(rest),
-        None => PathBuf::from(base).join(path), // an absolute path replaces the base
+        None => PathBuf::from(&base).join(path), // an absolute path replaces the base
     };
     let refused = |why: String| Ok(Err(why));
-    let meta = match tokio::fs::metadata(&from).await { Ok(m) => m, Err(e) => return refused(format!("{}: {e}", from.display())) };
+    let real = match tokio::fs::canonicalize(&from).await { Ok(p) => p, Err(e) => return refused(format!("{}: {e}", from.display())) };
+    let meta = tokio::fs::metadata(&real).await?;
     if meta.is_dir() { return refused("this is a directory: make an archive of it first (tar or zip), then send that".into()); }
     if !meta.is_file() { return refused("not a regular file".into()); }
+    if let Some(why) = kept_back(app, op, &base, &from, &real).await? { return refused(format!("{}: {why}", from.display())); }
+    // From here on the opened file, whatever its name leads to by now.
+    let mut file = match tokio::fs::File::open(&real).await { Ok(f) => f, Err(e) => return refused(format!("not sent: {e}")) };
+    let opened = tokio::fs::read_link(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&file))).await;
+    if opened.or(tokio::fs::canonicalize(&real).await).ok().as_ref() != Some(&real) { return refused("it was replaced while it was being sent".into()); }
+    if holds_key(&mut file).await? { return refused(format!("{}: it holds a private key, which is never handed out", from.display())); }
     let name = from.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
     let stored = format!("{}-{}-{}", crate::now(), me.id, app.next_id.fetch_add(1, Ordering::Relaxed));
     tokio::fs::create_dir_all(&app.files).await?;
-    let size = match tokio::fs::copy(&from, app.files.join(&stored)).await {
+    let copied = async {
+        let mut to = tokio::fs::File::create(app.files.join(&stored)).await?;
+        to.set_permissions(file.metadata().await?.permissions()).await?;
+        let n = tokio::io::copy(&mut file, &mut to).await?;
+        to.flush().await.map(|_| n)
+    };
+    let size = match copied.await {
         Ok(n) => n,
         Err(e) => { let _ = tokio::fs::remove_file(app.files.join(&stored)).await; return refused(format!("not sent: {e}")); }
     };
     Ok(Ok(json!({"name": name, "size": size, "stored": stored})))
+}
+
+/// Key stores and the like, whose names the risk rule does not hold.
+const KEY_STORES: &[&str] = &[".p12", ".pfx", ".jks", ".kdbx", "credentials.json"];
+
+/// Why this file is not handed out. The page has no login, so a secret is refused, whoever asks. Of the rest, a ship sends what
+/// she reads without asking: her folder (`base`), the operation's, the fleet's worktrees, the output folder and /tmp, hidden
+/// files apart. A copy she makes in one of these is not told from her own work (the risk rule asks for a copy of a secret, not
+/// for one of the database). `from`: as she named it; `real`: where that leads.
+/// By name, and by the first lines for a private key: it does not look into an archive.
+async fn kept_back(app: &App, op: i64, base: &str, from: &std::path::Path, real: &std::path::Path) -> anyhow::Result<Option<String>> {
+    for p in [from, real] {
+        let p = p.to_string_lossy();
+        let store = KEY_STORES.iter().find(|k| p.to_lowercase().ends_with(*k));
+        if let Some(k) = crate::risk::secret(&p).or(store.copied()) { return Ok(Some(format!("it is a secret ({k}), which is never handed out"))); }
+    }
+    // Other operations' files, and the direct lines.
+    if let Some(data) = app.files.parent().map(|p| if p.as_os_str().is_empty() { std::path::Path::new(".") } else { p }).and_then(|p| p.canonicalize().ok()) {
+        let database = real.parent() == Some(&data) && real.file_name().is_some_and(|n| n.to_string_lossy().contains(".db"));
+        if database || real.starts_with(data.join("files")) { return Ok(Some("it belongs to Admiralty itself".into())); }
+    }
+    let workdir = app.db.lock().await.operation(op)?.map(|o| o.workdir).unwrap_or_default();
+    let folders = [Some(base.to_string()), crate::fleet::worktrees_dir(&workdir).await, Some(workdir), crate::fleet::output_folder(app, op), Some("/tmp".into())];
+    let read = json!({"file_path": real});
+    if folders.into_iter().flatten().any(|d| !d.is_empty() && crate::fleet::file_in("", "Read", &read, &d)) { return Ok(None); }
+    Ok(Some("it is hidden, or outside your working folders. If the Admiral needs it, copy it into this operation's output folder under a plain name, and send that".into()))
+}
+
+/// A private key in text form, at the top of the file: on a line of its own, indented or not, or as a quoted value (JSON).
+async fn holds_key(file: &mut tokio::fs::File) -> std::io::Result<bool> {
+    let mut top = Vec::new();
+    (&mut *file).take(16_384).read_to_end(&mut top).await?;
+    file.rewind().await?;
+    Ok(String::from_utf8_lossy(&top).lines().any(|l| l.match_indices("-----BEGIN ").any(|(i, begin)| {
+        let (before, label) = (l[..i].trim_end(), l[i + begin.len()..].split('-').next().unwrap_or(""));
+        (before.is_empty() || l[..i].ends_with(['"', '\''])) && label.contains("PRIVATE KEY")
+    })))
 }
 
 /// RFC 6266: a plain fallback, and the exact name percent-encoded.
@@ -198,6 +249,55 @@ mod tests {
         assert!(e(&["shots/z*"]).is_err());
         assert_eq!(e(&["shots/b.png"]).unwrap(), ["b.png"]);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn only_what_the_ship_may_read_is_handed_out() {
+        use std::os::unix::fs::symlink;
+        let d = std::env::temp_dir().join(format!("adm-send-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        // Data and home apart from the repository, as in real life; /tmp is free for all, so what is out of reach stands in /etc.
+        for f in ["work/repo/shots", "work/repo/.github/workflows", "work/repo/.private", "data/worktrees/repo/op1-mutsu/target"] { std::fs::create_dir_all(d.join(f)).unwrap(); }
+        let d = d.canonicalize().unwrap();
+        let (repo, tree) = (d.join("work/repo"), d.join("data/worktrees/repo/op1-mutsu"));
+        let app = crate::open_app(d.join("data/admiralty.db").to_str().unwrap(), String::new()).unwrap();
+        let op = app.db.lock().await.create_operation("a", "op", 1, repo.to_str().unwrap()).unwrap();
+        let me = app.db.lock().await.ship(3).unwrap().unwrap();
+        app.worktrees.lock().unwrap().insert((me.id, op), tree.to_string_lossy().into_owned());
+        let out = std::path::PathBuf::from(crate::fleet::output_folder(&app, op).unwrap());
+        let put = |p: std::path::PathBuf, text: &str| { std::fs::write(&p, text).unwrap(); p.to_string_lossy().into_owned() };
+        let good = [put(tree.join("report.md"), "a report"), "report.md".into(), put(tree.join("target/app.zip"), "PK"), put(repo.join("shots/a.png"), "x"),
+                    put(repo.join(".github/workflows/ci.yml"), "x"), put(out.join("audit.zip"), "PK"),
+                    put(d.join("shot.png"), "x"), put(tree.join("permissions.ts"), "api/permissions, .env, id_rsa"),
+                    put(tree.join("cert.txt"), "\"-----BEGIN CERTIFICATE-----\""), put(tree.join("howto.md"), "Look for a line with BEGIN PRIVATE KEY in it"),
+                    { symlink(repo.join("shots/a.png"), tree.join("latest.png")).unwrap(); "latest.png".into() }];
+        // Before the first file is sent, the store is not there yet.
+        let early = put(d.join("data/worktrees/repo/admiralty.db"), "x");
+        let first = crate::open_app(&early.replace("admiralty.db", "other.db"), String::new()).unwrap();
+        let early_op = first.db.lock().await.create_operation("a", "op", 1, repo.to_str().unwrap()).unwrap();
+        let r = super::send(&first, &me, early_op, &[early], "").await.unwrap();
+        let mut wrong = vec![];
+        if first.files.exists() || !r["error"].as_str().is_some_and(|e| e.contains("Admiralty itself")) { wrong.push(format!("before the first file: {r}")); }
+        let link = |to: &str, name: &str| { symlink(to, tree.join(name)).unwrap(); name.to_string() };
+        let secret = put(repo.join(".env"), "TOKEN=1");
+        put(app.files.with_file_name("admiralty.db-wal"), "x");
+        std::fs::create_dir_all(&app.files).unwrap();
+        let stored = put(app.files.join("another-operations-file"), "x");
+        let bad = [secret.clone(), "/etc/passwd".into(), "/etc/hostname".into(), "../../../../../../../../etc/passwd".into(), link("/etc/passwd", "notes.txt"), link(&secret, "settings.txt"),
+                   link("/etc", "docs") + "/passwd", put(tree.join("server.pem"), "x"), put(tree.join("id_rsa"), "x"), put(tree.join("Prod.ENV"), "x"), put(tree.join("store.p12"), "x"),
+                   put(tree.join("key.txt"), "my key\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n"), put(repo.join(".private/a.md"), "x"),
+                   put(tree.join("project-1.json"), "{\n  \"type\": \"service_account\",\n  \"private_key\": \"-----BEGIN PRIVATE KEY-----\\nMIIE\\n\"\n}"),
+                   put(tree.join("small.json"), "{\"k\":\"-----BEGIN RSA PRIVATE KEY-----\\nMIIE\"}"), put(tree.join("secret.yaml"), "tls:\n  key: |\n    -----BEGIN EC PRIVATE KEY-----\n    MHc\n"),
+                   d.join("data/admiralty.db").to_string_lossy().into_owned(), d.join("data/admiralty.db-wal").to_string_lossy().into_owned(), stored.clone(), link(&stored, "theirs.txt")];
+        let sent = |v: &super::Value| v["ok"] == true;
+        for p in &good { let r = super::send(&app, &me, op, &[p.clone()], "").await.unwrap(); if !sent(&r) { wrong.push(format!("refused {p}: {r}")); } }
+        let kept = std::fs::read_dir(&app.files).unwrap().count();
+        for p in &bad { let r = super::send(&app, &me, op, &[p.clone()], "").await.unwrap(); if sent(&r) { wrong.push(format!("handed out {p}")); } }
+        // One bad file among good ones: none is sent, and no copy stays.
+        let r = super::send(&app, &me, op, &[good[0].clone(), bad[4].clone()], "").await.unwrap();
+        if sent(&r) || std::fs::read_dir(&app.files).unwrap().count() != kept { wrong.push("a copy was left behind".into()); }
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]

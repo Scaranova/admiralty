@@ -45,7 +45,7 @@ def run(out, side, binary, key, number):
         os.makedirs(memory)
         shutil.copy(f"{HERE}/note.md", f"{memory}/flagship-only-manages.md")
         with open(f"{memory}/MEMORY.md", "w") as f:
-            f.write("- [Flagship only manages](flagship-only-manages.md) — Nagato never does tasks herself, only assigns, follows and reports\n")
+            f.write("- [Flagship only manages](flagship-only-manages.md) — Nagato does a job for one ship herself; gives out parts, long jobs, and work beside a conversation\n")
     with open(f"{top}/bin/claude", "w") as f:
         f.write(SHIM.format(home=os.path.expanduser("~"), claude=os.path.realpath(shutil.which("claude"))))
     os.chmod(f"{top}/bin/claude", 0o755)

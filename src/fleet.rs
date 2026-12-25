@@ -1,5 +1,6 @@
 //! Daemon side of the hub tools, permissions, worktrees and merges.
 
+use std::collections::HashMap;
 use crate::{agent, err, notify, App, R, S};
 use axum::extract::{ConnectInfo, Path, State};
 use axum::Json;
@@ -12,8 +13,12 @@ fn i(v: &Value, k: &str) -> i64 { v[k].as_i64().unwrap_or(0) }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 
 async fn ship_by_name(app: &App, name: &str) -> Option<crate::db::Ship> {
+    named(&app.db.lock().await.ships().ok()?, name).cloned()
+}
+
+fn named<'a>(ships: &'a [crate::db::Ship], name: &str) -> Option<&'a crate::db::Ship> {
     let n = name.trim().trim_start_matches('@').to_lowercase();
-    app.db.lock().await.ships().ok()?.into_iter().find(|x| x.name.to_lowercase() == n)
+    ships.iter().find(|x| x.name.to_lowercase() == n)
 }
 
 /// The model and the effort of the assignee's next turn, read from an order (or a message) and its `effort` / `think`.
@@ -27,30 +32,68 @@ fn want(app: &App, to: &crate::db::Ship, op: i64, from: &str, order: &Value, boa
     app.wanted.lock().unwrap().entry((to.id, op)).or_default().push(agent::Wanted { from: from.into(), model, think, with });
 }
 
-/// One order on the board; handed to its assignee now, or later when its prerequisites are done.
-async fn post_one(app: &Arc<App>, me: &crate::db::Ship, op: i64, b: &Value) -> Result<i64, (axum::http::StatusCode, String)> {
-    let assignee = s(b, "assignee");
-    let after: Vec<String> = b["after"].as_array().into_iter().flatten().filter_map(|v| v.as_i64()).map(|v| v.to_string()).collect();
-    let after = after.join(",");
-    let effort = crate::models::effort_of(b);
+/// Why these orders cannot stand on the board: one waits for an order that is not there, and would wait for ever. It may
+/// name an earlier one of the same call by the number that one gets (`first`: the number of the first).
+fn astray(orders: &[Value], board: &[Value], first: i64) -> Option<String> {
+    orders.iter().enumerate().find_map(|(n, b)| {
+        let nth = if orders.len() == 1 { String::new() } else { format!(" of order {} of this call", n + 1) };
+        // What is no list would not be stored: the order would go out at once.
+        let given = match &b["after"] {
+            Value::Null => return None,
+            Value::Array(v) => v,
+            v => return Some(format!("nothing was posted: `after`{nth} is {v}, not a list of order numbers such as [2]")),
+        };
+        let known = |v: &Value| v.as_i64().is_some_and(|id| (first..first + n as i64).contains(&id) || board.iter().any(|t| t["id"] == id));
+        let stray = given.iter().find(|v| !known(v))?;
+        let here = if n == 0 { String::new() } else { format!(" The orders of this call would now get the numbers {first} to {}, in this order, and one may wait for those before it.", first + orders.len() as i64 - 1) };
+        Some(format!("nothing was posted: `after`{nth} names {stray}, which is no order of this operation's board (list_tasks shows them).{here}"))
+    })
+}
+
+/// Why these orders cannot be posted: one is for a ship the fleet does not have, and nobody would ever take it up.
+fn unmanned(orders: &[Value], ships: &[crate::db::Ship]) -> Option<String> {
+    let wrong = orders.iter().map(|b| s(b, "assignee").trim()).find(|a| !a.is_empty() && named(ships, a).is_none())?;
+    let all: Vec<&str> = ships.iter().map(|x| x.name.as_str()).collect();
+    Some(format!("nothing was posted: no ship is called \"{wrong}\". The ships are {}.", all.join(", ")))
+}
+
+/// Orders on the board, all of them or none; each is handed to its assignee now, or once its prerequisites are done.
+async fn post_all(app: &Arc<App>, me: &crate::db::Ship, op: i64, orders: &[Value]) -> Result<Result<Vec<i64>, String>, (axum::http::StatusCode, String)> {
+    let after = |b: &Value| b["after"].as_array().into_iter().flatten().filter_map(|v| v.as_i64()).map(|v| v.to_string()).collect::<Vec<_>>().join(",");
     // The headline the board and the chat show; the ship receives the whole order.
-    let summary = headline(s(b, "summary"), s(b, "title"));
-    let id = app.db.lock().await.add_task(op, s(b, "title"), &summary, assignee, &me.name, &after, effort.as_deref().unwrap_or(""),
-        crate::models::think_of(b).as_deref().unwrap_or("")).map_err(err)?;
-    app.post_by(op, me.id, &format!("📋 Order {id}: {summary}{}{}",
-        if assignee.is_empty() { String::new() } else { format!(" → @{assignee}") },
-        if after.is_empty() { String::new() } else { format!(" (after {after})") })).await;
-    if after.is_empty() {
+    let summary = |b: &Value| headline(s(b, "summary"), s(b, "title"));
+    // Under one lock: a prerequisite closed meanwhile either counts here, or finds the order waiting and releases it; and
+    // no other operation takes a number in between.
+    let posted = {
+        let db = app.db.lock().await;
+        if let Some(why) = unmanned(orders, &db.ships().map_err(err)?) { return Ok(Err(why)); }
+        if let Some(why) = astray(orders, &db.tasks(op).map_err(err)?, db.next_order().map_err(err)?) { return Ok(Err(why)); }
+        let mut ids = vec![];
+        for b in orders {
+            ids.push(db.add_task(op, s(b, "title"), &summary(b), s(b, "assignee"), &me.name, &after(b), crate::models::effort_of(b).as_deref().unwrap_or(""),
+                crate::models::think_of(b).as_deref().unwrap_or("")).map_err(err)?);
+        }
+        let board = db.tasks(op).map_err(err)?;
+        ids.into_iter().map(|id| (id, board.iter().any(|t| t["id"] == id && t["status"] == "waiting"))).collect::<Vec<_>>()
+    };
+    let mut failed = None;
+    for (b, (id, waits)) in orders.iter().zip(&posted) {
+        let assignee = s(b, "assignee");
+        app.post_by(op, me.id, &format!("📋 Order {id}: {}{}{}", summary(b),
+            if assignee.is_empty() { String::new() } else { format!(" → @{assignee}") },
+            if *waits { format!(" (after {})", after(b)) } else { String::new() })).await;
+        if *waits { continue; }
         if let Some(to) = ship_by_name(app, assignee).await {
             // Her own order reaches her by no message: she has it in hand.
-            if to.id == me.id { started(app, op, &[id]).await; }
+            if to.id == me.id { started(app, op, &[*id]).await; }
             else if app.allow_chatter(op).await {
                 want(app, &to, op, &me.name, b, true);
-                crate::deliver(app.clone(), to, op, &me.name, &format!("Order {id} for you: {}", s(b, "title"))).await.map_err(err)?;
+                // The others are on the board already: they are handed over all the same.
+                if let Err(e) = crate::deliver(app.clone(), to, op, &me.name, &format!("Order {id} for you: {}", s(b, "title"))).await { failed = Some(err(e)); }
             }
         }
     }
-    Ok(id)
+    match failed { Some(e) => Err(e), None => Ok(Ok(posted.into_iter().map(|p| p.0).collect())) }
 }
 
 /// These orders are under way from now on; the board follows.
@@ -78,6 +121,22 @@ pub fn headline(summary: &str, title: &str) -> String {
 
 pub fn under_way(t: &Value) -> bool { t["status"] == "open" && t["started"].as_i64().unwrap_or(0) > 0 }
 
+/// Every ship of the fleet as fleet_status shows her in operation `op`; /status reads the same.
+pub fn roster(app: &App, db: &crate::db::Db, op: i64, states: &HashMap<(i64, i64), (String, String)>) -> anyhow::Result<Vec<Value>> {
+    let wt = app.worktrees.lock().unwrap().clone();
+    let msgs = db.messages(op)?;
+    Ok(db.ships()?.into_iter().map(|x| {
+        let st = states.get(&(x.id, op));
+        // Her last words here: read without waking her (no tokens spent on her side).
+        let last = msgs.iter().rev().find(|m| m.kind == "text" && m.author == x.id.to_string())
+            .map(|m| m.body.chars().take(300).collect::<String>());
+        json!({"name": x.name, "class": x.class, "role": x.role, "in_operation": st.is_some(),
+               "state": st.map(|v| &v.0), "doing": st.map(|v| &v.1).filter(|d| !d.is_empty()),
+               "shells": app.shells_line(x.id, op), "last_message": last, "workdir": wt.get(&(x.id, op)),
+               "model": app.models.lock().unwrap().get(&(x.id, op)), "think": app.thinks.lock().unwrap().get(&(x.id, op))})
+    }).collect())
+}
+
 /// An order as list_tasks shows it: its headline, and the whole text only to the ship who still has it to do.
 fn board_line(t: &Value, me: &str) -> Value {
     const NOTE: usize = 200;
@@ -98,6 +157,7 @@ async fn order_ended(app: &App, op: i64, id: i64, closed_by: Option<i64>) {
     let assignee = tasks.iter().find(|t| t["id"] == id).map(|t| s(t, "assignee").to_string()).unwrap_or_default();
     let ship = ship_by_name(app, &assignee).await.map(|x| x.id).or(closed_by);
     if let Some(x) = ship {
+        if closed_by != Some(x) { app.accepted.lock().unwrap().insert((op, id)); }
         app.order_ended.lock().unwrap().insert((x, op));
         app.given.lock().unwrap().remove(&(x, op));
     }
@@ -121,7 +181,8 @@ async fn release_waiting(app: &Arc<App>, op: i64) {
         let ready = t["after"].as_str().unwrap_or("").split(',').filter(|x| !x.is_empty()).all(|x| done.iter().any(|d| d == x));
         if !ready { continue; }
         let id = t["id"].as_i64().unwrap_or(0);
-        let _ = app.db.lock().await.set_task_status(op, id, "open");
+        // Another call may have released it since the board was read.
+        if !app.db.lock().await.release_task(op, id).unwrap_or(false) { continue; }
         let title = t["title"].as_str().unwrap_or("");
         let head = headline(t["summary"].as_str().unwrap_or(""), title);
         app.post(op, "system", "text", &format!("▶ Order {id} released: {head}")).await;
@@ -144,19 +205,20 @@ fn find_op(db: &crate::db::Db, name: &str) -> Option<crate::db::Operation> {
 
 pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>, Path(tool): Path<String>, Json(b): Json<Value>) -> R {
     let (ship, op) = (i(&b, "ship"), i(&b, "op"));
-    // The hub's key is in every ship's environment, and the body says what it likes: for the shared knowledge, where
-    // who wrote a fact and whose repository it is must hold, the caller is told by her process.
-    if matches!(tool.as_str(), "remember" | "forget_fact") && !crate::commands::own_seat(&app, peer, (ship, op)).await {
-        return Ok(Json(json!({"error": "this call names another ship or operation than the process it comes from, or comes from one that cannot be told apart. Nothing was done: use your own `remember` and `forget_fact` tools."})));
+    // The hub's key is in every ship's environment, and the body says what it likes: the caller is told by her process.
+    if !crate::commands::own_seat(&app, peer, (ship, op)).await {
+        let why = "this call names another ship or operation than the process it comes from, or comes from one that cannot be told apart. Nothing was done: use your own fleet tools.";
+        return Ok(Json(json!({"error": why, "message": why})));
     }
     let me = app.db.lock().await.ship(ship).map_err(err)?.ok_or_else(|| err("unknown ship"))?;
     if app.db.lock().await.operation(op).map_err(err)?.is_none() { return Err(err("unknown operation")); }
     // Command tools belong to the ranks that command: the flagship (of the fleet or of this
     // operation) and the battleships. Escorts, destroyers and carriers report to them.
     const COMMAND: &[&str] = &["reassign_task", "broadcast", "set_brief", "recall_ship", "close_operation", "delete_operation",
-        "move_operation", "rename_operation", "rename_folder", "reopen_operation"];
-    if COMMAND.contains(&tool.as_str()) && !matches!(me.role.as_str(), "flagship" | "battleship" | "escort-lead")
-        && !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == ship) {
+        "move_operation", "rename_operation", "rename_folder", "reopen_operation", "create_operation"];
+    if COMMAND.contains(&tool.as_str()) && !crate::elsewhere::ranks(&me)
+        // On her own direct line every ship is the flagship: that alone opens no operation.
+        && !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == ship && (o.kind != "dm" || tool != "create_operation")) {
         return Ok(Json(json!({"error": "a command tool: ask your flagship or a battleship to do it"})));
     }
     // A plan awaits the Admiral's answer: until he speaks, nobody is engaged.
@@ -167,7 +229,7 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
     let r = match tool.as_str() {
         "send_message" | "post_task" if is_direct_line(&app, op).await
             && (tool == "send_message" || !s(&b, "assignee").is_empty() && !s(&b, "assignee").eq_ignore_ascii_case(&me.name)) => {
-            json!({"error": "this is a direct line with the Admiral: no other ship can join it. Use create_operation to involve other ships."})
+            json!({"error": "this is a direct line with the Admiral: no other ship can join it. Other ships are involved by an operation: create_operation, for those who command; else tell the Admiral."})
         }
         "send_message" => {
             let to = ship_by_name(&app, s(&b, "to")).await.ok_or_else(|| err("no such ship in the fleet"))?;
@@ -185,29 +247,19 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
         "fleet_status" => {
             let db = app.db.lock().await;
             let states = app.states.lock().unwrap().clone();
-            let wt = app.worktrees.lock().unwrap().clone();
-            let msgs = db.messages(op).map_err(err)?;
-            let roster: Vec<Value> = db.ships().map_err(err)?.into_iter().map(|x| {
-                let st = states.get(&(x.id, op));
-                // Her last words here: read without waking her (no tokens spent on her side).
-                let last = msgs.iter().rev().find(|m| m.kind == "text" && m.author == x.id.to_string())
-                    .map(|m| m.body.chars().take(300).collect::<String>());
-                json!({"name": x.name, "class": x.class, "role": x.role, "in_operation": st.is_some(),
-                       "state": st.map(|v| &v.0), "doing": st.map(|v| &v.1).filter(|d| !d.is_empty()),
-                       "shells": app.shells_line(x.id, op), "last_message": last, "workdir": wt.get(&(x.id, op)),
-                       "model": app.models.lock().unwrap().get(&(x.id, op)), "think": app.thinks.lock().unwrap().get(&(x.id, op))})
-            }).collect();
+            let roster = roster(&app, &db, op, &states).map_err(err)?;
             let runs: Vec<String> = crate::elsewhere::run_lines(&db, op).map_err(err)?.into_iter().map(|(_, l)| l).collect();
             let mut v = json!({"operation": db.operation(op).map_err(err)?, "fleet": roster, "admiral_plan_usage": app.usage_line()});
             if !runs.is_empty() { v["declared_runs"] = json!(runs); }
             v
         }
-        "post_task" => json!({"id": post_one(&app, &me, op, &b).await?}),
+        "post_task" => match post_all(&app, &me, op, std::slice::from_ref(&b)).await? { Ok(ids) => json!({"id": ids[0]}), Err(why) => json!({"error": why}) },
         // Several orders in one call: one flagship turn instead of one per order.
         "post_tasks" => {
-            let mut ids = vec![];
-            for t in b["tasks"].as_array().cloned().unwrap_or_default() { ids.push(post_one(&app, &me, op, &t).await?); }
-            json!({"ids": ids, "note": "Reports come back to you automatically: end your turn now."})
+            match post_all(&app, &me, op, &b["tasks"].as_array().cloned().unwrap_or_default()).await? {
+                Ok(ids) => json!({"ids": ids, "note": "Reports come back to you automatically: end your turn now."}),
+                Err(why) => json!({"error": why}),
+            }
         }
         "reassign_task" => {
             let to = ship_by_name(&app, s(&b, "assignee")).await.ok_or_else(|| err("no such ship"))?;
@@ -340,6 +392,9 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
                 ship_by_name(&app, s(&b, "name")).await.ok_or_else(|| err("no such ship"))?
             };
             app.set_efforts.lock().unwrap().insert((who.id, op), (t.clone(), true));
+            // The log's word on this turn is of before: the next message she reads says it anew.
+            if let Some(r) = app.ran.lock().unwrap().get_mut(&(who.id, op)) { r.1 = None; }
+            app.emit(json!({"kind": "levels", "op": op}));
             if who.id != me.id { app.post_by(op, me.id, &format!("🎚 @{} sets @{}'s effort to {t}.", me.name, who.name)).await; }
             json!({"ok": true, "note": format!("{} thinks at {t} from {} next turn", who.name, if who.id == me.id { "your" } else { "her" }),
                    "admiral_plan_usage": app.usage_line()})
@@ -347,9 +402,28 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
         "checkpoint" => return crate::review::checkpoint(app, me, op, s(&b, "summary")).await,
         "request_review" => return crate::review::request_review(app, me, op, s(&b, "summary"), s(&b, "tests")).await,
         "create_operation" => {
-            let id = crate::open_operation(app.clone(), s(&b, "order"), b["workdir"].as_str().map(String::from), None,
+            let folders = folders(&app.db.lock().await.operations().map_err(err)?);
+            let asked = s(&b, "folder").trim();
+            // Which one fits is hers to judge, not to be guessed here.
+            if asked.is_empty() && !folders.is_empty() {
+                let list = folders.iter().map(|(f, active)| format!("\"{f}\" ({active} active)")).collect::<Vec<_>>().join(", ");
+                return Ok(Json(json!({"error": format!("nothing was opened: give `folder`. Do not ask the Admiral, choose the one that fits best; one for running work fits every new operation, one for finished or paused work none. Only if the Admiral wants it in no folder, give \"none\". The folders are {list}.")})));
+            }
+            // The one that exists, however she wrote it.
+            let folder = folders.into_iter().map(|f| f.0).find(|f| f.to_lowercase() == asked.to_lowercase()).unwrap_or_else(|| if asked.eq_ignore_ascii_case("none") { String::new() } else { asked.to_string() });
+            let dir = match opens_on(&app, op, s(&b, "workdir")).await.map_err(err)? {
+                (None, asked) => return Ok(Json(json!({"error": format!("nothing was opened: there is no directory {asked}")}))),
+                (Some((dir, true)), _) => dir,
+                // Its files would be the new operation's own, worked on without asking: that is the Admiral's to allow.
+                (Some((dir, false)), _) => {
+                    let request = json!({"tool_name": "create_operation", "input": {"workdir": dir, "name": b["name"], "flagship": b["flagship"], "order": b["order"]}});
+                    let Json(answer) = put_to(app.clone(), me.clone(), op, request, Some("it opens an operation on a directory outside this one's".into()), None).await?;
+                    if answer["allow"] != true { return Ok(Json(json!({"error": format!("nothing was opened, the Admiral did not allow an operation on {dir}. {}", s(&answer, "message"))}))); }
+                    dir
+                }
+            };
+            let id = crate::open_operation(app.clone(), s(&b, "order"), Some(dir), None,
                 b["name"].as_str().map(String::from), b["flagship"].as_str().map(String::from), &me.name).await.map_err(err)?;
-            let folder = s(&b, "folder").trim().to_string();
             if !folder.is_empty() { app.db.lock().await.set_folder(id, &folder).map_err(err)?; app.emit(json!({"kind": "operations"})); }
             let name = app.db.lock().await.operation(id).map_err(err)?.map(|o| o.name).unwrap_or_default();
             app.post(op, "system", "text", &format!("🚩 {} opened #{name}{}.", me.name,
@@ -361,8 +435,7 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
                 let db = app.db.lock().await;
                 (db.operations().map_err(err)?, crate::elsewhere::run_lines(&db, op).map_err(err)?)
             };
-            let mut folders: Vec<String> = ops.iter().filter(|o| !o.folder.is_empty()).map(|o| o.folder.clone()).collect();
-            folders.sort_by_key(|f| f.to_lowercase()); folders.dedup();
+            let folders: Vec<String> = folders(&ops).into_iter().map(|f| f.0).collect();
             json!({"folders": folders, "operations": ops.into_iter()
                 .map(|o| {
                     let mut v = json!({"name": o.name, "kind": o.kind, "status": o.status, "folder": o.folder});
@@ -461,6 +534,30 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
         app.db.lock().await.go_given(op).map_err(err)?;
     }
     Ok(Json(r))
+}
+
+/// The folders in use, by name, with the number of active operations in each.
+fn folders(ops: &[crate::db::Operation]) -> Vec<(String, usize)> {
+    let mut names: Vec<&str> = ops.iter().map(|o| o.folder.as_str()).filter(|f| !f.is_empty()).collect();
+    names.sort_by_key(|f| f.to_lowercase()); names.dedup();
+    names.into_iter().map(|f| (f.to_string(), ops.iter().filter(|o| o.folder == f && o.status == "active").count())).collect()
+}
+
+/// The directory a new operation asked for in `op` gets, real path, and whether it belongs to `op` already (not what git or Claude
+/// Code obeys in it: as a root of its own it would no longer be asked for); None: it does not exist. Without one, `op`'s own.
+async fn opens_on(app: &App, op: i64, asked: &str) -> anyhow::Result<(Option<(String, bool)>, String)> {
+    let here = app.db.lock().await.operation(op)?.ok_or_else(|| anyhow::anyhow!("no operation"))?.workdir;
+    let asked = asked.trim();
+    if asked.is_empty() { return Ok((Some((here.clone(), true)), here)); }
+    let full = match asked.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", std::env::var("HOME").unwrap_or_default()),
+        // The daemon's own directory means nothing to her.
+        _ => std::path::Path::new(&here).join(asked).to_string_lossy().into_owned(),
+    };
+    let Some(real) = std::path::Path::new(&full).canonicalize().ok().filter(|p| p.is_dir()) else { return Ok((None, full)) };
+    let own = [Some(here.clone()), worktrees_dir(&here).await].into_iter().flatten()
+        .any(|d| std::path::Path::new(&d).canonicalize().is_ok_and(|d| crate::risk::plainly_in(&d, &real)));
+    Ok((Some((real.to_string_lossy().into_owned(), own)), full))
 }
 
 /// Pin a message and say so in the channel.
@@ -616,57 +713,64 @@ fn leads_out(dir: &str) -> Option<String> {
 
 /// A file tool at work in the fleet's worktrees or an operation's output folder (`dir`): reading, and editing for a ship who accepts edits. Links are
 /// followed. What git or Claude Code would run or obey (.git, .claude, .mcp.json…) is still asked for.
-fn file_in(mode: &str, tool: &str, input: &Value, dir: &str) -> bool {
+pub fn file_in(mode: &str, tool: &str, input: &Value, dir: &str) -> bool {
     let edits = ["Edit", "Write", "NotebookEdit"].contains(&tool);
     if tool != "Read" && !(edits && mode == "acceptEdits") { return false; }
     let path = std::path::Path::new(s(input, if tool == "NotebookEdit" { "notebook_path" } else { "file_path" }));
-    if path.components().any(|c| c == std::path::Component::ParentDir) || path.is_symlink() && !path.exists() { return false; }
-    // A new file: its nearest folder that exists.
-    let Some(there) = path.ancestors().find(|p| p.exists()) else { return false };
-    let (Ok(real), Ok(dir)) = (there.canonicalize(), std::path::Path::new(dir).canonicalize()) else { return false };
+    let (Some(real), Ok(dir)) = (crate::risk::real(path), std::path::Path::new(dir).canonicalize()) else { return false };
     let Ok(inside) = real.strip_prefix(&dir) else { return false };
-    let new = path.strip_prefix(there).unwrap_or(path);
-    !inside.components().chain(new.components()).any(|c| {
+    !inside.components().any(|c| {
         let c = c.as_os_str().to_string_lossy();
         c.starts_with('.') && !(c == ".gitignore" || c == ".github")
     })
 }
 
-/// A permission request. Nagato's are granted at once, and so are the shell
-/// commands risk.rs has nothing against. On a direct line the Admiral decides; elsewhere
+/// Why the risk rule wants this call asked for; None when it has nothing against it. A tool that runs a command is judged by
+/// it, one that takes a path by that.
+async fn risk_of(app: &App, me: &crate::db::Ship, o: &crate::db::Operation, tool: &str, input: &Value) -> Option<String> {
+    let mut dirs: Vec<String> = [Some(o.workdir.clone()), worktrees_dir(&o.workdir).await].into_iter().flatten().collect();
+    let cwd = app.worktrees.lock().unwrap().get(&(me.id, o.id)).cloned().unwrap_or_else(|| o.workdir.clone());
+    let out = output_folder(app, o.id);
+    let Some(command) = input["command"].as_str() else {
+        dirs.extend(out);
+        let edits = !["Read", "Grep", "Glob"].contains(&tool);
+        // Which files a search opens may stand in its pattern instead.
+        let picks = input[if tool == "Glob" { "pattern" } else { "glob" }].as_str();
+        if let Some(why) = picks.and_then(crate::risk::glob_risk) { return Some(why); }
+        return ["file_path", "notebook_path", "path"].iter().filter_map(|k| input[*k].as_str()).find_map(|p| crate::risk::file_risk(p, edits, &dirs, &cwd));
+    };
+    let asks = crate::risk::risk(command, &dirs, &cwd);
+    if let (Some(_), Some(out)) = (&asks, out) {
+        dirs.push(out.clone());
+        // Looked through only when the folder is what matters.
+        if crate::risk::risk(command, &dirs, &cwd).is_none() {
+            let c = command.to_string();
+            return tokio::task::spawn_blocking(move || barred(&c, &out)).await.unwrap_or(asks);
+        }
+    }
+    asks
+}
+
+/// A permission request. The shell commands risk.rs has nothing against are granted at once, and so is what else the
+/// flagship asks for, or a ship with an "always" for that tool. What the rule does object to is asked for each time, whoever
+/// she is: on a direct line, and for the flagship, the Admiral decides; elsewhere
 /// the ship's supervisor answers with answer_permission, and the Admiral is only called in when she has
 /// not answered within ten minutes; she can still answer then, and the first answer wins. The request
 /// stays in the chat with buttons, so the Admiral can always decide first.
 async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
-    if me.role == "flagship" || app.db.lock().await.approved(op, me.id, s(&b, "tool_name")).unwrap_or(false) {
-        return Ok(Json(json!({"allow": true})));
-    }
     let o = app.db.lock().await.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
-    // Shell commands are the ship's own call, unless they look destructive or reach outside the work.
-    let mut why = String::new();
-    if s(&b, "tool_name") == "Bash" {
-        let command = s(&b["input"], "command");
-        let mut dirs: Vec<String> = [Some(o.workdir.clone()), worktrees_dir(&o.workdir).await].into_iter().flatten().collect();
-        let cwd = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or_else(|| o.workdir.clone());
-        let mut asks = crate::risk::risk(command, &dirs, &cwd);
-        if let (Some(_), Some(out)) = (&asks, output_folder(&app, op)) {
-            dirs.push(out.clone());
-            // Looked through only when the folder is what matters.
-            if crate::risk::risk(command, &dirs, &cwd).is_none() {
-                let c = command.to_string();
-                asks = tokio::task::spawn_blocking(move || barred(&c, &out)).await.unwrap_or(asks);
-            }
-        }
-        match asks {
-            None => return Ok(Json(json!({"allow": true}))),
-            Some(w) => why = format!("Why it is asked: {w}\n"),
-        }
-    } else {
-        for d in [worktrees_dir(&o.workdir).await, output_folder(&app, op)].into_iter().flatten() {
-            if file_in(&me.permission_mode, s(&b, "tool_name"), &b["input"], &d) { return Ok(Json(json!({"allow": true}))); }
-        }
-    }
-    let sup = if o.kind == "dm" { None } else { supervisor(&app, &me, &o).await };
+    let tool = s(&b, "tool_name");
+    let why = risk_of(&app, &me, &o, tool, &b["input"]).await;
+    let standing = tool == "Bash" || me.role == "flagship" || app.db.lock().await.approved(op, me.id, tool).unwrap_or(false);
+    let hers = || async { [worktrees_dir(&o.workdir).await, output_folder(&app, op)].into_iter().flatten().any(|d| file_in(&me.permission_mode, tool, &b["input"], &d)) };
+    if why.is_none() && (standing || hers().await) { return Ok(Json(json!({"allow": true}))); }
+    let sup = if o.kind == "dm" || me.role == "flagship" { None } else { supervisor(&app, &me, &o).await };
+    put_to(app, me, op, b, why, sup).await
+}
+
+/// Puts a request to `sup`, or to the Admiral, and waits for the answer. `why`: what the risk rule has against it.
+async fn put_to(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value, why: Option<String>, sup: Option<crate::db::Ship>) -> R {
+    let why = why.map(|w| format!("Why it is asked: {w}\n")).unwrap_or_default();
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, mut rx) = oneshot::channel();
     let summary = agent::activity(s(&b, "tool_name"), &b["input"]);
@@ -677,7 +781,7 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
         scope or outside its working directories. {PERMISSION_TAIL}", crate::verdict::form(id))
     } else { format!("{request}\n\
         You answer it in the Admiral's place: call answer_permission with id {id} and allow true or false \
-        (always true to grant this tool to her for the rest of the operation, reason to explain a refusal \
+        (always true to grant this tool to her for the rest of the operation, save what looks destructive or reaches outside: that is asked for each time; reason to explain a refusal \
         or to add a note to a grant: she receives the reason, not what you write afterwards, and reads \
         a grant's note only after her current turn, so a grant cannot be conditional: refuse instead). \
         Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
@@ -969,6 +1073,77 @@ mod tests {
         let (app, mut rx, ..) = requested().await;
         crate::stop_ships(&app, 1).await.unwrap();
         assert!(closed(&mut rx) && app.pending.lock().await.is_empty());
+    }
+
+    /// Whether `who`'s use of a tool in operation `op` is granted at once; if not, it stands before the Admiral.
+    async fn granted(app: &Arc<App>, who: i64, op: i64, tool: &str, input: Value) -> bool {
+        let call = approve(app.clone(), ship(app, who).await, op, json!({"tool_name": tool, "input": input}));
+        let stands = async { while app.pending.lock().await.is_empty() { tokio::time::sleep(std::time::Duration::from_millis(2)).await } };
+        let now = tokio::select! { r = call => Some(r), _ = stands => None };
+        let mut asked = app.pending.lock().await;
+        assert_eq!(now.is_some(), asked.is_empty(), "asked for, or answered");
+        assert!(asked.values().all(|p| p.4.is_none()), "nobody but the Admiral answers it");
+        asked.clear();
+        now.is_some_and(|r| r.unwrap().0["allow"] == true)
+    }
+
+    /// What no standing grant covers, and what one does: (tool, input).
+    fn risky_and_plain(dir: &str) -> (Vec<(&'static str, Value)>, Vec<(&'static str, Value)>) {
+        let (bash, file) = (|c: &str| ("Bash", json!({"command": c})), |t: &'static str, p: String| (t, json!({"file_path": p})));
+        std::os::unix::fs::symlink("/etc", format!("{dir}/away")).unwrap();
+        std::os::unix::fs::symlink(format!("{dir}/id_rsa"), format!("{dir}/notes")).unwrap();
+        std::fs::write(format!("{dir}/id_rsa"), "x").unwrap();
+        std::fs::create_dir_all(format!("{dir}/sub")).unwrap();
+        (vec![bash("git push origin main"), bash("rm -rf src"), bash("cat ~/.ssh/id_ed25519"), ("Monitor", json!({"command": "sudo reboot"})),
+              file("Read", "/home/u/.ssh/id_ed25519".into()), file("Read", format!("{dir}/.env")), ("Grep", json!({"pattern": "KEY", "path": "/home/u/.aws"})),
+              ("Grep", json!({"pattern": "KEY", "path": "/home/u", "glob": ".env"})), ("Glob", json!({"pattern": "/home/u/**/*.pem"})),
+              ("Grep", json!({"pattern": "KEY", "path": "/home/u", "glob": "!*.md .env"})), ("Grep", json!({"pattern": "KEY", "path": "/home/u", "glob": "*.{key,p{em,df}}"})),
+              ("Grep", json!({"pattern": "KEY", "glob": "{a,b}".repeat(40)})), file("Read", "/proc/self/environ".into()), file("Write", "/etc/new.conf".into()),
+              file("Read", format!("{dir}/notes")), file("Read", format!("{dir}/sub/../notes")), file("Read", format!("{dir}/away/../id_rsa")),
+              file("Read", format!("{dir}/away/../notes")),
+              file("Write", "/home/u/.bashrc".into()), file("Edit", "/home/u/other/a.md".into()), file("Write", "~/a.md".into()), file("Write", format!("{dir}/../other.md")),
+              file("Write", format!("{dir}/.git/hooks/pre-commit")), file("Write", format!("{dir}/.claude/settings.json")),
+              file("Write", format!("{dir}/away/new.conf")), ("NotebookEdit", json!({"notebook_path": "/home/u/a.ipynb"}))],
+         vec![bash("cargo test"), file("Read", "/home/u/notes.md".into()), file("Write", format!("{dir}/new/a.md")), file("Edit", format!("{dir}/.eslintrc")),
+              ("WebFetch", json!({"url": "https://example.org"})), ("Grep", json!({"pattern": ".env", "path": dir})), ("Glob", json!({"pattern": "**/*.rs", "path": dir})),
+              ("Grep", json!({"pattern": "KEY", "path": dir, "glob": "!.env"})), ("Grep", json!({"pattern": "KEY", "path": dir, "glob": "*.{rs,toml} !*.{env,pem}"})),
+              file("Write", format!("{dir}/etc/nginx.conf")), file("Edit", format!("{dir}/src/boot/main.c")), file("Read", format!("{dir}/src/environ.py")), file("Read", format!("{dir}/sub/../new.md")), file("Write", format!("{dir}/sub/../plain.md"))])
+    }
+
+    #[tokio::test]
+    async fn no_standing_grant_covers_what_the_risk_rule_asks_for() {
+        let dir = std::env::temp_dir().join(format!("admiralty-grants-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+        std::fs::create_dir_all(format!("{dir}/data")).unwrap();
+        std::fs::write(format!("{dir}/new.md"), "x").unwrap();
+        std::fs::write(format!("{dir}/plain.md"), "x").unwrap();
+        let app = crate::open_app(&format!("{dir}/data/admiralty.db"), String::new()).unwrap();
+        let (flag, other) = {
+            let ships = app.db.lock().await.ships().unwrap();
+            let id = |role: &str| ships.iter().find(|x| x.role == role).unwrap().id;
+            (id("flagship"), id("battleship"))
+        };
+        // Her own operation, and a direct line of a ship with an "always" for every tool: nobody stands between them and the Admiral.
+        let (hers, line) = {
+            let db = app.db.lock().await;
+            (db.create_operation("a", "op", flag, &dir).unwrap(), db.create_operation("b", "dm", other, &dir).unwrap())
+        };
+        let (risky, plain) = risky_and_plain(&dir);
+        for (tool, _) in risky.iter().chain(&plain) { app.db.lock().await.approve_always(line, other, tool).unwrap(); }
+        let mut wrong = vec![];
+        for (who, op) in [(flag, hers), (other, line)] {
+            for (tool, input) in &risky { if granted(&app, who, op, tool, input.clone()).await { wrong.push(format!("{who} was granted {tool} {input}")); } }
+            // Free to read in her output folder: all but a secret.
+            let out = output_folder(&app, op).unwrap();
+            for (name, free) in [("server.pem", false), ("report.md", true)] {
+                if granted(&app, who, op, "Read", json!({"file_path": format!("{out}/{name}")})).await != free { wrong.push(format!("{who}, output folder: {name}")); }
+            }
+            for (tool, input) in &plain { if !granted(&app, who, op, tool, input.clone()).await { wrong.push(format!("{who} had to ask for {tool} {input}")); } }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]

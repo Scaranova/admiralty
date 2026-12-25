@@ -38,15 +38,23 @@ if ! command -v cc >/dev/null || ! command -v pkg-config >/dev/null || ! pkg-con
     fi
 fi
 
+# What ufw's settings ($1) say of the firewall. Its service is no sign: it counts as active with the firewall off. The rules
+# in force are for root to read.
+firewall() {
+    local allow="sudo ufw allow from ${IP%.*}.0/24 to any port $PORT proto tcp"
+    case "$(sed -n 's/^ENABLED=//p' "$1" 2>/dev/null | tail -n 1)" in
+        yes) printf '%s\n' "Firewall: ufw is set to be on. If the page does not open, allow your network once:" "  $allow" ;;
+        no) echo "Firewall: ufw is set to be off, so it protects nothing here. Another firewall may be running; this script cannot tell." ;;
+        *) if command -v ufw >/dev/null || [ -e "$1" ]; then echo "Firewall: ufw is installed, but its settings cannot be read. To see whether it is on: sudo ufw status"; fi ;;
+    esac
+}
+
 "${CARGO[@]}" build --release
 
 IP="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
 echo
 echo "From another machine:  http://${IP:-<this PC>}:$PORT"
-if systemctl is-active --quiet ufw; then
-    echo "The firewall is on. If the page does not open, allow your network once:"
-    echo "  sudo ufw allow from ${IP%.*}.0/24 to any port $PORT proto tcp"
-fi
+firewall /etc/ufw/ufw.conf
 echo "No login: anyone on this network can command the ships. Stop with Ctrl+C."
 echo
 

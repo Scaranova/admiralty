@@ -37,7 +37,7 @@ const AGAIN_FORM: &str = "Your whole message must be one line for each, `GRANT <
 pub fn form(id: i64) -> String {
     format!("Unless you must check something first, your whole message is one line per request, nothing before or after it, and no \
 tool call:\nGRANT {id}\nor\nREFUSE {id}: the reason, for her to read\nAny other wording decides nothing. (answer_permission remains \
-for `always`, which grants her this tool for the rest of the operation, or to add a note to a grant.)")
+for `always`, which grants her this tool for the rest of the operation, save what is risky, or to add a note to a grant.)")
 }
 
 /// A request or a reminder that arrives together with other messages: those want words of hers, which would void the

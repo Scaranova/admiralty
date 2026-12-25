@@ -9,7 +9,7 @@ from pathlib import Path
 
 RUNGS = ("haiku", "sonnet", "opus", "fable")
 CEILING = {"light": "haiku", "standard": "sonnet", "deep": "opus"}
-SIDES = {"v120": "1.2.0, ladder off", "v130": "1.3.0, ladder on"}
+SIDES = {"v120": "1.2.0, ladder off", "v130": "1.2.0 with flexible effort, ladder on"}
 
 
 def rung(model: str) -> str:

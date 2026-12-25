@@ -105,13 +105,18 @@ fn crew(pid: u32, ships: &HashMap<u32, Seat>) -> Caller {
     marked.map_or(Caller::Outside, Caller::Ship)
 }
 
+/// Reads of the kernel's table before a client counts as gone.
+const READS: usize = 3;
+
 /// Whose the client at `peer`, talking to our port, is. A client of this machine that cannot be told (gone already, or
 /// hidden from us) counts as a ship's; another machine, another user's process and a system without /proc do not.
 pub fn who(peer: SocketAddr, port: u16, ships: &HashMap<u32, Seat>) -> Caller {
-    let tables: Vec<String> = ["/proc/net/tcp", "/proc/net/tcp6"].iter().filter_map(|t| std::fs::read_to_string(t).ok()).collect();
-    if tables.is_empty() { return Caller::Outside; }
+    const TABLES: [&str; 2] = ["/proc/net/tcp", "/proc/net/tcp6"];
+    if TABLES.iter().all(|t| std::fs::File::open(t).is_err()) { return Caller::Outside; }
     let peer = SocketAddr::new(peer.ip().to_canonical(), peer.port());
-    let Some(client) = tables.iter().flat_map(|t| t.lines().skip(1).filter_map(end)).find(|e| e.at == peer && e.to == port) else {
+    let find = || TABLES.iter().filter_map(|t| std::fs::read_to_string(t).ok()).flat_map(|t| t.lines().skip(1).filter_map(end).collect::<Vec<_>>()).find(|e| e.at == peer && e.to == port);
+    // The kernel gives the table in pieces: with connections coming and going, one read may miss a line.
+    let Some(client) = (0..READS).find_map(|_| find()) else {
         // An address one can listen on is this machine's.
         return if UdpSocket::bind((peer.ip(), 0)).is_ok() { Caller::Ship(None) } else { Caller::Outside };
     };

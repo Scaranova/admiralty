@@ -30,10 +30,10 @@ fn tools_for(flagship: bool, ladder: bool) -> Value {
     let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
     let summary = || json!({"type": "string", "description": "headline of the order for the board, at most 8 words (e.g. \"Fix the login redirect\")"});
     let effort = || json!({"type": "string", "enum": crate::models::EFFORTS,
-        "description": "model the order is worked on: light = Haiku (lookups, renames, mechanical edits), standard = Sonnet (ordinary code, tests), deep = Opus or the ship's own top model (design, hard bugs). Omit it on a board order to run that on her own model, on a message to follow the work she is on."});
+        "description": "model the order is worked on: light = Haiku (lookups, mechanical edits), standard = Sonnet (code, tests, long checkable work), deep = Opus or the ship's own top model (hard design, bugs). Omit it on a board order to run that on her own model, on a message to follow the work she is on."});
     // With the ladder, what an order of the board says is where it may end, not where it starts.
     let order_effort = || if !ladder { effort() } else { json!({"type": "string", "enum": crate::models::EFFORTS,
-        "description": "the strongest model the order may climb to: light = Haiku (lookups, renames, mechanical edits), standard = Sonnet (ordinary code, tests), deep = Opus or the ship's own top model (design, hard bugs). She starts on her own model, at most one step under it, and climbs when she is stuck or full reviews keep finding faults; with think xhigh or max she starts on it. Omit it to run the order on her own model."}) };
+        "description": "the strongest model the order may climb to: light = Haiku (lookups, mechanical edits), standard = Sonnet (code, tests, long checkable work), deep = Opus or the ship's own top model (hard design, bugs). She starts on her own model, at most one step under it, and climbs when she is stuck or full reviews keep finding faults; with think xhigh or max she starts on it. Omit it to run the order on her own model."}) };
     let think = || json!({"type": "string", "enum": crate::models::THINKS,
         "description": "how hard the assignee thinks, apart from the model: low = fast (mechanical, obvious), medium = ordinary, high = careful (subtle logic, reviews), xhigh/max = the hardest bugs, proofs, security. Omit to follow effort (light→low, standard→medium, deep→high)."});
     let few = crate::switches::on(crate::switches::NAMED_NO_START);
@@ -51,7 +51,7 @@ fn tools_for(flagship: bool, ladder: bool) -> Value {
          "inputSchema": s(json!({"title": {"type": "string", "description": "the whole order, as the ship must receive it"}, "summary": summary(),
                                  "assignee": {"type": "string"}, "effort": order_effort(), "think": think(),
                                  "after": {"type": "array", "items": {"type": "integer"}}}), &["title", "summary"])},
-        {"name": "post_tasks", "description": "Post several orders at once (each with title, assignee, optional after): one call to dispatch a whole plan. Prefer it over several post_task.",
+        {"name": "post_tasks", "description": "Post several orders at once (each with title, assignee, optional after): one call to dispatch a whole plan, posted whole or not at all. Prefer it over several post_task.",
          "inputSchema": s(json!({"tasks": {"type": "array", "items": {"type": "object", "properties": {
              "title": {"type": "string"}, "summary": summary(), "assignee": {"type": "string"}, "effort": order_effort(), "think": think(), "after": {"type": "array", "items": {"type": "integer"}}},
              "required": ["title", "summary"]}}}), &["tasks"])},
@@ -83,7 +83,7 @@ fn tools_for(flagship: bool, ladder: bool) -> Value {
         {"name": "prove_fix", "description": "Prove a bug fix: the daemon runs the test command in clean checkouts of red (the commit with the new test, before the fix) and green (with the fix, default HEAD). Proven when it fails on red and passes on green. Answers at once; the verdict comes back as a report.",
          "inputSchema": s(json!({"test": {"type": "string", "description": "shell command run at the repository root, e.g. cargo test name"},
                                  "red": {"type": "string"}, "green": {"type": "string"}}), &["test", "red"])},
-        {"name": "send_file", "description": "Send the Admiral a file from this machine: it appears in the chat with a download button; a PNG, JPEG, GIF, WebP or AVIF picture is shown in the chat itself (the Admiral can open it full screen), so use it to show screenshots, charts and diagrams. A copy is taken now. For a directory or several files, send one archive. Never send credentials or keys unless the Admiral asked for that very file.",
+        {"name": "send_file", "description": "Send the Admiral a file from this machine: it appears in the chat with a download button; a PNG, JPEG, GIF, WebP or AVIF picture is shown in the chat itself (the Admiral can open it full screen), so use it to show screenshots, charts and diagrams. A copy is taken now. For a directory or several files, send one archive. Credentials, keys, hidden files and files outside your working folders, the output folder and /tmp are refused, wherever a link leads; never put a secret in an archive.",
          "inputSchema": s(json!({"path": {"type": "string", "description": "absolute, or relative to your working directory"},
                                  "paths": {"type": "array", "items": {"type": "string"}, "description": "several files (up to 10) in ONE message, e.g. a set of screenshots shown together; use instead of path"},
                                  "note": {"type": "string", "description": "one short line on what it is"},
@@ -99,15 +99,15 @@ fn tools_for(flagship: bool, ladder: bool) -> Value {
                                  "recommended": {"type": "string", "description": "what you will do without an answer, and why, judged by the purpose of the operation and his earlier orders"},
                                  "wait_minutes": {"type": "integer", "description": "how long he has to answer: 15 to 30, default 20"},
                                  "must_answer": {"type": "string", "description": "only for a dangerous decision: why nobody may take it in his place (loss that cannot be recovered, history rewrite, push or publication, secrets, money, other people or machines, something he reserved or forbade). Time lost is no danger"}}), &["question"])},
-        {"name": "request_review", "description": "Full review of your whole branch, when the order asks for it or the change is large or risky: once, when the work is finished and committed, before you report it done: four separate read-only passes, then one that tries to disprove each finding; you receive those that survive.",
+        {"name": "request_review", "description": "Full review of your whole branch, only when the order asks for it or the change is really risky (security, permissions, migration or loss of data, concurrency): once, when the work is finished and committed, before you report it done: four separate read-only passes, then one that tries to disprove each finding; you receive those that survive.",
          "inputSchema": s(json!({"summary": {"type": "string", "description": "what the branch does, every behaviour change included"},
                                  "tests": {"type": "string", "description": "the tests you ran and their result"}}), &["summary", "tests"])},
         {"name": "checkpoint", "description": "After each meaningful step you COMMITTED in your worktree: an escort reviews just the new commits (the delta since your last checkpoint) and sends you her findings. Keep steps small.",
          "inputSchema": s(json!({"summary": {"type": "string"}}), &["summary"])},
-        {"name": "create_operation", "description": format!("Open a new operation (channel) and give its first order. The flagship defaults to Nagato; {order_calls}. Give all the context the new operation needs. Returns its name."),
+        {"name": "create_operation", "description": format!("Open a new operation (channel) and give its first order (a command tool: flagship, battleships, escort leader). The flagship defaults to Nagato; {order_calls}. Give all the context the new operation needs. Returns its name."),
          "inputSchema": s(json!({"order": {"type": "string"}, "name": {"type": "string", "description": "kebab-case, optional"},
-                                 "flagship": {"type": "string"}, "workdir": {"type": "string"},
-                                 "folder": {"type": "string", "description": "the folder to store it in (an existing one from list_operations, or a new one); the Admiral's choice"}}), &["order"])},
+                                 "flagship": {"type": "string"}, "workdir": {"type": "string", "description": "omit it for this operation's own directory; the Admiral is asked to allow one outside it and its fleet worktrees"},
+                                 "folder": {"type": "string", "description": "the folder to store it in, your choice: the one the Admiral named, else the existing one that fits best (list_operations); a new one only if he asks for it or none could fit"}}), &["order"])},
         {"name": "list_operations", "description": "All operations and direct lines, with their status and folder, and the folders in use.", "inputSchema": s(json!({}), &[])},
         {"name": "move_operation", "description": "Store an operation (by name) in a folder; a new folder name creates it, \"\" takes it out of any folder.",
          "inputSchema": s(json!({"name": {"type": "string"}, "folder": {"type": "string"}}), &["name", "folder"])},
@@ -127,7 +127,7 @@ fn tools_for(flagship: bool, ladder: bool) -> Value {
          "inputSchema": s(json!({"name": {"type": "string"}}), &["name"])},
         {"name": "recall_ship", "description": "Stop a ship of this operation (she keeps her session and resumes on her next order).",
          "inputSchema": s(json!({"name": {"type": "string"}}), &["name"])},
-        {"name": "answer_permission", "description": "Answer a permission request a ship under you sent you (you decide in the Admiral's place). always grants that tool to her for the rest of the operation; give a reason when you refuse, or to add a note to a grant (she receives the reason, not your later words; a grant's note is read after her current turn, so a grant cannot be conditional: refuse instead).",
+        {"name": "answer_permission", "description": "Answer a permission request a ship under you sent you (you decide in the Admiral's place). always grants that tool to her for the rest of the operation, save what looks destructive or reaches outside, which is asked for each time; give a reason when you refuse, or to add a note to a grant (she receives the reason, not your later words; a grant's note is read after her current turn, so a grant cannot be conditional: refuse instead).",
          "inputSchema": s(json!({"id": {"type": "integer"}, "allow": {"type": "boolean"}, "always": {"type": "boolean"}, "reason": {"type": "string"}}), &["id", "allow"])},
         {"name": "approve", "description": "Permission prompt (called by Claude Code, not by you).",
          "inputSchema": s(json!({"tool_name": {"type": "string"}, "input": {"type": "object"}}), &["tool_name"])}
