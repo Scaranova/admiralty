@@ -29,6 +29,9 @@ def spend(n):
 if opt("--input-format") != "stream-json":
     log(args=args, env={k: v for k, v in os.environ.items() if k.startswith("CLAUDE_CODE_")})
     time.sleep(float(os.environ.get("FAKE_OFFICER_S", 0)))
+    # The pass of that name, and no other.
+    if "FAKE_OFFICER_FAILS" in os.environ and f"with this single question: {os.environ['FAKE_OFFICER_FAILS']}" in sys.stdin.read():
+        sys.exit(1)
     spend(1)
     result(1, os.environ.get("FAKE_OFFICER_SAYS", "RAS"))
     sys.exit()

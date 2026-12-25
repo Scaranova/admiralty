@@ -55,7 +55,7 @@ async fn change(app: &App, me: &Ship, op: i64, whole: bool) -> anyhow::Result<Op
     let o = app.db.lock().await.operation(op)?.ok_or_else(|| anyhow::anyhow!("no operation"))?;
     let dir = app.worktrees.lock().unwrap().get(&(me.id, op)).cloned().unwrap_or(o.workdir.clone());
     let head = git(&dir, &["rev-parse", "HEAD"]).await.ok_or_else(|| anyhow::anyhow!("not a git repository"))?;
-    let last = if whole { None } else { app.db.lock().await.reviewed(me.id, op)? };
+    let last = if whole { None } else { last_step(app, me.id, op, &dir).await? };
     let last = match last { Some(c) => git(&dir, &["merge-base", &c, &head]).await, None => None };
     let main = git(&o.workdir, &["rev-parse", "HEAD"]).await.unwrap_or_default();
     let left = git(&dir, &["merge-base", &main, &head]).await.unwrap_or_default();
@@ -67,6 +67,16 @@ async fn change(app: &App, me: &Ship, op: i64, whole: bool) -> anyhow::Result<Op
     let range = format!("{from}..{head}");
     let stat = git(&dir, &["diff", "--shortstat", &range]).await.unwrap_or_default().trim().to_string();
     Ok(Some(Change { dir, range, head, stat, op: o }))
+}
+
+/// The commit her next step begins after: the last one given to an escort, answered or not yet.
+async fn last_step(app: &App, ship: i64, op: i64, dir: &str) -> anyhow::Result<Option<String>> {
+    let marker = app.db.lock().await.reviewed(ship, op)?;
+    let given = app.steps.lock().unwrap().iter().rev().find(|s| (s.author, s.op) == (ship, op)).map(|s| s.commit.clone());
+    let (Some(g), Some(m)) = (&given, &marker) else { return Ok(given.or(marker)) };
+    // A full review may have gone further since.
+    let past = git(dir, &["merge-base", "--is-ancestor", g, m]).await.is_some();
+    Ok(if past { marker } else { given })
 }
 
 /// The statement of intent a change is judged against.
@@ -101,16 +111,72 @@ pub async fn checkpoint(app: Arc<App>, me: Ship, op: i64, summary: &str) -> R {
     let reviewer = escorts(&app, me.id).await.map_err(err)?.into_iter().next().ok_or_else(|| err("no escort in the fleet"))?;
     if !app.allow_chatter(op).await { return Ok(Json(json!({"error": "budget limit reached: not reviewed"}))); }
     let diff = git(&c.dir, &["diff", "-U3", &c.range]).await.unwrap_or_default();
-    let order = format!("STEP REVIEW of @{} ({}, in {})\n{}\n```diff\n{}\n```\n\
+    let head = format!("STEP REVIEW of @{} ({}, in {})", me.name, c.range, c.dir);
+    let order = format!("{head}\n{}\n```diff\n{}\n```\n\
 Your four passes, then disprove. Reply with at most 5 findings, one line each, or \"RAS\".",
-        me.name, c.range, c.dir, intent(&app, &me, op, summary).await,
+        intent(&app, &me, op, summary).await,
         quote(&diff, STEP_DIFF_LINES, &format!("git diff {} in {}", c.range, c.dir)));
     app.progress(op);
     app.post(op, "system", "text", &format!("🔎 @{} reviews @{}'s step ({}): {summary}", reviewer.name, me.name, c.stat)).await;
-    crate::deliver(app.clone(), reviewer, op, &me.name, &order).await.map_err(err)?;
-    app.db.lock().await.set_reviewed(me.id, op, &c.head).map_err(err)?;
+    // The marker follows when she has answered.
+    app.steps.lock().unwrap().push(Step { author: me.id, op, reviewer: reviewer.id, head, commit: c.head, dir: c.dir, at: At::Sent });
+    let key = (reviewer.id, op);
+    if let Err(e) = crate::deliver(app.clone(), reviewer, op, &me.name, &order).await { forget_steps(&app, key); return Err(err(e)); }
     Ok(Json(json!({"ok": true, "note": "Her findings will arrive as a message. Continue meanwhile."})))
 }
+
+/// A step review asked of an escort and not settled yet. In memory only: lost, its commits are reviewed once more.
+pub struct Step {
+    author: i64, op: i64, reviewer: i64,
+    /// The first line of her order.
+    head: String, commit: String, dir: String, at: At,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum At {
+    Sent,
+    /// Before her in her current turn.
+    Read,
+    Answered,
+}
+
+/// What `reviewer` (ship, operation) is given now: the steps in it are hers to answer in this turn.
+pub fn steps_read(app: &App, reviewer: crate::Key, text: &str) {
+    for s in app.steps.lock().unwrap().iter_mut().filter(|s| (s.reviewer, s.op) == reviewer && s.at == At::Sent && text.contains(&s.head)) { s.at = At::Read; }
+}
+
+/// Her turn is over, `well` when she has written an answer. The marker moves over the steps answered, but never past one
+/// that was not: that one, and what came after it, is in the next step again.
+pub async fn steps_answered(app: &App, reviewer: crate::Key, well: bool) {
+    let settled: Vec<Step> = {
+        let mut all = app.steps.lock().unwrap();
+        let read = |s: &Step| (s.reviewer, s.op) == reviewer && s.at == At::Read;
+        if !well { drop_steps(&mut all, read); return; }
+        for s in all.iter_mut().filter(|s| read(s)) { s.at = At::Answered; }
+        let mut open: Vec<crate::Key> = vec![];
+        let (settled, left) = std::mem::take(&mut *all).into_iter().partition(|s| {
+            let k = (s.author, s.op);
+            if s.at != At::Answered && !open.contains(&k) { open.push(k); }
+            !open.contains(&k)
+        });
+        *all = left;
+        settled
+    };
+    for s in settled { reviewed_to(app, s.author, s.op, &s.dir, &s.commit).await; }
+}
+
+/// These will not be answered, nor count the later ones of the same author.
+fn drop_steps(all: &mut Vec<Step>, lost: impl Fn(&Step) -> bool) {
+    let mut gone: Vec<crate::Key> = vec![];
+    all.retain(|s| {
+        let k = (s.author, s.op);
+        if lost(s) && !gone.contains(&k) { gone.push(k); }
+        !gone.contains(&k)
+    });
+}
+
+/// The escort was stopped, or her process ended: what she had been given to review is not reviewed.
+pub fn forget_steps(app: &App, reviewer: crate::Key) { drop_steps(&mut app.steps.lock().unwrap(), |s| (s.reviewer, s.op) == reviewer); }
 
 /// One of a ship's full reviews, counted for as long as this lives.
 struct InReview(Arc<App>, crate::Key);
@@ -151,11 +217,15 @@ pub async fn request_review(app: Arc<App>, me: Ship, op: i64, summary: &str, tes
         if app.db.lock().await.operation(op).ok().flatten().is_none() { return; }
         // Before the report, so that she reads the findings on the stronger model.
         let goes_on = match &outcome {
-            Ok(t) if crate::switches::on(crate::switches::LADDER) => crate::ladder::reviewed(&app, &me, op, t).await,
+            Ok((t, _)) if crate::switches::on(crate::switches::LADDER) => crate::ladder::reviewed(&app, &me, op, t).await,
             _ => String::new(),
         };
         let text = match outcome {
-            Ok(t) => { full_review_done(&app, me.id, op, &c).await; t }
+            Ok((t, whole)) => {
+                // A pass that failed read nothing: the next step takes these commits once more.
+                if whole { reviewed_to(&app, me.id, op, &c.dir, &c.head).await; }
+                t
+            }
             Err(e) => format!("the review could not be completed, the branch is NOT reviewed: {e}"),
         };
         app.post(op, &judge.id.to_string(), "text", &format!("→ @{}: {text}", me.name)).await;
@@ -170,16 +240,17 @@ finding against the code, fix exactly what it asks and nothing more, and say wha
     Ok(Json(json!({"ok": true, "note": "The findings that survive will arrive as a message. End your turn now."})))
 }
 
-/// The whole branch was read up to `c.head`, as it stood when the review began: a step reviewed since is further on.
-async fn full_review_done(app: &App, ship: i64, op: i64, c: &Change) {
+/// Her branch was read up to `commit`, as it stood when that review began: one reviewed since is further on.
+async fn reviewed_to(app: &App, ship: i64, op: i64, dir: &str, commit: &str) {
     let last = app.db.lock().await.reviewed(ship, op).ok().flatten();
     if let Some(l) = last {
-        if git(&c.dir, &["merge-base", "--is-ancestor", &c.head, &l]).await.is_some() { return; }
+        if git(dir, &["merge-base", "--is-ancestor", commit, &l]).await.is_some() { return; }
     }
-    if let Err(e) = app.db.lock().await.set_reviewed(ship, op, &c.head) { eprintln!("review marker not saved: {e}"); }
+    if let Err(e) = app.db.lock().await.set_reviewed(ship, op, commit) { eprintln!("review marker not saved: {e}"); }
 }
 
-async fn full_review(app: &Arc<App>, me: &Ship, finder: &Ship, judge: &Ship, c: &Change, intent: &str) -> anyhow::Result<String> {
+/// The findings, and whether every pass was made.
+async fn full_review(app: &Arc<App>, me: &Ship, finder: &Ship, judge: &Ship, c: &Change, intent: &str) -> anyhow::Result<(String, bool)> {
     let diff = git(&c.dir, &["diff", "-U5", &c.range]).await.ok_or_else(|| anyhow::anyhow!("git diff failed"))?;
     let home = std::env::var("HOME").unwrap_or_default();
     let folder = format!("{home}/.local/share/admiralty/reviews");
@@ -203,7 +274,8 @@ passes cover it. {FINDING} Answer with the findings only, or exactly RAS if ther
     let found: Vec<String> = results.iter().filter_map(|(n, r)| r.as_ref().ok().map(|t| (n, t.trim())))
         .filter(|(_, t)| *t != "RAS").map(|(n, t)| format!("## {n}\n{t}")).collect();
     let gap = if failed.is_empty() { String::new() } else { format!("\n\n⚠ Not covered, the pass failed: {}", failed.join("; ")) };
-    if found.is_empty() { return Ok(format!("RAS: no finding.{gap}")); }
+    let whole = failed.is_empty();
+    if found.is_empty() { return Ok((format!("RAS: no finding.{gap}"), whole)); }
     app.state(finder.id, c.op.id, "standby", "");
     app.state(judge.id, c.op.id, "working", "review: disproving the findings");
     let found = found.join("\n\n");
@@ -212,8 +284,9 @@ the code: a guard upstream, a caller that cannot pass that value, a path that ne
 duplicates. Add no finding of your own. Answer in this form only:\nSURVIVE: the findings that resist, most severe first, \
 numbered, one or two lines each: severity, file:line, problem and case, fix.\nDISMISSED: the others, one line each with the \
 code that disproves it. Write \"none\" under an empty heading.");
-    Ok(match agent::one_shot(app, Some(c.op.id), &judge.model, &c.dir, std::slice::from_ref(&folder), p).await {
+    let text = match agent::one_shot(app, Some(c.op.id), &judge.model, &c.dir, std::slice::from_ref(&folder), p).await {
         Ok(t) => format!("{}{gap}", t.trim()),
         Err(e) => format!("⚠ Nobody could try to disprove these ({e}): check each one yourself.\n{found}{gap}"),
-    })
+    };
+    Ok((text, whole))
 }

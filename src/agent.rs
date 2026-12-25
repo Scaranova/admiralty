@@ -258,7 +258,8 @@ fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::futur
         let to = recipients(&mail);
         let text = batch(&mail, crate::switches::on(crate::switches::ONE_CALL_VERDICT));
         app.orders.lock().unwrap().insert((ship.id, op), mail.iter().map(|m| m.1.clone()).collect());
-        let _ = say(app.clone(), ship, op, &to.join(","), &text).await;
+        let key = (ship.id, op);
+        if say(app.clone(), ship, op, &to.join(","), &text).await.is_err() { crate::review::forget_steps(&app, key); }
     })
 }
 
@@ -450,6 +451,7 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
         // Added: the Admiral may break into the turn in which she judges others.
         app.to_judge.lock().unwrap().entry(key).or_default().extend(crate::verdict::requests(text));
     }
+    crate::review::steps_read(&app, key, text);
     // A report answers her own order and may come often: it stays bare.
     let news = if reply_to.is_empty() && !judging { String::new() } else {
         crate::elsewhere::news(&app, &ship, op, from != Authors::Ships).await.unwrap_or_default()
@@ -570,6 +572,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
             let ids: Vec<i64> = unread.iter().flatten().map(|w| w.0).collect();
             // Its line would stay in her orders until a turn's result, and count as delivered. Her other orders stay.
             if let Some(v) = reader_app.orders.lock().unwrap().get_mut(&(ship.id, op)) { v.retain(|l| !crate::decisions::woken(l).is_some_and(|id| ids.contains(&id))); }
+            crate::review::steps_answered(&reader_app, (ship.id, op), false).await;
             for id in ids { reader_app.lost.lock().unwrap().entry(id).or_insert(true); }
             flush(reader_app.clone(), ship.clone(), op).await;
         }
@@ -670,6 +673,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             // What was sent before this end may have been answered in this turn (the Admiral breaking in).
             behind_compactions(app, (ship.id, op), false);
             let judged = app.to_judge.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
+            crate::review::steps_answered(app, (ship.id, op), v["is_error"] != true && !text.is_empty()).await;
             app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));
             let asked = app.asked.lock().unwrap().contains(&(ship.id, op));
             let (state, detail) = after_turn(asked, v);

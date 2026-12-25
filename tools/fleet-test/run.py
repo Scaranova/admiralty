@@ -1806,6 +1806,76 @@ def an_operation_opens_where_its_author_may_work(f):
         assert allow or "did not allow" in answer["error"], answer
 
 
+def join(f, *ships):
+    """They have joined; the worktree of the first."""
+    for x in ships:
+        f.order(f"@{x} join")
+    f.idle()
+    return f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-{ships[0].lower()}"
+
+
+def steps(f):
+    """What the escort was given to review, each once: (from, to)."""
+    seen = [tuple(t.split("STEP REVIEW of @Mutsu (")[1].split(",")[0].split("..")) for t in f.got("Yahagi") if "STEP REVIEW" in t]
+    return list(dict.fromkeys(seen))
+
+
+def marker(f):
+    return (f.sql(f"SELECT head FROM reviewed WHERE op={f.op}") or [(None,)])[0][0]
+
+
+def a_step_counts_once_the_escort_has_answered(f):
+    tree = join(f, "Mutsu", "Yahagi")
+    base = f.git("rev-parse", "HEAD")
+    # She is at work when it arrives: not read, and the marker stands still. The next step follows on it all the same.
+    f.order("@Yahagi work", ["sleep", 2])
+    a = f.commit("a", tree)
+    assert f.tell("Mutsu", "checkpoint", {"summary": "a"}, idle=False)["ok"]
+    b = f.commit("b", tree)
+    assert f.tell("Mutsu", "checkpoint", {"summary": "b"}, idle=False)["ok"]
+    assert marker(f) is None and not steps(f), (marker(f), steps(f))
+    f.until(lambda: marker(f) == b)
+    f.idle()
+    both = [t for t in f.got("Yahagi") if "STEP REVIEW" in t]
+    assert len(both) == 1 and f"({base}..{a}," in both[0] and f"({a}..{b}," in both[0], both
+
+
+def a_step_never_answered_is_reviewed_again(f):
+    tree = join(f, "Mutsu", "Yahagi")
+    base, a = f.git("rev-parse", "HEAD"), f.commit("a", tree)
+    # Recalled with the review still waiting for her.
+    f.order("@Yahagi work", ["sleep", 2])
+    f.tell("Mutsu", "checkpoint", {"summary": "a"}, idle=False)
+    f.api(f"operations/{f.op}/recall/{f.id['Yahagi']}", {})
+    f.idle()
+    assert marker(f) is None and not steps(f)
+    # Her process dies on the next one.
+    b = f.commit("DIE-HERE", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "DIE-HERE"})
+    f.until(lambda: steps(f))
+    f.idle()
+    assert steps(f) == [(base, b)] and marker(f) is None, (steps(f), marker(f))
+    c = f.commit("c", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "c"})
+    f.until(lambda: marker(f) == c)
+    assert steps(f)[-1] == (base, c), steps(f)
+
+
+def a_review_with_a_pass_missing_moves_no_marker(f):
+    tree = join(f, "Mutsu", "Yahagi")
+    base, a = f.git("rev-parse", "HEAD"), f.commit("a", tree)
+    # One of the four passes fails, the others find nothing.
+    f.tell("Mutsu", "request_review", {"summary": "all", "tests": "none"}, idle=False)
+    told = lambda: [t for t in f.got("Mutsu") if "full review of your branch" in t]
+    f.until(told)
+    f.idle()
+    assert "Not covered" in told()[0] and marker(f) is None, (told(), marker(f))
+    b = f.commit("b", tree)
+    f.tell("Mutsu", "checkpoint", {"summary": "b"})
+    f.until(lambda: marker(f) == b)
+    assert steps(f) == [(base, b)], steps(f)
+
+
 ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "COMPACT_BY_DEBT", "COMPACT_AT_EXPIRY",
                                        "CACHE_5M", "CACHE_BY_ROLE", "SMALL_OUTPUT")}
 
@@ -1859,7 +1929,8 @@ TESTS += [(test, {}) for test in (the_admiral_writes_and_deletes_facts, ships_se
 # Order 85: what was found open in the audit of 25 December 2026.
 TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_again_keeps_her_tools, {"FAKE_DIE_ON": "DIE-HERE"}),
           (no_order_waits_for_one_that_is_not_there, {}), (no_order_is_for_a_ship_that_does_not_exist, {}),
-          (an_operation_opens_where_its_author_may_work, {})]
+          (an_operation_opens_where_its_author_may_work, {}), (a_step_counts_once_the_escort_has_answered, {}),
+          (a_step_never_answered_is_reviewed_again, {"FAKE_DIE_ON": "+DIE-HERE"}), (a_review_with_a_pass_missing_moves_no_marker, {"FAKE_OFFICER_FAILS": "load"})]
 
 
 def run(test, env):

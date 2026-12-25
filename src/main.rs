@@ -142,6 +142,8 @@ pub struct App {
     pub review_fails: std::sync::Mutex<HashMap<(i64, i64), u32>>,
     /// How many full reviews of each ship are running: they have ended their turn, and their order goes on.
     pub in_review: std::sync::Mutex<HashMap<Key, u32>>,
+    /// Step reviews asked for and not settled, in the order they were asked (review.rs).
+    pub steps: std::sync::Mutex<Vec<review::Step>>,
     /// Required on /api/hub: only the hub processes of this daemon's ships know it.
     pub hub_key: String,
     pub home: String,
@@ -563,6 +565,7 @@ pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
         if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
         app.procs.lock().await.remove(&(s, op));
         app.inbox.lock().unwrap().remove(&(s, op));  // stopped on purpose: nothing waits for her
+        review::forget_steps(app, (s, op));
         app.wanted.lock().unwrap().remove(&(s, op));
         app.given.lock().unwrap().remove(&(s, op));
         app.meters.lock().unwrap().remove(&(s, op));
@@ -627,6 +630,7 @@ pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
     app.inbox.lock().unwrap().remove(&(ship, op));  // stopped on purpose: nothing waits for her
+    review::forget_steps(&app, (ship, op));
     app.wanted.lock().unwrap().remove(&(ship, op));
     app.given.lock().unwrap().remove(&(ship, op));
     app.drop_requests(op, Some(ship)).await;
@@ -706,7 +710,7 @@ fn open_app(data: &str, home: String) -> anyhow::Result<Arc<App>> {
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), unread: Default::default(), lost: Default::default(), resuming: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
-        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), climbed: Default::default(), review_fails: Default::default(), in_review: Default::default(), home,
+        files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), climbed: Default::default(), review_fails: Default::default(), in_review: Default::default(), steps: Default::default(), home,
     });
     Ok(app)
 }

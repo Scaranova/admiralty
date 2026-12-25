@@ -39,7 +39,8 @@ a web UI, and an optional desktop window.
 - `request_review`: before a ship reports a really risky change done (security, permissions, migration or loss of data,
   concurrency), or when the order asks for it, her branch goes
   through four read-only review passes (security, correctness, load, project rules), each in a fresh Claude Code
-  process, then a fifth pass tries to disprove every finding. A failed pass is reported as not covered, never as clean.
+  process, then a fifth pass tries to disprove every finding. A failed pass is reported as not covered, never as clean,
+  and those commits stay to be reviewed. A checkpoint's commits do too, until the escort has answered.
   Other changes are not reviewed this way: the ship tests them, and says in her report that no full review ran.
 - **Effort per order and per ship**: besides the model (effort light/standard/deep), an order or a message can carry
   `think` — how hard the assignee thinks (Claude Code's `--effort`: low, medium, high, xhigh, max). By default it
