@@ -153,6 +153,12 @@ def an_effort_ends_with_its_order(f):
     said = lambda text, **k: f.tell("Nagato", "send_message", {"to": "Mutsu", "text": text, **k})
     said("first")
     said("look", effort="light")
+    # A light message ends with its turn: seen on Opus, whose unchosen effort is its default.
+    f.tell("Nagato", "send_message", {"to": "Yamato", "text": "look", "effort": "light"})
+    f.order("@Yamato and you?")
+    f.idle()
+    args, lines = f.entries("Yamato", "args")[0], [t for t in f.got("Yamato") if t.startswith("/")]
+    assert args[args.index("--effort") + 1] == "low" and lines == ["/model opus", "/effort auto"], (args, lines)
     # Unchosen, a ship on Sonnet works at low as well: nothing to tell her.
     f.order("@Mutsu and you?")
     f.idle()
@@ -196,6 +202,30 @@ def an_unchosen_effort_follows_the_model(f):
     on("opus")
     on("sonnet")
     assert lines()[4:] == ["/model opus", "/effort high", "/model sonnet"], lines()
+
+
+def an_unchosen_effort_does_not_judge_at_low(f):
+    """A ship on Sonnet reviews at medium at least, with an order or without, and an order's effort is not lowered for it."""
+    lines = lambda: [t for t in f.got("Yahagi") if t.startswith("/effort")]
+    f.order("@Mutsu join")
+    f.order("@Yahagi join")
+    f.idle()
+    tree = f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-mutsu"
+
+    def review(name):
+        n = sum("STEP REVIEW of @Mutsu" in t for t in f.got("Yahagi"))
+        f.commit(name, tree)
+        f.tell("Mutsu", "checkpoint", {"summary": name})
+        assert sum("STEP REVIEW of @Mutsu" in t for t in f.got("Yahagi")) == n + 1
+
+    review("a")
+    assert lines() == ["/effort medium"], lines()
+    f.order("@Yahagi and you?")
+    f.idle()
+    assert lines()[1:] == ["/effort low"], lines()
+    f.tell("Nagato", "post_task", {"title": "look", "summary": "look", "assignee": "Yahagi", "effort": "standard"})
+    review("b")
+    assert lines()[2:] == ["/effort medium"], lines()
 
 
 def a_light_model_does_not_judge(f):
@@ -1698,7 +1728,7 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (nothing_else_grants, {**ON, "FAKE_VERDICTS": '["**GRANT {id}**", "GRANT {id} but be careful"]'}),
          (a_grant_with_a_note_leaves_the_daemon_answering, {}), (a_grant_with_a_note_leaves_the_daemon_answering, ON),
          (text_is_no_verdict_without_the_switch, {"FAKE_VERDICTS": '["GRANT {id}"]'}),
-         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_report_with_the_order_still_open_says_so, {}), (an_order_closed_by_its_ship_recalls_the_plan_step, {}), (an_order_is_under_way_until_it_is_done, {}), (an_open_order_is_told_when_nothing_goes_on, {}), (an_old_question_does_not_hide_an_open_order, {}), (nobody_is_told_to_close_an_order_in_review, {"FAKE_OFFICER_S": "2"}), (the_output_folder_needs_no_permission, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (an_unchosen_effort_follows_the_model, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
+         (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_report_with_the_order_still_open_says_so, {}), (an_order_closed_by_its_ship_recalls_the_plan_step, {}), (an_order_is_under_way_until_it_is_done, {}), (an_open_order_is_told_when_nothing_goes_on, {}), (an_old_question_does_not_hide_an_open_order, {}), (nobody_is_told_to_close_an_order_in_review, {"FAKE_OFFICER_S": "2"}), (the_output_folder_needs_no_permission, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (an_unchosen_effort_follows_the_model, {}), (an_unchosen_effort_does_not_judge_at_low, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 LADDER = {"ADMIRALTY_LADDER": "1"}
 FAULTS = {"FAKE_OFFICER_SAYS": "1. high start:1 broken"}

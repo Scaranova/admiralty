@@ -200,6 +200,8 @@ Before 1.2.1 the program showed none: these names stand for commits.
 - **After 1.2.1** (no version number yet):
   - the ship in command does a job herself when one ship is enough. She gives out only work that splits into independent parts,
     long jobs, jobs that need a full review, and work you want done while you go on talking to her;
+  - long work whose result can be checked goes to one ship on Sonnet, not to several and not to Opus;
+  - a ship on Sonnet for whom nobody chose an effort works at low; when she judges another's work, at medium;
   - in your own folder she leaves your uncommitted changes alone, and commits only when you ask;
   - full reviews only when you ask or the change is really risky: security, permissions, migration or loss of data, concurrency;
   - a ship's command that waits for input ends at once instead of after two minutes.

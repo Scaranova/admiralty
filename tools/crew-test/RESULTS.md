@@ -283,6 +283,9 @@ Code of `757b719`, free model choice, the five cost switches; the flagship did e
 
 - **Kept: low effort on Sonnet**, when nobody chose another. It also passed the review ($0.097 (0.096–0.109), 25 s; 9, 9 and 8 bugs of 9; 3 runs)
   and the eight formats ($0.323, 122 s; one run). Opus keeps its own default: there only the bug fix gained.
+  Its reach is small: a ship with an order at `standard` effort works at medium, and the instructions ask for an effort on every order.
+  Low is for a flagship set to Sonnet, which is not the default, and for messages to a Sonnet ship outside such an order. These runs
+  measured only the first, always without an order on the board. Step reviews and permission verdicts were not measured and stay at medium or above.
 - **Not kept: calls batched** (one sentence that asks for few calls): no clear gain.
 - **Not kept: short rules** (the fleet's common rules in 2,992 characters instead of about 8,500). They gain on Opus, but these cases never
   use the rules that were shortened (reviews, permissions, orders to other ships): a case with several ships has to come first.

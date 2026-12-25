@@ -100,12 +100,12 @@ order on the board, no brief and no plan. Give out only:\n\
 - independent parts that read different files and are minutes long each: one ship per part, all in one post_tasks. Give each her \
 files, those she leaves to the others, and where to write; what joins the parts goes to one of them, after the others, from their \
 results alone. To see whether it splits, look at size and layout, no study;\n\
-- a long job (well over ten minutes: an audit, a study, a long document or rewrite): as ONE order to ONE ship, for each reads \
-all anew; at effort standard when its result can be checked, and say how thorough it must be, for Sonnet writes thinner;\n\
+- a long job that does not split so (over ten minutes: an audit, a study, a long document or rewrite): as ONE order to ONE ship, for each reads \
+all anew; at effort standard when its result can be checked, say how thorough, for Sonnet writes thinner;\n\
 - a job that needs a full review, when you have no worktree of your own: it is made on a ship's branch;\n\
 - work the Admiral wants done while he goes on talking to you.\n\
 Then end your turn. Short orders, short reports. A battleship for large work, a destroyer for small; effort deep for what is hard in \
-itself, not for what is long; a carrier, twice the price of Opus, for one hard question, never for long reading or writing. A report that \
+itself, not just long; a carrier, twice the price of Opus, for one hard question, never for long reading or writing. A report that \
 gives what he asked for, with its checks and their results, ends the job: do not go through the files or the diff again. Send back only \
 what is wrong, missing or unchecked; what could not be checked, tell him.";
 const DIRECT_COMMAND: &str = "\nA small job in a repository you know you do yourself here; a larger one, or one that needs a full review, goes to an operation \
@@ -284,10 +284,11 @@ pub enum Source { Board, Message, Climb(i64) }
 /// The effort Claude Code picks itself when nobody chose one.
 const AUTO: &str = "auto";
 
-/// The effort her process is given for the chosen one. Unchosen, Sonnet works at low: 8 to 13 % cheaper than at its own
-/// default on the token benchmark, with the same checks passed. Any other model keeps its default.
-fn effort_of<'a>(model: &str, think: &'a str) -> &'a str {
-    if think == AUTO && model.contains("sonnet") { "low" } else { think }
+/// Her effort when nobody chose one. Sonnet works at low: 8 to 13 % cheaper than at medium, its default, on the token
+/// benchmark, with the same checks passed. What was not measured keeps medium: a verdict on another's work. Any other
+/// model keeps its default.
+fn unchosen(model: &str, judging: bool) -> &'static str {
+    if !model.contains("sonnet") { AUTO } else if judging { "medium" } else { "low" }
 }
 
 /// A line that Claude Code answers itself. `behind`: a message was sent after the /compact, and she has not answered it yet.
@@ -389,20 +390,20 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
     let (own_think, just_set) = {
         let mut set = app.set_efforts.lock().unwrap();
         if let Some(s) = set.get_mut(&key).filter(|_| asked.iter().any(|w| w.think.is_some())) { s.1 = false; }
-        set.get(&key).cloned().unwrap_or((AUTO.into(), false))
+        set.get(&key).cloned().map_or((None, false), |(t, just)| (Some(t), just))
     };
-    {
+    // A light message is over with its turn.
+    let kept = |given: &Option<String>, own: &str| given.clone().filter(|m| at_least(m.clone(), own) == *m);
+    let given_think = {
         let mut all = app.given.lock().unwrap();
         let (model, think) = all.entry(key).or_default();
         // An order not on the board has no end of its own.
         let off = |level: fn(&Wanted) -> Option<String>| asked.iter().filter(|w| w.with == Source::Message).filter_map(level).collect::<Vec<_>>();
         lasting(model, off(|w| w.model.clone()), asked.iter().any(|w| w.model.is_some() && !matches!(w.with, Source::Climb(_))), from);
         lasting(think, off(|w| w.think.clone()), asked.iter().any(|w| w.with == Source::Board || w.think.is_some()), from);
-        // A light message is over with its turn.
-        let kept = |given: &Option<String>, own: &str| given.clone().filter(|m| at_least(m.clone(), own) == *m);
         work.extend(kept(model, &own));
-        thinking.extend(kept(think, &own_think).map(Some));
-    }
+        think.clone()
+    };
     // Compacted in the turn at hand: its end still has to know.
     if !mid_turn { app.compacted.lock().unwrap().remove(&key); }
     let current_think = app.thinks.lock().unwrap().get(&key).cloned().unwrap_or(AUTO.into());
@@ -414,6 +415,9 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
         if judging { at_least(l, own) } else { l }
     };
     let target = level(asked.iter().filter_map(|w| w.model.clone()).collect(), work, &own);
+    // Known only now: what "unchosen" stands for depends on the model.
+    let own_think = own_think.unwrap_or_else(|| unchosen(&target, judging).into());
+    thinking.extend(kept(&given_think, &own_think).map(Some));
     let thinking = if just_set { vec![] } else { thinking.into_iter().map(|t| t.unwrap_or(own_think.clone())).collect() };
     let think = level(asked.iter().filter_map(|w| w.think.clone()).collect(), thinking, &own_think);
     let tx = match existing {
@@ -429,12 +433,10 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str) -> 
                 tx.send(switch(format!("/model {target}"))).await?;
                 app.set_model(key, &target);
             }
-            // A change of model can change what "unchosen" stands for.
-            let effort = effort_of(&target, &think);
-            if effort != effort_of(current.as_deref().unwrap_or(&target), &current_think) {
-                tx.send(switch(format!("/effort {effort}"))).await?;
+            if think != current_think {
+                tx.send(switch(format!("/effort {think}"))).await?;
+                app.set_think(key, &think);
             }
-            if think != current_think { app.set_think(key, &think); }
             tx
         }
         _ => {
@@ -510,9 +512,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     // Not --add-dir (nor an Edit rule) for the fleet's other worktrees: with either, Claude Code runs rm there without
     // asking (tried on 2.1.356). fleet::approve grants her edits in them instead.
     cmd.args(["--allowedTools", "mcp__admiralty__*"]);
-    let think = app.thinks.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or(AUTO.into());
-    let effort = effort_of(&ship.model, &think);
-    if effort != AUTO { cmd.args(["--effort", effort]); }
+    if let Some(t) = app.thinks.lock().unwrap().get(&(ship.id, op)).filter(|t| *t != AUTO) { cmd.args(["--effort", t]); }
     if let Some(sid) = &resume { cmd.args(["--resume", sid]); }
     else { app.told.lock().unwrap().insert((ship.id, op), crate::elsewhere::Told::nothing()); }
     // Inherited by everything she starts: shells that outlive her turn are found by it.
@@ -979,7 +979,7 @@ pub async fn one_shot(app: &App, op: Option<i64>, model: &str, dir: &str, extra_
 
 #[cfg(test)]
 mod tests {
-    use super::{at_least, authors, batch, breaks_in, effort_of, judges, lasting, next_level, open_orders, recipients, reply_target, with_context, Authors};
+    use super::{at_least, authors, batch, breaks_in, judges, lasting, next_level, open_orders, recipients, reply_target, unchosen, with_context, Authors};
 
     #[test]
     fn each_name_gets_the_report_once() {
@@ -1135,7 +1135,7 @@ mod tests {
         let s = |x: &str| Some(x.to_string());
         let v = |x: &[&str]| x.iter().map(|m| m.to_string()).collect::<Vec<_>>();
         let (ships, both, admiral) = (Authors::Ships, Authors::Both, Authors::Admiral);
-        assert_eq!([effort_of("sonnet", "auto"), effort_of("sonnet", "high"), effort_of("opus", "auto")], ["low", "high", "auto"]);
+        assert_eq!([unchosen("sonnet", false), unchosen("claude-sonnet-5-6", true), unchosen("opus", true)], ["low", "medium", "auto"]);
         assert_eq!(next_level(s("low"), v(&["high"]), ships, "auto"), "low");
         assert_eq!(next_level(None, v(&["low", "xhigh"]), ships, "auto"), "xhigh");
         assert_eq!(next_level(None, vec![], ships, "auto"), "auto"); // the light order is over
