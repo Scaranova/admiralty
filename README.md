@@ -232,12 +232,12 @@ Open faults, and what was tried and dropped: [docs/known-faults.md](docs/known-f
 
 ## Commands
 
-Type `/` in the chat. Direct commands are answered by the daemon and wake no ship:
+Type `/` in the chat. Direct commands are answered by the daemon and wake no ship (but `/status` in an operation also asks its flagship):
 
 | Command | What it does |
 |---|---|
 | `/help [command]` | the list, or the full text of one command |
-| `/status` | who is doing what, in every operation, and the plan usage |
+| `/status [all]` | in an operation: a recap of it at once, then its flagship says how it is going; `all`, or on a direct line: who is doing what, in every operation, and the plan usage |
 | `/orders` | the order board of this channel |
 | `/knowledge [query]` | what the ships learned about this channel's repository |
 | `/remember [--all] <fact>` | add a fact of your own for this channel's repository, `--all` for every one (yours alone) |
@@ -292,7 +292,7 @@ holds for the rest of the page's API (orders in your name, permission answers), 
 needs a login for the page. Where there is no `/proc` (macOS), nothing is refused at all.
 
 A ship can delete a fact you saved without `--all` when it belongs to her repository: for one that must stay, such as a
-canary, use `--all`. From another program of yours the two commands are refused when it was started by a ship or by the
+canary, use `--all`. From another program of yours these two commands, and `/status`, are refused when it was started by a ship or by the
 daemon (for example a browser a ship opened), or when it cannot be told apart (an SSH tunnel).
 
 ## The fleet

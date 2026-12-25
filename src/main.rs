@@ -101,6 +101,10 @@ pub struct App {
     pub context: std::sync::Mutex<HashMap<Key, (u64, u64)>>,
     /// The same for the rules of compaction.rs, and what each compaction under way was judged by.
     pub meters: std::sync::Mutex<HashMap<Key, compaction::Meter>>,
+    /// Of the turn she is in: her last message and the effort Claude Code logged for it.
+    pub ran: std::sync::Mutex<HashMap<Key, (String, Option<String>)>>,
+    /// Per model: the effort its turns run at when nobody chose one, as last logged.
+    pub defaults: std::sync::Mutex<HashMap<String, String>>,
     pub compacting: std::sync::Mutex<HashMap<Key, (&'static str, compaction::Reading)>>,
     /// Each ship's last compaction in the database, until her next call shows what it left.
     pub compaction_rows: std::sync::Mutex<HashMap<Key, i64>>,
@@ -383,6 +387,17 @@ async fn messages(State(app): S, Path(op): Path<i64>) -> R {
 
 async fn tasks(State(app): S, Path(op): Path<i64>) -> R {
     Ok(Json(json!(app.db.lock().await.tasks(op).map_err(err)?)))
+}
+
+/// Every ship's model and effort in an operation (0: none yet), whether or not they differ from her own.
+async fn levels(State(app): S, Path(op): Path<i64>) -> R {
+    let db = app.db.lock().await;
+    let mut v = vec![];
+    for s in db.ships().map_err(err)? {
+        let (model, think) = agent::levels(&app, &db, &s, op).map_err(err)?;
+        v.push(json!({"ship": s.id, "model": model, "think": think}));
+    }
+    Ok(Json(json!(v)))
 }
 
 #[derive(Deserialize)]
@@ -709,7 +724,7 @@ fn open_app(data: &str, home: String) -> anyhow::Result<Arc<App>> {
         paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), unread: Default::default(), lost: Default::default(), resuming: Default::default(), turn: Default::default(),
-        costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
+        costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), ran: Default::default(), defaults: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
         files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), climbed: Default::default(), review_fails: Default::default(), in_review: Default::default(), steps: Default::default(), home,
     });
     Ok(app)
@@ -746,6 +761,7 @@ async fn serve() -> anyhow::Result<()> {
         .route("/api/operations", post(new_operation))
         .route("/api/operations/{id}/messages", get(messages).post(say))
         .route("/api/operations/{id}/tasks", get(tasks))
+        .route("/api/operations/{id}/levels", get(levels))
         .route("/api/operations/{id}/tasks/{task}", post(fleet::admiral_task))
         .route("/api/operations/{id}/merge/{ship}", post(fleet::merge))
         .route("/api/permissions/{id}", post(fleet::decide))

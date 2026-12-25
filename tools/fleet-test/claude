@@ -93,6 +93,14 @@ for line in sys.stdin:
     for what, v in json.loads(last.split("DO: ", 1)[1]) if "DO: " in last else []:
         if what == "say":
             said = v
+        elif what == "effort":
+            # As Claude Code does: the effort of a turn stands in the session's log, not in the stream.
+            logs = os.path.join(os.environ["HOME"], ".claude", "projects", "fake")
+            os.makedirs(logs, exist_ok=True)
+            mid = f"msg-{ship}-{v}"
+            with open(os.path.join(logs, f"{sid}.jsonl"), "a") as f:
+                f.write(json.dumps({"type": "assistant", "effort": v, "message": {"id": mid}}) + "\n")
+            out(type="assistant", message={"id": mid, "model": "claude-opus-5-6", "content": []})
         elif what == "sleep":
             time.sleep(v)
         elif what == "later":
