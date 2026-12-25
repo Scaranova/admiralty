@@ -40,9 +40,9 @@ milestones without scrolling; pin real milestones only (a working stage, a key r
 asked for them), list_pins to see them. \
 Operations are stored in folders. The flagship and the battleships manage them for the Admiral: move_operation, \
 rename_operation, rename_folder (rename, merge or dissolve a folder), reopen_operation, close_operation, delete_operation \
-(only on his order). Before create_operation, call list_operations; unless the Admiral named the folder, ask_admiral which \
-folder (recommended: the one that fits best), options in this order: the existing folder that fits best, a new folder you name if none fits, \"No folder\"; \
-then pass his choice as folder. \
+(only on his order). Before create_operation, call list_operations and choose the folder yourself, without asking: \
+the one the Admiral named, else the best fit; one for running work fits every new operation, one for finished or \
+paused work none. A new one only if he asks or none fits. Name it in your report. \
 Give every order you post or send an effort, which picks the model it is worked on (the ship keeps her role): \
 light for lookups and mechanical edits, standard for code, tests, long checkable work, deep for hard design and bugs. \
 Add think (how hard she thinks, apart from the model) when speed or precision matters more than the effort says: \
@@ -1086,6 +1086,13 @@ mod tests {
         let scout = ships.iter().find(|s| s.role == "destroyer").unwrap();
         assert!(own_line.contains("open an operation with create_operation") && !told(scout, op("dm", scout.id)).contains("open an operation with create_operation"));
         assert!(!own_line.contains(super::DIRECT_COMMAND) && !own_line.contains(super::HERSELF) && !own_line.contains(super::IN_COMMAND));
+    }
+
+    #[test]
+    fn she_chooses_the_folder_of_a_new_operation_herself() {
+        let from = super::RULES.find("Before create_operation").unwrap();
+        let text = &super::RULES[from..from + super::RULES[from..].find("Give every order").unwrap()];
+        assert!(!text.contains("ask_admiral") && text.contains("without asking") && text.contains("Name it in your report"), "{text}");
     }
 
     #[test]

@@ -59,8 +59,8 @@ a web UI, and an optional desktop window.
   layer. The page then blends those layers live: blinks, gaze following the cursor, speech, smiles, worry, focus.
 - **Folders**: operations can be stored in folders that fold in the sidebar (click to unfold; drag an operation onto a
   folder, or use its folder button). The flagship and the battleships manage them: move, rename, merge or dissolve folders,
-  rename, reopen, close or delete operations. A ship asked to open an operation first offers the Admiral the folder
-  that fits best.
+  rename, reopen, close or delete operations. A ship who opens an operation chooses the folder herself and
+  names it in her report: the one you named, else the existing one that fits best. A folder for running work fits every new one.
 - **Messages during a turn**: what reaches a busy ship waits for the end of her turn, then comes as one message
   asking her to handle each in order (a 📥 line says so). Start an order with `!` to break into her turn instead.
 - **Aware of each other**: with your message, a ship who commands (a flagship, a battleship, the escort leader, the
@@ -212,6 +212,7 @@ Before 1.2.1 the program showed none: these names stand for commits.
   - every fleet tool counts only from the ship it names; opening an operation is for the ships that command, and on another
     directory you are asked;
   - an order for a ship that does not exist, or that waits for an order that does not exist, is refused;
+  - a ship who opens an operation chooses its folder herself instead of asking you, and makes no new one while one fits;
   - commits count as reviewed only once the escort has answered; `lan.sh` no longer claims that the firewall is on.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:

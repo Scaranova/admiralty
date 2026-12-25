@@ -1239,9 +1239,11 @@ def climbs(f):
 
 
 def join(f, *ships):
+    """They have joined; the worktree of the first."""
     for s in ships:
         f.order(f"@{s} join")
     f.idle()
+    return f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-{ships[0].lower()}"
 
 
 def where_orders_start(f):
@@ -1820,12 +1822,20 @@ def an_operation_opens_where_its_author_may_work(f):
         assert allow or "did not allow" in answer["error"], answer
 
 
-def join(f, *ships):
-    """They have joined; the worktree of the first."""
-    for x in ships:
-        f.order(f"@{x} join")
-    f.idle()
-    return f"{f.dir}/.local/share/admiralty/worktrees/repo/op{f.op}-{ships[0].lower()}"
+def an_operation_goes_into_a_folder_that_exists(f):
+    folder = lambda id: next(o["folder"] for o in f.api("snapshot")["operations"] if o["id"] == id)
+    opens = lambda name, **more: f.tell("Nagato", "create_operation", {"order": "x", "name": name, **more})
+    count = lambda: len(f.api("snapshot")["operations"])
+    # No folder in use: nothing to choose from.
+    assert folder(opens("a")["id"]) == ""
+    f.api(f"operations/{f.op}/folder", {"folder": "Under way"})
+    n = count()
+    for more in ({}, {"folder": ""}):
+        r = opens("b", **more)
+        assert "nothing was opened" in r.get("error", "") and '"Under way" (1 active)' in r["error"] and count() == n, r
+    assert folder(opens("c", folder="under way")["id"]) == "Under way"
+    assert folder(opens("d", folder="New")["id"]) == "New"
+    assert not f.sql("SELECT * FROM messages WHERE kind='question'")
 
 
 def steps(f):
@@ -1971,7 +1981,7 @@ TESTS += [(test, {}) for test in (the_admiral_writes_and_deletes_facts, ships_se
 # Order 85: what was found open in the audit of 25 December 2026.
 TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_again_keeps_her_tools, {"FAKE_DIE_ON": "DIE-HERE"}),
           (no_order_waits_for_one_that_is_not_there, {}), (no_order_is_for_a_ship_that_does_not_exist, {}),
-          (an_operation_opens_where_its_author_may_work, {}), (a_step_counts_once_the_escort_has_answered, {}),
+          (an_operation_opens_where_its_author_may_work, {}), (an_operation_goes_into_a_folder_that_exists, {}), (a_step_counts_once_the_escort_has_answered, {}),
           (a_step_is_answered_when_her_report_reaches_its_author, {}), (a_step_never_answered_is_reviewed_again, {"FAKE_DIE_ON": "+DIE-HERE"}), (a_review_with_a_pass_missing_moves_no_marker, {"FAKE_OFFICER_FAILS": "load"})]
 
 

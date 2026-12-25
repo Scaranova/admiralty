@@ -392,6 +392,15 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
         "checkpoint" => return crate::review::checkpoint(app, me, op, s(&b, "summary")).await,
         "request_review" => return crate::review::request_review(app, me, op, s(&b, "summary"), s(&b, "tests")).await,
         "create_operation" => {
+            let folders = folders(&app.db.lock().await.operations().map_err(err)?);
+            let asked = s(&b, "folder").trim();
+            // Which one fits is hers to judge, not to be guessed here.
+            if asked.is_empty() && !folders.is_empty() {
+                let list = folders.iter().map(|(f, active)| format!("\"{f}\" ({active} active)")).collect::<Vec<_>>().join(", ");
+                return Ok(Json(json!({"error": format!("nothing was opened: give `folder`. Do not ask the Admiral, choose the one that fits best; one for running work fits every new operation, one for finished or paused work none. The folders are {list}.")})));
+            }
+            // The one that exists, however she wrote it.
+            let folder = folders.into_iter().map(|f| f.0).find(|f| f.to_lowercase() == asked.to_lowercase()).unwrap_or_else(|| asked.to_string());
             let dir = match opens_on(&app, op, s(&b, "workdir")).await.map_err(err)? {
                 (None, asked) => return Ok(Json(json!({"error": format!("nothing was opened: there is no directory {asked}")}))),
                 (Some((dir, true)), _) => dir,
@@ -405,7 +414,6 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
             };
             let id = crate::open_operation(app.clone(), s(&b, "order"), Some(dir), None,
                 b["name"].as_str().map(String::from), b["flagship"].as_str().map(String::from), &me.name).await.map_err(err)?;
-            let folder = s(&b, "folder").trim().to_string();
             if !folder.is_empty() { app.db.lock().await.set_folder(id, &folder).map_err(err)?; app.emit(json!({"kind": "operations"})); }
             let name = app.db.lock().await.operation(id).map_err(err)?.map(|o| o.name).unwrap_or_default();
             app.post(op, "system", "text", &format!("🚩 {} opened #{name}{}.", me.name,
@@ -417,8 +425,7 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
                 let db = app.db.lock().await;
                 (db.operations().map_err(err)?, crate::elsewhere::run_lines(&db, op).map_err(err)?)
             };
-            let mut folders: Vec<String> = ops.iter().filter(|o| !o.folder.is_empty()).map(|o| o.folder.clone()).collect();
-            folders.sort_by_key(|f| f.to_lowercase()); folders.dedup();
+            let folders: Vec<String> = folders(&ops).into_iter().map(|f| f.0).collect();
             json!({"folders": folders, "operations": ops.into_iter()
                 .map(|o| {
                     let mut v = json!({"name": o.name, "kind": o.kind, "status": o.status, "folder": o.folder});
@@ -517,6 +524,13 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
         app.db.lock().await.go_given(op).map_err(err)?;
     }
     Ok(Json(r))
+}
+
+/// The folders in use, by name, with the number of active operations in each.
+fn folders(ops: &[crate::db::Operation]) -> Vec<(String, usize)> {
+    let mut names: Vec<&str> = ops.iter().map(|o| o.folder.as_str()).filter(|f| !f.is_empty()).collect();
+    names.sort_by_key(|f| f.to_lowercase()); names.dedup();
+    names.into_iter().map(|f| (f.to_string(), ops.iter().filter(|o| o.folder == f && o.status == "active").count())).collect()
 }
 
 /// The directory a new operation asked for in `op` gets, real path, and whether it belongs to `op` already (not what git or Claude
