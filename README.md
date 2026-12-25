@@ -34,10 +34,11 @@ a web UI, and an optional desktop window.
   the ship that receives the last one is reminded to wrap up; at 75 you are notified. Nothing is blocked.
 - Battleships and destroyers work in their own git worktree and branch; you merge them from the UI.
 - `checkpoint`: after each committed step, an escort reviews the new diff while the author goes on.
-- `request_review`: before a ship reports a large or risky change done, or when the order asks for it, her branch goes
+- `request_review`: before a ship reports a really risky change done (security, permissions, migration or loss of data,
+  concurrency), or when the order asks for it, her branch goes
   through four read-only review passes (security, correctness, load, project rules), each in a fresh Claude Code
   process, then a fifth pass tries to disprove every finding. A failed pass is reported as not covered, never as clean.
-  A small job is not reviewed this way: the ship tests it, and says in her report that no full review ran.
+  Other changes are not reviewed this way: the ship tests them, and says in her report that no full review ran.
 - **Effort per order and per ship**: besides the model (effort light/standard/deep), an order or a message can carry
   `think` — how hard the assignee thinks (Claude Code's `--effort`: low, medium, high, xhigh, max). By default it
   follows the effort (light→low, standard→medium, deep→high). A ship tunes her own with `set_effort`; the flagship and
@@ -196,8 +197,11 @@ Before 1.2.1 the program showed none: these names stand for commits.
     the job has separate parts; an output folder for each operation; a report that says when its order is still open;
   - `/remember` and `/forget` for the shared knowledge, and ships who can no longer delete another repository's facts;
   - the version shown.
-- **After 1.2.1** (no version number yet): the ship in command does a very small job herself (place known or found at once,
-  at most two files, a few minutes, no risk) and gives out all other work.
+- **After 1.2.1** (no version number yet):
+  - the ship in command does a job herself when one ship is enough. She gives out only work that splits into independent parts,
+    long jobs, jobs that need a full review, and work you want done while you go on talking to her;
+  - in your own folder she leaves your uncommitted changes alone, and commits only when you ask;
+  - full reviews only when you ask or the change is really risky: security, permissions, migration or loss of data, concurrency.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 

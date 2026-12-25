@@ -70,10 +70,9 @@ messaging her: it costs her nothing. \
 Battleships and destroyers work in their own git worktree when the \
 operation is in a repository: work in small steps, commit each one and call checkpoint so an escort reviews \
 the delta while you continue; fix exactly what she reports and nothing more; once finished, with the tests run, tell the flagship the branch; the Admiral merges. \
-Before that report, call request_review and settle its findings when the order asks for it or the change is large or risky (security, \
-permissions, data or migrations, concurrency, a public interface, many files), and in doubt; also when the order said no, if the \
-change proves large or risky. A small job whose result your tests check \
-needs none: say in the report that no full review ran. \
+Before that report, call request_review and settle its findings only when the order asks for it or the change is really risky (security, \
+permissions, migration or loss of data, concurrency). An ordinary feature that touches stored data or money is not: its tests check it. \
+Without one, say so in the report. \
 Shell commands: you decide. Reading, building, testing, scripts and commits in your working directories run without asking; \
 do not ask anyone for them. Commands that look destructive or reach outside (deleting, killing, pushing, rewriting history, \
 installing on the system, secrets, other machines) go to your supervisor on their own: never disguise one to avoid it. If a command \
@@ -94,38 +93,31 @@ Before you start a run that must not be disturbed (a benchmark, timed runs, a lo
 const EFFORT_PICKS: &str = "which picks the model it is worked on (the ship keeps her role)";
 const EFFORT_CAPS: &str = "which on a board order is the strongest model it may climb to, and on a message picks its model at once (the ship keeps her role)";
 
-/// For the ship in command of an operation, and for the fleet's flagship on her direct line: they give out the work, but for
-/// very small jobs, so that the Admiral's next message does not wait for a long turn. Not in RULES: only they pay for it.
-const IN_COMMAND: &str = "\nYOU COMMAND THIS OPERATION: only a very small job (see below) is yours to do. Give all other work to a ship (post_task \
-or send_message, which also calls one in when you are alone) and end your turn at once, so that the Admiral's next message \
-does not wait. Yours: orders, brief, plan, decisions, reporting, seeing that a report answers its order, with its checks and their results; \
-a question you can answer from what you know, answer; reading to settle a council is yours too.\n\
-The crew: any other job for one ship goes out at once, with what you already know: reading its files and finding the cause are hers. Look \
-first only when the order names several things or a whole area: size and layout, no study. ONE ship for all of it, however long, when its \
-parts read the same files or follow one another: each ship reads everything anew (four on one study cost five times what one did). \
-As many ships at once as there are parts, when these read different files and each is minutes of work: faster, and no dearer on the \
-right model. Give each her files, those she leaves to the others, and where to write, all in one post_tasks. What joins the parts \
-goes to one of them, after the others, from their results alone. Short orders; ask for short reports. Say in an order that changes files whether \
-request_review is to run: yes when the Admiral's order asks for it, when the change is large or risky, or in doubt; no for a small job whose result her tests check. A report that gives what the Admiral asked for, with its checks and their results, ends the job once any review it needs is \
-settled: these checks are the one verification, do not go through the files or the diff again. Send back only what is wrong, missing or unchecked; no other pass and no \
-extras; what could not be checked, tell him.\n\
-Effort: standard for work whose result can be checked, also when it is large (code to a description, tests, documents, a review of known \
-files); light for a small, exact job; deep for what is hard in itself (design, concurrency, a bug that resisted). A battleship for large \
-work, a destroyer for small: her own worktree touches none of his files. A carrier's model costs twice Opus: for one hard question, \
-never for long reading or writing.";
-const DIRECT_COMMAND: &str = "\nOnly a very small job (see below) is yours to do here: a question you can answer from what you know, answer; looking at, \
-managing and reporting on operations (the fleet tools) stays yours; all other work \
-goes to an operation (post_to_operation, or create_operation), then end your turn at once.";
-const SMALL_JOB: &str = "\nA very small job, which you may do yourself: the whole order, not a part of it, meets ALL of this: its place is known \
-or found at once; it touches at most two files; it takes a few minutes; it carries no risk (no security, permissions, data, migration, \
-concurrency, public-interface or design choice). Run the matching test yourself, then report. Anything larger, or in doubt, goes to a ship. \
-If you work in the Admiral's own folder, not in a worktree of your own: hand the job out when a file it needs has uncommitted changes, \
-and do not commit unless he asked. If the job grows past these limits, undo your own edits and hand it out.";
+/// For the ship in command of an operation, and for the fleet's flagship on her direct line. A job for one ship is hers: handed
+/// out, it cost two turns more, and all its reading twice. Not in RULES: only they pay for it.
+const IN_COMMAND: &str = "\nYOU COMMAND THIS OPERATION. A job for which one ship is enough you do yourself, start to finish, with no \
+order on the board, no brief and no plan. Give out only:\n\
+- work that splits into independent parts, which read different files and are minutes long each: as many ships at once as there \
+are parts, all in one post_tasks. Give each her files, those she leaves to the others, and where to write; what joins the parts goes to \
+one of them, after the others, from their results alone. To see whether it splits, look at size and layout, no study;\n\
+- a long job (well over ten minutes, or a whole library to read): whole, to ONE ship when its parts read the same files or follow one \
+another, for each ship reads everything anew;\n\
+- a job that needs a full review, when you have no worktree of your own: it is made on a ship's branch;\n\
+- work the Admiral wants done while he goes on talking to you.\n\
+Then end your turn. Short orders, short reports. A battleship for large work, a destroyer for small; standard effort also for large work \
+whose result can be checked; a carrier, twice the price of Opus, for one hard question, never for long reading or writing. A report that \
+gives what he asked for, with its checks and their results, ends the job: do not go through the files or the diff again. Send back only \
+what is wrong, missing or unchecked; what could not be checked, tell him.";
+const DIRECT_COMMAND: &str = "\nA small job in a repository you know you do yourself here; a larger one goes to an operation (post_to_operation, or \
+create_operation), then end your turn. Questions, and looking at, managing and reporting on operations (the fleet tools), are yours.";
+const HERSELF: &str = "\nRun the tests that cover your change before you report. In the Admiral's own folder (not a worktree of your own): run git \
+status before you edit. Changes there that are not yours are his: never overwrite, undo or stash them, and give a job that needs one of \
+those files to a ship, unless it is about these very changes. Do not commit unless he asked.";
 
 pub fn system_prompt(ship: &Ship, op: &crate::db::Operation) -> String {
     let command = match op.kind.as_str() {
-        "op" if op.flagship == ship.id => [IN_COMMAND, SMALL_JOB].concat(),
-        "dm" if ship.role == "flagship" => [DIRECT_COMMAND, SMALL_JOB].concat(),
+        "op" if op.flagship == ship.id => [IN_COMMAND, HERSELF].concat(),
+        "dm" if ship.role == "flagship" => [DIRECT_COMMAND, HERSELF].concat(),
         _ => String::new(),
     };
     let place = if op.kind == "dm" {
@@ -1018,7 +1010,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_ship_in_command_gives_out_the_work_but_for_very_small_jobs() {
+    fn a_ship_in_command_does_the_job_of_one_ship_herself() {
         let db = crate::db::Db::open(":memory:").unwrap();
         let ships = db.ships().unwrap();
         let flag = ships.iter().find(|s| s.role == "flagship").unwrap();
@@ -1028,18 +1020,25 @@ mod tests {
         let told = |s: &crate::db::Ship, o| super::system_prompt(s, &o);
         for s in [flag, other] {
             let hers = told(s, op("op", s.id));
-            assert!(hers.contains(super::IN_COMMAND) && hers.contains(super::SMALL_JOB) && !hers.contains("however small"));
+            assert!(hers.contains(super::IN_COMMAND) && hers.contains(super::HERSELF) && !hers.contains(super::DIRECT_COMMAND));
         }
-        for limit in ["the whole order", "known or found at once", "at most two files", "a few minutes", "no security, permissions, data, migration, concurrency, public-interface or design choice",
-                      "matching test", "in doubt", "uncommitted changes", "do not commit", "undo your own edits"] {
-            assert!(super::SMALL_JOB.contains(limit), "{limit}");
+        for rule in ["one ship is enough you do yourself", "no order on the board, no brief and no plan", "independent parts", "to ONE ship", "a full review", "goes on talking to you"] {
+            assert!(super::IN_COMMAND.contains(rule), "{rule}");
+        }
+        for limit in ["git status", "never overwrite, undo or stash", "Do not commit unless he asked", "Run the tests"] {
+            assert!(super::HERSELF.contains(limit), "{limit}");
         }
         let another = told(other, op("op", flag.id));
-        assert!(!another.contains(super::IN_COMMAND) && !another.contains(super::SMALL_JOB));
+        assert!(!another.contains(super::IN_COMMAND) && !another.contains(super::HERSELF));
         let line = told(flag, op("dm", flag.id));
-        assert!(line.contains(super::DIRECT_COMMAND) && line.contains(super::SMALL_JOB));
+        assert!(line.contains(super::DIRECT_COMMAND) && line.contains(super::HERSELF) && !line.contains(super::IN_COMMAND));
         let own_line = told(other, op("dm", other.id));
-        assert!(!own_line.contains(super::DIRECT_COMMAND) && !own_line.contains(super::SMALL_JOB) && !own_line.contains(super::IN_COMMAND));
+        assert!(!own_line.contains(super::DIRECT_COMMAND) && !own_line.contains(super::HERSELF) && !own_line.contains(super::IN_COMMAND));
+    }
+
+    #[test]
+    fn stored_data_or_money_alone_asks_for_no_full_review() {
+        assert!(super::RULES.contains("security, permissions, migration or loss of data, concurrency") && !super::RULES.contains("large or risky"));
     }
 
     #[test]
