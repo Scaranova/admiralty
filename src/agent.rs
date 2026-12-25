@@ -108,8 +108,8 @@ Then end your turn. Short orders, short reports. A battleship for large work, a 
 whose result can be checked; a carrier, twice the price of Opus, for one hard question, never for long reading or writing. A report that \
 gives what he asked for, with its checks and their results, ends the job: do not go through the files or the diff again. Send back only \
 what is wrong, missing or unchecked; what could not be checked, tell him.";
-const DIRECT_COMMAND: &str = "\nA small job in a repository you know you do yourself here; a larger one goes to an operation (post_to_operation, or \
-create_operation), then end your turn. Questions, and looking at, managing and reporting on operations (the fleet tools), are yours.";
+const DIRECT_COMMAND: &str = "\nA small job in a repository you know you do yourself here; a larger one, or one that needs a full review, goes to an operation \
+(post_to_operation, or create_operation), then end your turn. Questions, and looking at, managing and reporting on operations (the fleet tools), are yours.";
 const HERSELF: &str = "\nRun the tests that cover your change before you report. In the Admiral's own folder (not a worktree of your own): run git \
 status before you edit. Changes there that are not yours are his: never overwrite, undo or stash them, and give a job that needs one of \
 those files to a ship, unless it is about these very changes. Do not commit unless he asked.";
@@ -1039,6 +1039,7 @@ mod tests {
         for rule in ["one ship is enough you do yourself", "no order on the board, no brief and no plan", "independent parts", "to ONE ship", "a full review", "goes on talking to you"] {
             assert!(super::IN_COMMAND.contains(rule), "{rule}");
         }
+        assert!(super::DIRECT_COMMAND.contains("one that needs a full review")); // she has no commits of her own there to review
         for limit in ["git status", "never overwrite, undo or stash", "Do not commit unless he asked", "Run the tests"] {
             assert!(super::HERSELF.contains(limit), "{limit}");
         }
