@@ -29,8 +29,9 @@ a web UI, and an optional desktop window.
 **Fleet work**
 - Ships talk to each other through a fleet hub (an MCP server): messages, an order board with dependencies, file
   locks, operation brief, broadcasts, questions to the Admiral, creating and reading other operations.
-  Only the flagship, the battleships and the escort leader open an operation, on this one's directory or below it; for
-  any other directory you are asked each time.
+  Only the flagship, the battleships, the escort leader and a ship you gave an operation to open another one, on this
+  one's directory, below it, or in its fleet worktrees; for any other directory, and for a `.git` or `.claude`, you are
+  asked each time.
 - A ship ordered by another reports back automatically (one hop, no ping-pong).
 - Ships may write to each other as much as they need. Every 25 messages without a finished order or a committed step,
   the ship that receives the last one is reminded to wrap up; at 75 you are notified. Nothing is blocked.
@@ -207,7 +208,11 @@ Before 1.2.1 the program showed none: these names stand for commits.
   - a ship on Sonnet for whom nobody chose an effort works at low; when she judges another's work, at medium;
   - in your own folder she leaves your uncommitted changes alone, and commits only when you ask;
   - full reviews only when you ask or the change is really risky: security, permissions, migration or loss of data, concurrency;
-  - a ship's command that waits for input ends at once instead of after two minutes.
+  - a ship's command that waits for input ends at once instead of after two minutes;
+  - every fleet tool counts only from the ship it names; opening an operation is for the ships that command, and on another
+    directory you are asked;
+  - an order for a ship that does not exist, or that waits for an order that does not exist, is refused;
+  - commits count as reviewed only once the escort has answered; `lan.sh` no longer claims that the firewall is on.
 
 1.2.0 and 1.3.0 are the same code. Flexible effort is off by default; to run 1.3.0, turn it on at the start:
 

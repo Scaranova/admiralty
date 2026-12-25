@@ -119,7 +119,7 @@ Your four passes, then disprove. Reply with at most 5 findings, one line each, o
     app.progress(op);
     app.post(op, "system", "text", &format!("🔎 @{} reviews @{}'s step ({}): {summary}", reviewer.name, me.name, c.stat)).await;
     // The marker follows when she has answered.
-    app.steps.lock().unwrap().push(Step { author: me.id, op, reviewer: reviewer.id, head, commit: c.head, dir: c.dir, at: At::Sent });
+    app.steps.lock().unwrap().push(Step { author: me.id, name: me.name.clone(), op, reviewer: reviewer.id, head, commit: c.head, dir: c.dir, at: At::Sent });
     let key = (reviewer.id, op);
     if let Err(e) = crate::deliver(app.clone(), reviewer, op, &me.name, &order).await { forget_steps(&app, key); return Err(err(e)); }
     Ok(Json(json!({"ok": true, "note": "Her findings will arrive as a message. Continue meanwhile."})))
@@ -127,7 +127,7 @@ Your four passes, then disprove. Reply with at most 5 findings, one line each, o
 
 /// A step review asked of an escort and not settled yet. In memory only: lost, its commits are reviewed once more.
 pub struct Step {
-    author: i64, op: i64, reviewer: i64,
+    author: i64, name: String, op: i64, reviewer: i64,
     /// The first line of her order.
     head: String, commit: String, dir: String, at: At,
 }
@@ -145,13 +145,18 @@ pub fn steps_read(app: &App, reviewer: crate::Key, text: &str) {
     for s in app.steps.lock().unwrap().iter_mut().filter(|s| (s.reviewer, s.op) == reviewer && s.at == At::Sent && text.contains(&s.head)) { s.at = At::Read; }
 }
 
-/// Her turn is over, `well` when she has written an answer. The marker moves over the steps answered, but never past one
+/// Her turn is over; `reached`: the ships her words went to, None when it broke off or brought nothing. A step is answered
+/// when they went to its author: not with the review still running in a shell of hers, which starts a turn of its own when it
+/// ends, nor when the Admiral broke in and was answered instead. The marker moves over the steps answered, but never past one
 /// that was not: that one, and what came after it, is in the next step again.
-pub async fn steps_answered(app: &App, reviewer: crate::Key, well: bool) {
+pub async fn steps_answered(app: &App, reviewer: crate::Key, reached: Option<&[&str]>) {
     let settled: Vec<Step> = {
         let mut all = app.steps.lock().unwrap();
         let read = |s: &Step| (s.reviewer, s.op) == reviewer && s.at == At::Read;
-        if !well { drop_steps(&mut all, read); return; }
+        let Some(reached) = reached else { drop_steps(&mut all, read); return };
+        // Only a report was read in this turn, or she waits for a shell: they are still hers to answer.
+        if reached.is_empty() || app.shells.lock().unwrap().get(&reviewer).is_some_and(|s| !s.0.is_empty()) { return; }
+        drop_steps(&mut all, |s| read(s) && !reached.contains(&s.name.as_str()));
         for s in all.iter_mut().filter(|s| read(s)) { s.at = At::Answered; }
         let mut open: Vec<crate::Key> = vec![];
         let (settled, left) = std::mem::take(&mut *all).into_iter().partition(|s| {

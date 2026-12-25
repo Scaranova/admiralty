@@ -64,7 +64,7 @@ Chain dependent orders with post_task after=[ids] instead of waiting and re-send
 Every turn re-reads your whole context, so spend few: dispatch a whole plan in ONE post_tasks call, then END \
 your turn. Never poll (no list_tasks / fleet_status / read loops while waiting): reports and finished orders \
 reach you automatically and wake you. Verify once, at the end. \
-Command tools (reassign_task, broadcast, set_brief, recall_ship, close/delete_operation) belong to the flagship, \
+Command tools (create_operation, reassign_task, broadcast, set_brief, recall_ship, close/delete_operation) belong to the flagship, \
 the battleships and the escort leader (for her cruisers and destroyers). To check on a ship, read fleet_status (state, current action, last message) rather than \
 messaging her: it costs her nothing. \
 Battleships and destroyers work in their own git worktree when the \
@@ -124,8 +124,9 @@ pub fn system_prompt(ship: &Ship, op: &crate::db::Operation, fleet: &[Ship]) -> 
     };
     let place = if op.kind == "dm" {
         "You are on a DIRECT LINE with the Admiral: a private one-to-one channel. No other ship can join it or \
-be messaged from it. To involve other ships, open an operation with create_operation (it takes the context you \
-give it) and point the Admiral to it.".to_string()
+be messaged from it. To involve other ships, ".to_string() + if crate::elsewhere::ranks(ship) {
+            "open an operation with create_operation (it takes the context you give it) and point the Admiral to it."
+        } else { "tell the Admiral: the flagship or a battleship opens an operation for it." }
     } else { format!("Current operation: #{}.", op.name) };
     let review = if ship.role.starts_with("escort") { crate::review::escort_rules() } else { String::new() };
     let (rules, ladder) = if crate::switches::on(crate::switches::LADDER) { (RULES.replacen(EFFORT_PICKS, EFFORT_CAPS, 1), crate::ladder::RULE) }
@@ -572,7 +573,7 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
             let ids: Vec<i64> = unread.iter().flatten().map(|w| w.0).collect();
             // Its line would stay in her orders until a turn's result, and count as delivered. Her other orders stay.
             if let Some(v) = reader_app.orders.lock().unwrap().get_mut(&(ship.id, op)) { v.retain(|l| !crate::decisions::woken(l).is_some_and(|id| ids.contains(&id))); }
-            crate::review::steps_answered(&reader_app, (ship.id, op), false).await;
+            crate::review::steps_answered(&reader_app, (ship.id, op), None).await;
             for id in ids { reader_app.lost.lock().unwrap().entry(id).or_insert(true); }
             flush(reader_app.clone(), ship.clone(), op).await;
         }
@@ -673,7 +674,10 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             // What was sent before this end may have been answered in this turn (the Admiral breaking in).
             behind_compactions(app, (ship.id, op), false);
             let judged = app.to_judge.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
-            crate::review::steps_answered(app, (ship.id, op), v["is_error"] != true && !text.is_empty()).await;
+            // Whom her words reached: those she reports to, and those she wrote to.
+            let reached: Vec<&str> = froms.split(',').filter(|f| !f.is_empty() && !text.is_empty()).chain(sent.iter().map(String::as_str)).collect();
+            let answered = v["is_error"] != true && (quiet || !reached.is_empty());
+            crate::review::steps_answered(app, (ship.id, op), answered.then_some(&reached[..])).await;
             app.turn_tokens(ship.id, op, crate::tokens::count(&v["usage"]));
             let asked = app.asked.lock().unwrap().contains(&(ship.id, op));
             let (state, detail) = after_turn(asked, v);
@@ -794,6 +798,9 @@ fn own_answer(app: &App, key: (i64, i64)) -> Option<Own> {
 }
 
 /// One human line for a tool call.
+/// How much of an operation's first order he sees when he is asked to allow it.
+const ORDER_SHOWN: usize = 400;
+
 pub fn activity(tool: &str, i: &Value) -> String {
     let s = |k: &str| i[k].as_str().unwrap_or("").to_string();
     let short = |p: String| p.rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/");
@@ -802,7 +809,11 @@ pub fn activity(tool: &str, i: &Value) -> String {
         "Edit" | "MultiEdit" => format!("🔧 edits {}", short(s("file_path"))),
         "Write" => format!("📝 writes {}", short(s("file_path"))),
         // As the Admiral is asked for it (fleet.rs).
-        "create_operation" => format!("🚩 opens an operation on {}", s("workdir")),
+        "create_operation" => {
+            let (order, who) = (s("order"), s("flagship"));
+            let cut = if order.chars().count() > ORDER_SHOWN { "…" } else { "" };
+            format!("🚩 opens an operation on {}, flagship {}: {}{cut}", s("workdir"), if who.is_empty() { "the fleet's" } else { &who }, order.chars().take(ORDER_SHOWN).collect::<String>())
+        }
         "Bash" => { let c = s("command"); format!("▶ {}", if c.len() > 80 { format!("{}…", &c[..c.floor_char_boundary(80)]) } else { c }) }
         "Grep" => format!("🔍 searches \"{}\"", s("pattern")),
         "Glob" => format!("🔍 lists {}", s("pattern")),
@@ -1072,6 +1083,8 @@ mod tests {
         let line = told(flag, op("dm", flag.id));
         assert!(line.contains("Yukikaze (destroyer)") && line.contains(super::DIRECT_COMMAND) && line.contains(super::HERSELF) && !line.contains(super::IN_COMMAND));
         let own_line = told(other, op("dm", other.id));
+        let scout = ships.iter().find(|s| s.role == "destroyer").unwrap();
+        assert!(own_line.contains("open an operation with create_operation") && !told(scout, op("dm", scout.id)).contains("open an operation with create_operation"));
         assert!(!own_line.contains(super::DIRECT_COMMAND) && !own_line.contains(super::HERSELF) && !own_line.contains(super::IN_COMMAND));
     }
 

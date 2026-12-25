@@ -35,10 +35,15 @@ fn want(app: &App, to: &crate::db::Ship, op: i64, from: &str, order: &Value, boa
 /// name an earlier one of the same call by the number that one gets (`first`: the number of the first).
 fn astray(orders: &[Value], board: &[Value], first: i64) -> Option<String> {
     orders.iter().enumerate().find_map(|(n, b)| {
-        let given = match &b["after"] { Value::Null => return None, Value::Array(v) => v.clone(), v => vec![v.clone()] };
+        let nth = if orders.len() == 1 { String::new() } else { format!(" of order {} of this call", n + 1) };
+        // What is no list would not be stored: the order would go out at once.
+        let given = match &b["after"] {
+            Value::Null => return None,
+            Value::Array(v) => v,
+            v => return Some(format!("nothing was posted: `after`{nth} is {v}, not a list of order numbers such as [2]")),
+        };
         let known = |v: &Value| v.as_i64().is_some_and(|id| (first..first + n as i64).contains(&id) || board.iter().any(|t| t["id"] == id));
         let stray = given.iter().find(|v| !known(v))?;
-        let nth = if orders.len() == 1 { String::new() } else { format!(" of order {} of this call", n + 1) };
         let here = if n == 0 { String::new() } else { format!(" The orders of this call would now get the numbers {first} to {}, in this order, and one may wait for those before it.", first + orders.len() as i64 - 1) };
         Some(format!("nothing was posted: `after`{nth} names {stray}, which is no order of this operation's board (list_tasks shows them).{here}"))
     })
@@ -193,8 +198,9 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
     // operation) and the battleships. Escorts, destroyers and carriers report to them.
     const COMMAND: &[&str] = &["reassign_task", "broadcast", "set_brief", "recall_ship", "close_operation", "delete_operation",
         "move_operation", "rename_operation", "rename_folder", "reopen_operation", "create_operation"];
-    if COMMAND.contains(&tool.as_str()) && !matches!(me.role.as_str(), "flagship" | "battleship" | "escort-lead")
-        && !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == ship) {
+    if COMMAND.contains(&tool.as_str()) && !crate::elsewhere::ranks(&me)
+        // On her own direct line every ship is the flagship: that alone opens no operation.
+        && !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == ship && (o.kind != "dm" || tool != "create_operation")) {
         return Ok(Json(json!({"error": "a command tool: ask your flagship or a battleship to do it"})));
     }
     // A plan awaits the Admiral's answer: until he speaks, nobody is engaged.
@@ -205,7 +211,7 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
     let r = match tool.as_str() {
         "send_message" | "post_task" if is_direct_line(&app, op).await
             && (tool == "send_message" || !s(&b, "assignee").is_empty() && !s(&b, "assignee").eq_ignore_ascii_case(&me.name)) => {
-            json!({"error": "this is a direct line with the Admiral: no other ship can join it. Use create_operation to involve other ships."})
+            json!({"error": "this is a direct line with the Admiral: no other ship can join it. Other ships are involved by an operation: create_operation, for those who command; else tell the Admiral."})
         }
         "send_message" => {
             let to = ship_by_name(&app, s(&b, "to")).await.ok_or_else(|| err("no such ship in the fleet"))?;
@@ -391,7 +397,7 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
                 (Some((dir, true)), _) => dir,
                 // Its files would be the new operation's own, worked on without asking: that is the Admiral's to allow.
                 (Some((dir, false)), _) => {
-                    let request = json!({"tool_name": "create_operation", "input": {"workdir": dir, "name": b["name"], "order": b["order"]}});
+                    let request = json!({"tool_name": "create_operation", "input": {"workdir": dir, "name": b["name"], "flagship": b["flagship"], "order": b["order"]}});
                     let Json(answer) = put_to(app.clone(), me.clone(), op, request, Some("it opens an operation on a directory outside this one's".into()), None).await?;
                     if answer["allow"] != true { return Ok(Json(json!({"error": format!("nothing was opened, the Admiral did not allow an operation on {dir}. {}", s(&answer, "message"))}))); }
                     dir
@@ -513,8 +519,8 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
     Ok(Json(r))
 }
 
-/// The directory a new operation asked for in `op` gets, real path, and whether it belongs to `op` already; None: it does not
-/// exist. Without one, `op`'s own.
+/// The directory a new operation asked for in `op` gets, real path, and whether it belongs to `op` already (not what git or Claude
+/// Code obeys in it: as a root of its own it would no longer be asked for); None: it does not exist. Without one, `op`'s own.
 async fn opens_on(app: &App, op: i64, asked: &str) -> anyhow::Result<(Option<(String, bool)>, String)> {
     let here = app.db.lock().await.operation(op)?.ok_or_else(|| anyhow::anyhow!("no operation"))?.workdir;
     let asked = asked.trim();
@@ -526,7 +532,7 @@ async fn opens_on(app: &App, op: i64, asked: &str) -> anyhow::Result<(Option<(St
     };
     let Some(real) = std::path::Path::new(&full).canonicalize().ok().filter(|p| p.is_dir()) else { return Ok((None, full)) };
     let own = [Some(here.clone()), worktrees_dir(&here).await].into_iter().flatten()
-        .any(|d| std::path::Path::new(&d).canonicalize().is_ok_and(|d| real.starts_with(d)));
+        .any(|d| std::path::Path::new(&d).canonicalize().is_ok_and(|d| crate::risk::plainly_in(&d, &real)));
     Ok((Some((real.to_string_lossy().into_owned(), own)), full))
 }
 

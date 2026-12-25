@@ -220,6 +220,11 @@ pub fn glob_risk(glob: &str) -> Option<String> {
 /// Run or obeyed by git and Claude Code, wherever it stands.
 const OBEYED: &[&str] = &[".git", ".claude", ".mcp.json"];
 
+/// Whether `real` lies in `dir` (both real paths), and nothing obeyed stands on the way down to it.
+pub fn plainly_in(dir: &std::path::Path, real: &std::path::Path) -> bool {
+    real.strip_prefix(dir).is_ok_and(|rest| !rest.components().any(|c| OBEYED.iter().any(|o| c.as_os_str().eq_ignore_ascii_case(o))))
+}
+
 /// The same question for a file tool: why touching `path` needs an approval, as a shell command that does it would.
 /// Links are followed.
 pub fn file_risk(path: &str, edits: bool, dirs: &[String], cwd: &str) -> Option<String> {
@@ -238,7 +243,7 @@ pub fn file_risk(path: &str, edits: bool, dirs: &[String], cwd: &str) -> Option<
     if !edits { return None; }
     if let Some(p) = SETTINGS.iter().find(|p| names.iter().any(|n| if p.starts_with('/') { n.starts_with(*p) } else { mentions(&n.to_lowercase(), p) })) { return Some(format!("may change {p}")); }
     let inside = reals.iter().all(|real| dirs.iter().map(String::as_str).chain(["/tmp"]).filter_map(|d| std::path::Path::new(d).canonicalize().ok())
-        .any(|d| real.strip_prefix(d).is_ok_and(|rest| !rest.components().any(|c| OBEYED.iter().any(|o| c.as_os_str().eq_ignore_ascii_case(o))))));
+        .any(|d| plainly_in(&d, real)));
     (!inside).then(|| format!("writes to {}", path.display()))
 }
 

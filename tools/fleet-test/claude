@@ -53,6 +53,7 @@ context = 0
 
 def shell_ends():
     """As Claude Code does when a shell in the background ends: a turn that no message began."""
+    out(type="system", subtype="background_tasks_changed", tasks=[])
     out(type="system", subtype="init", session_id=sid)
     out(type="assistant", message={"model": "fake", "content": [{"type": "text", "text": "the shell has ended"}]})
     result(1, "the shell has ended")
@@ -95,6 +96,7 @@ for line in sys.stdin:
         elif what == "sleep":
             time.sleep(v)
         elif what == "later":
+            out(type="system", subtype="background_tasks_changed", tasks=[{"description": "tests", "task_type": "local_bash"}])
             threading.Timer(v, shell_ends).start()
         elif what == "shell":
             r = subprocess.run(v, capture_output=True, text=True, timeout=20)
