@@ -1774,6 +1774,38 @@ def no_order_is_for_a_ship_that_does_not_exist(f):
     assert f.got("Mutsu") and f.got("Yahagi")
 
 
+def an_operation_opens_where_its_author_may_work(f):
+    ops = lambda: {o["name"]: o["workdir"] for o in f.api("snapshot")["operations"] if o["kind"] == "op"}
+    asked = lambda: [json.loads(b) for b, in f.sql("SELECT body FROM messages WHERE kind='permission'")]
+    real, far = os.path.realpath(f.repo), os.path.realpath(f.dir) + "/far"
+    os.makedirs(far)
+    os.makedirs(f"{f.repo}/part")
+    os.symlink(far, f"{f.repo}/way-out")
+    first = len(ops())
+    # Not hers to open at all.
+    for who in ("Yukikaze", "Yahagi", "Akagi"):
+        assert "command tool" in f.tell(who, "create_operation", {"order": "x", "name": "hers"}).get("error", ""), who
+    # Here, or below: at once, for those who command.
+    for who, name, dir, there in (("Nagato", "a", None, f.repo), ("Mutsu", "b", "part", f"{real}/part"), ("Atago", "c", f.repo, real)):
+        assert f.tell(who, "create_operation", {"order": "x", "name": name, **({"workdir": dir} if dir else {})}).get("id"), who
+        assert ops()[name] == there, ops()
+    assert "no directory" in f.tell("Nagato", "create_operation", {"order": "x", "name": "d", "workdir": f"{f.dir}/nowhere"}).get("error", "")
+    assert not asked() and len(ops()) == first + 3
+    # Anywhere else the Admiral is asked, each time, and nobody answers for him.
+    for who, dir, allow in (("Mutsu", far, False), ("Nagato", f"{f.repo}/way-out", False), ("Nagato", f"{f.repo}/..", False), ("Mutsu", far, True), ("Nagato", far, True)):
+        n, before = len(f.entries(who, "answer")), len(ops())
+        f.order(f"@{who} go", ["create_operation", {"order": "x", "name": f"far-{n}", "workdir": dir}])
+        id = pending(f)
+        assert asked()[-1]["to"] == "Admiral" and (dir == f"{f.repo}/.." or far in asked()[-1]["summary"]), asked()[-1]
+        assert len(ops()) == before
+        f.api(f"permissions/{id}", {"allow": allow, "always": allow})
+        f.until(lambda: len(f.entries(who, "answer")) > n)
+        f.idle()
+        answer = f.entries(who, "answer")[-1]
+        assert bool(answer.get("id")) == allow and len(ops()) == before + allow, answer
+        assert allow or "did not allow" in answer["error"], answer
+
+
 ALL = {f"ADMIRALTY_{k}": "1" for k in ("NAMED_NO_START", "SHORT_TOOLS", "ONE_CALL_VERDICT", "COMPACT_ON_ORDER_END", "COMPACT_BY_DEBT", "COMPACT_AT_EXPIRY",
                                        "CACHE_5M", "CACHE_BY_ROLE", "SMALL_OUTPUT")}
 
@@ -1826,7 +1858,8 @@ TESTS += [(test, {}) for test in (the_admiral_writes_and_deletes_facts, ships_se
                                   what_the_daemon_starts_cannot_use_the_admirals_commands, a_ships_script_cannot_write_in_another_ships_name)]
 # Order 85: what was found open in the audit of 25 December 2026.
 TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_again_keeps_her_tools, {"FAKE_DIE_ON": "DIE-HERE"}),
-          (no_order_waits_for_one_that_is_not_there, {}), (no_order_is_for_a_ship_that_does_not_exist, {})]
+          (no_order_waits_for_one_that_is_not_there, {}), (no_order_is_for_a_ship_that_does_not_exist, {}),
+          (an_operation_opens_where_its_author_may_work, {})]
 
 
 def run(test, env):

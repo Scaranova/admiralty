@@ -797,6 +797,8 @@ pub fn activity(tool: &str, i: &Value) -> String {
         "Read" => format!("📖 reads {}", short(s("file_path"))),
         "Edit" | "MultiEdit" => format!("🔧 edits {}", short(s("file_path"))),
         "Write" => format!("📝 writes {}", short(s("file_path"))),
+        // As the Admiral is asked for it (fleet.rs).
+        "create_operation" => format!("🚩 opens an operation on {}", s("workdir")),
         "Bash" => { let c = s("command"); format!("▶ {}", if c.len() > 80 { format!("{}…", &c[..c.floor_char_boundary(80)]) } else { c }) }
         "Grep" => format!("🔍 searches \"{}\"", s("pattern")),
         "Glob" => format!("🔍 lists {}", s("pattern")),

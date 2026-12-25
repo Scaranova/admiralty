@@ -106,7 +106,7 @@ fn tools_for(flagship: bool, ladder: bool) -> Value {
          "inputSchema": s(json!({"summary": {"type": "string"}}), &["summary"])},
         {"name": "create_operation", "description": format!("Open a new operation (channel) and give its first order. The flagship defaults to Nagato; {order_calls}. Give all the context the new operation needs. Returns its name."),
          "inputSchema": s(json!({"order": {"type": "string"}, "name": {"type": "string", "description": "kebab-case, optional"},
-                                 "flagship": {"type": "string"}, "workdir": {"type": "string"},
+                                 "flagship": {"type": "string"}, "workdir": {"type": "string", "description": "omit it for this operation's own directory; the Admiral is asked to allow one outside it"},
                                  "folder": {"type": "string", "description": "the folder to store it in (an existing one from list_operations, or a new one); the Admiral's choice"}}), &["order"])},
         {"name": "list_operations", "description": "All operations and direct lines, with their status and folder, and the folders in use.", "inputSchema": s(json!({}), &[])},
         {"name": "move_operation", "description": "Store an operation (by name) in a folder; a new folder name creates it, \"\" takes it out of any folder.",

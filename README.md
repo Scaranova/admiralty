@@ -29,6 +29,8 @@ a web UI, and an optional desktop window.
 **Fleet work**
 - Ships talk to each other through a fleet hub (an MCP server): messages, an order board with dependencies, file
   locks, operation brief, broadcasts, questions to the Admiral, creating and reading other operations.
+  Only the flagship, the battleships and the escort leader open an operation, on this one's directory or below it; for
+  any other directory you are asked each time.
 - A ship ordered by another reports back automatically (one hop, no ping-pong).
 - Ships may write to each other as much as they need. Every 25 messages without a finished order or a committed step,
   the ship that receives the last one is reminded to wrap up; at 75 you are notified. Nothing is blocked.

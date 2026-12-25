@@ -192,7 +192,7 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
     // Command tools belong to the ranks that command: the flagship (of the fleet or of this
     // operation) and the battleships. Escorts, destroyers and carriers report to them.
     const COMMAND: &[&str] = &["reassign_task", "broadcast", "set_brief", "recall_ship", "close_operation", "delete_operation",
-        "move_operation", "rename_operation", "rename_folder", "reopen_operation"];
+        "move_operation", "rename_operation", "rename_folder", "reopen_operation", "create_operation"];
     if COMMAND.contains(&tool.as_str()) && !matches!(me.role.as_str(), "flagship" | "battleship" | "escort-lead")
         && !app.db.lock().await.operation(op).ok().flatten().is_some_and(|o| o.flagship == ship) {
         return Ok(Json(json!({"error": "a command tool: ask your flagship or a battleship to do it"})));
@@ -386,7 +386,18 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
         "checkpoint" => return crate::review::checkpoint(app, me, op, s(&b, "summary")).await,
         "request_review" => return crate::review::request_review(app, me, op, s(&b, "summary"), s(&b, "tests")).await,
         "create_operation" => {
-            let id = crate::open_operation(app.clone(), s(&b, "order"), b["workdir"].as_str().map(String::from), None,
+            let dir = match opens_on(&app, op, s(&b, "workdir")).await.map_err(err)? {
+                (None, asked) => return Ok(Json(json!({"error": format!("nothing was opened: there is no directory {asked}")}))),
+                (Some((dir, true)), _) => dir,
+                // Its files would be the new operation's own, worked on without asking: that is the Admiral's to allow.
+                (Some((dir, false)), _) => {
+                    let request = json!({"tool_name": "create_operation", "input": {"workdir": dir, "name": b["name"], "order": b["order"]}});
+                    let Json(answer) = put_to(app.clone(), me.clone(), op, request, Some("it opens an operation on a directory outside this one's".into()), None).await?;
+                    if answer["allow"] != true { return Ok(Json(json!({"error": format!("nothing was opened, the Admiral did not allow an operation on {dir}. {}", s(&answer, "message"))}))); }
+                    dir
+                }
+            };
+            let id = crate::open_operation(app.clone(), s(&b, "order"), Some(dir), None,
                 b["name"].as_str().map(String::from), b["flagship"].as_str().map(String::from), &me.name).await.map_err(err)?;
             let folder = s(&b, "folder").trim().to_string();
             if !folder.is_empty() { app.db.lock().await.set_folder(id, &folder).map_err(err)?; app.emit(json!({"kind": "operations"})); }
@@ -500,6 +511,23 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
         app.db.lock().await.go_given(op).map_err(err)?;
     }
     Ok(Json(r))
+}
+
+/// The directory a new operation asked for in `op` gets, real path, and whether it belongs to `op` already; None: it does not
+/// exist. Without one, `op`'s own.
+async fn opens_on(app: &App, op: i64, asked: &str) -> anyhow::Result<(Option<(String, bool)>, String)> {
+    let here = app.db.lock().await.operation(op)?.ok_or_else(|| anyhow::anyhow!("no operation"))?.workdir;
+    let asked = asked.trim();
+    if asked.is_empty() { return Ok((Some((here.clone(), true)), here)); }
+    let full = match asked.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", std::env::var("HOME").unwrap_or_default()),
+        // The daemon's own directory means nothing to her.
+        _ => std::path::Path::new(&here).join(asked).to_string_lossy().into_owned(),
+    };
+    let Some(real) = std::path::Path::new(&full).canonicalize().ok().filter(|p| p.is_dir()) else { return Ok((None, full)) };
+    let own = [Some(here.clone()), worktrees_dir(&here).await].into_iter().flatten()
+        .any(|d| std::path::Path::new(&d).canonicalize().is_ok_and(|d| real.starts_with(d)));
+    Ok((Some((real.to_string_lossy().into_owned(), own)), full))
 }
 
 /// Pin a message and say so in the channel.
@@ -706,8 +734,13 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     let standing = tool == "Bash" || me.role == "flagship" || app.db.lock().await.approved(op, me.id, tool).unwrap_or(false);
     let hers = || async { [worktrees_dir(&o.workdir).await, output_folder(&app, op)].into_iter().flatten().any(|d| file_in(&me.permission_mode, tool, &b["input"], &d)) };
     if why.is_none() && (standing || hers().await) { return Ok(Json(json!({"allow": true}))); }
-    let why = why.map(|w| format!("Why it is asked: {w}\n")).unwrap_or_default();
     let sup = if o.kind == "dm" || me.role == "flagship" { None } else { supervisor(&app, &me, &o).await };
+    put_to(app, me, op, b, why, sup).await
+}
+
+/// Puts a request to `sup`, or to the Admiral, and waits for the answer. `why`: what the risk rule has against it.
+async fn put_to(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value, why: Option<String>, sup: Option<crate::db::Ship>) -> R {
+    let why = why.map(|w| format!("Why it is asked: {w}\n")).unwrap_or_default();
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, mut rx) = oneshot::channel();
     let summary = agent::activity(s(&b, "tool_name"), &b["input"]);
