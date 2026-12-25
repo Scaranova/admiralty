@@ -7,7 +7,7 @@
   total cost. Three runs per order and version.
 - **Finished work** (`tools/token-benchmark`): whole jobs with real ships and checks. One run per case and version.
 
-In short, on the present version (`757b719`, 25 December 2026): the flagship does a one-ship job herself. With her on Opus,
+In short, on `757b719` (25 December 2026): the flagship does a one-ship job herself. With her on Opus,
 the bug fix and the feature cost what they cost on 1.2.0, and the 12-turn conversation has a median **4 % dearer and 18 % slower**,
 but **that difference is not established**: it rests on two runs made on a shared machine, and the one run made alone was cheaper
 than 1.2.0 ($0.802 against $0.872) and no slower (164 s against 166 s). With her on Sonnet the same cases cost about half as much, the
@@ -38,7 +38,7 @@ One large order, a full audit, took 1.0.0 16 min 43 s and about $8, with the fla
 
 ## The rule
 
-In the instructions of the ship in command (`IN_COMMAND` in `src/agent.rs`). It changed five times on 24 December 2026, and once more on the 25th (`ecdbe05`, `757b719`).
+In the instructions of the ship in command (`IN_COMMAND` in `src/agent.rs`). It changed five times on 24 December 2026, and twice on the 25th.
 
 **First version (`885c322`)**, measured in the table below: look at the size of the job, then give all of it to one ship;
 another only for a part that shares hardly any reading and saves time worth her price; no carrier for long reading or
@@ -67,12 +67,16 @@ ships' five-minute cache, which is cheaper to write.
 
 **Fifth version (`5994b5e`, `6e27566`)**: the ship in command may do a very small job herself, at most two files and no risk.
 
-**Now (`ecdbe05`)**: she does herself every job one ship is enough for, with no order on the board, no brief and no plan. She
+**Sixth version (`ecdbe05`)**: she does herself every job one ship is enough for, with no order on the board, no brief and no plan. She
 gives out independent parts that are minutes long each, long jobs, a job that needs a full review when she has no worktree of
 her own, and work the Admiral wants done while he talks to her. A full review runs only when the order asks for it or the
 change is really risky (security, permissions, migration or loss of data, concurrency); an ordinary feature that touches
 stored data or money is not. A job that needs a full review goes to an operation also from the direct line (`757b719`).
 Measured below.
+
+**Now**: the same, and long work whose result can be checked (an audit, a study, a long document or rewrite) goes as one order to
+one ship at `standard` effort (Sonnet); the order says how thorough it must be. It is split only when the parts read different
+files. `deep` is for what is hard in itself, not for what is long. Why: the three `prompt.txt` runs below. **This wording itself has not been measured.**
 
 ## The choice, before (`389bd1e`) and after the first version (`885c322`)
 
@@ -182,7 +186,7 @@ so the times hold no waiting for a person.
 
 Cases 1 to 4 passed. The flagship's part was 39 % of the cost, the reason for the third version.
 
-## The present version: one-ship jobs done by the flagship (`757b719`), 25 December 2026
+## One-ship jobs done by the flagship (`757b719`), 25 December 2026
 
 Free model choice, the five cost switches, Claude Code 2.1.358 (the stored 1.2.0 runs: 2.1.357). "Sonnet" is the same build
 with only the flagship's own model set to Sonnet, which only the harness does here (`--flagship sonnet`); the default is still
@@ -226,6 +230,67 @@ Large jobs, **one run each**, so the sizes of these gaps are rough:
   runs ran alone, among them the first case 5 of each model (164 s Opus, 190 s Sonnet) and all of cases 2 and 3.
 - The runs of this section cost $9.09.
 
+## A long audit: one order, three ways (`prompt.txt`), 25 December 2026
+
+The order of the audit in "Why" above, on build `757b719` with the five cost switches; the repository audited is `8f6b710`. **One run each.**
+
+| | O: one Opus ship | S: three Opus ships | M: one Sonnet ship | 1.0.0 | 1.2.1 |
+|---|---|---|---|---|---|
+| Flagship on | Opus | Sonnet | Opus | | |
+| Finished | yes | **no**, stopped at our $15 limit | yes | | |
+| Time | 22 min 56 s | 17 min 17 s, cut | **13 min 48 s** | 16 min 43 s | 27 min 57 s |
+| Tokens | 8.97 M | 16.51 M | 5.83 M | 6.21 M | 24.06 M |
+| USD | 8.92 | 15.21 | **3.00** | about 8.0 | 13.92 |
+| Files of 17 | 17 | 13 | 17 | | |
+| Mechanisms described | 77 | 115, not merged | 87 | | |
+| References to code, missing | 3473, 0 | 801, 0 | 229, 0 | | |
+| Rows of data (CSV) | 2995 | 336 | 180 | | |
+| Words in the 15 documents | 38,530 | | 27,583 | | |
+| Five claims drawn at random and read in the code | 4 hold, 1 partly wrong | not drawn | 5 hold | | |
+
+- **M was not the flagship's choice.** A line added to her instructions in the test instance told her to give the whole order to one
+  ship at `standard` effort. In O and S, left to herself, she chose `deep`.
+- **M's audit is thinner than O's**: 28 % fewer words, about a fifteenth of the references and of the rows, and its document on the
+  optimisations is 7 kB against 60 kB. Five claims per side do not prove equal quality, and 1.0.0's audit was not checked this way.
+- S cost more with its split into three parts, each ship reading for herself. It is not shown to come from the flagship on
+  Sonnet: her own part was $0.46.
+- Other work was going on the machine, so the times are not clean.
+
+## Ideas to save tokens and time, 25 December 2026
+
+Code of `757b719`, free model choice, the five cost switches; the flagship did every job herself. Median (lowest to highest).
+
+**Is Sonnet enough as flagship where it is harder?** All runs passed:
+
+| Case | Sonnet, 3 runs | Opus, 1 run |
+|---|---|---|
+| 1 question | $0.082 (0.079–0.083), 31 s | $0.129, 18 s |
+| 4 review, bugs found of 9 | $0.109 (0.107–0.112), 33 s; 9, 8, 9 | $0.216, 32 s; 9 |
+| 6 eight formats | $0.372 (0.361–0.424), 188 s | $0.934, 253 s |
+
+**One change at a time** (runs in brackets; every run passed its checks). "Control" is medium effort, what a ship gets when nobody chooses one:
+
+| Flagship | Idea | 2 bug fix | 3 feature | 5 conversation, 12 turns |
+|---|---|---|---|---|
+| Sonnet | control | $0.067 (0.065–0.068), 15 s [3] | $0.142 (0.140–0.143), 42 s [3] | $0.462 (0.434–0.490), 183 s [2] |
+| | **low effort** | **$0.060** (0.060–0.061), 16 s [3] | **$0.131** (0.129–0.133), 37 s [3] | $0.424 (0.418–0.430), 164 s [2] |
+| | calls batched | $0.067 (0.063–0.070), 16 s [3] | $0.150 (0.137–0.158), 42 s [3] | $0.416 (0.402–0.430), 170 s [2] |
+| | short rules | $0.071 (0.055–0.073), 18 s [3] | $0.131 (0.128–0.141), 38 s [3] | $0.435 (0.408–0.462), 172 s [2] |
+| Opus | control | $0.145 (0.137–0.151), 16 s [3] | $0.325 (0.325–0.328), 63 s [3] | not run |
+| | low effort | $0.125 (all three), 15 s [3] | $0.319 (0.311–0.345), 59 s [3] | $0.850 (0.848–0.853), 178 s [2] |
+| | calls batched | $0.132 (0.123–0.143), 15 s [3] | $0.333 (0.325–0.337), 62 s [3] | $0.868, 184 s [1] |
+| | short rules | $0.130 (0.124–0.133), 18 s [3] | $0.299 (0.295–0.309), 59 s [3] | not run |
+
+- **Kept: low effort on Sonnet**, when nobody chose another. It also passed the review ($0.097 (0.096–0.109), 25 s; 9, 9 and 8 bugs of 9; 3 runs)
+  and the eight formats ($0.323, 122 s; one run). Opus keeps its own default: there only the bug fix gained.
+- **Not kept: calls batched** (one sentence that asks for few calls): no clear gain.
+- **Not kept: short rules** (the fleet's common rules in 2,992 characters instead of about 8,500). They gain on Opus, but these cases never
+  use the rules that were shortened (reviews, permissions, orders to other ships): a case with several ships has to come first.
+- **Not pursued: two small calls to Haiku per run** (a start-up probe and the operation's name), about 2 % of a bug fix.
+- Limits: up to six runs side by side on a shared machine, so times are a little noisy. The checks do not
+  judge how well a text or a design is made.
+- These runs cost $17.56.
+
 ## Finished work: two large jobs
 
 `L1`: four libraries that share no reading. `L2`: five documents and a fault list on one library.
@@ -237,8 +302,8 @@ Large jobs, **one run each**, so the sizes of these gaps are rough:
 | L2 | `625a5b4` | free choice | passed, 6 of 6 faults | 0.837 | 256.1 s | 2 |
 | L2 | plain Claude Code | Opus, medium | passed, 6 of 6 faults | 1.50 | not valid | |
 
-- In these runs she split the job that shares no reading, and did not split the one that does. Both were run again on the
-  present version in the table above; see the section before this one.
+- In these runs she split the job that shares no reading, and did not split the one that does. Both were run again on
+  `757b719`; see "One-ship jobs done by the flagship" above.
 - L1 is from before the sentence that ends a job with its report, and from one run. The fault it missed: `_count_to_size` in
   `libs/plist/plistlib.py`, a `<` turned into `<=` at 256.
 - The first L2 run went over finished work again and again; that sentence was added because of it.
@@ -265,8 +330,8 @@ of three runs of case 3.
 ## Limits
 
 - The choice: three orders, three runs each, one flagship model, and the first version of the rule. The audit that raised the
-  question was not run again.
+  question was run again on `757b719`, once in each of three ways.
 - Finished work before `ff36049`: one run each, so a difference of a few cents or seconds says nothing. No case was run on
   every version.
-- On the present version: cases 1, 4 and 6 were not run here, and the large jobs only once each.
+- On `757b719`: cases 1, 4 and 6 once each on Opus, and the large jobs only once each. On the present rule and effort together: nothing.
 - Case 5 is the case closest to daily use. It is now finished, three times on each model.
