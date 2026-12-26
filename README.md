@@ -335,8 +335,9 @@ A desktop hotkey can open the window, e.g. on Hyprland: `bind = SUPER, A, exec, 
   a site you visit cannot drive the daemon or read its WebSocket.
 - **The fleet hub is keyed**: `/api/hub/*` requires a secret generated at each start and passed to the ships' hub
   processes through their environment.
-- **The flagship asks like the others.** Content she reads (a web page, a file) can steer her like any agent. Her
-  ordinary requests are granted at once; what `src/risk.rs` objects to goes to you, never to another ship.
+- **The flagship reviews her own requests**, so none of them waits for you. What `src/risk.rs` objects to is held once,
+  with the reason; it runs only if she sends exactly the same call again. Both steps stand in the chat. This makes her
+  look twice, it does not stop her: content she reads (a web page, a file) can steer her like any agent.
 - **"Always" is not a blank cheque**: it grants that tool for the rest of the operation, except what `src/risk.rs`
   objects to, which is asked for each time. For `Bash` it therefore changes nothing: harmless commands are free anyway.
   File tools are judged by the same rule as a shell command on the same file (secrets, settings, writing elsewhere).

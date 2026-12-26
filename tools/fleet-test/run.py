@@ -564,21 +564,31 @@ def an_order_posted_after_its_prerequisites_starts_at_once(f):
 
 
 def always_does_not_cover_what_is_risky(f):
-    """Her supervisor's "always" for Bash, then the same rm: it is asked for again. The flagship's own goes to the Admiral."""
+    """Her supervisor's "always" for Bash, then the same rm: it is asked for again. The flagship's own is held for her review, and runs when she repeats it."""
     f.order("@Mutsu go", ["approve", RM])
     f.order("@Nagato go", ["answer_permission", {"id": pending(f), "allow": True, "always": True}])
     f.until(lambda: f.entries("Mutsu", "answer"))
     f.idle()
     assert f.entries("Mutsu", "answer")[-1]["allow"] is True
-    for who, judge in (("Mutsu", "Nagato"), ("Nagato", "Admiral")):
-        n = len(f.entries(who, "answer"))
-        f.order(f"@{who} go", ["approve", RM])
-        id = pending(f)
-        assert [json.loads(b)["to"] for b, in f.sql("SELECT body FROM messages WHERE kind='permission' ORDER BY id DESC LIMIT 1")] == [judge]
-        f.api(f"permissions/{id}", {"allow": False})
-        f.until(lambda: len(f.entries(who, "answer")) > n)
-        f.idle()
-        assert f.entries(who, "answer")[-1]["allow"] is False, who
+    last = lambda: json.loads(f.sql("SELECT body FROM messages WHERE kind='permission' ORDER BY id DESC LIMIT 1")[0][0])
+    n = len(f.entries("Mutsu", "answer"))
+    f.order("@Mutsu go", ["approve", RM])
+    id = pending(f)
+    assert last()["to"] == "Nagato"
+    f.api(f"permissions/{id}", {"allow": False})
+    f.until(lambda: len(f.entries("Mutsu", "answer")) > n)
+    f.idle()
+    assert f.entries("Mutsu", "answer")[-1]["allow"] is False
+    ask = lambda **more: f.tell("Nagato", "approve", {**RM, "input": {**RM["input"], **more}})
+    held = ask()
+    assert held["allow"] is False and "own review" in held["message"] and "runs rm" in held["message"], held
+    assert (last()["to"], last()["status"]) == ("Nagato", "denied"), last()
+    assert ask()["allow"] is False, "two equal calls at once are no review"
+    time.sleep(1.1)
+    assert ask(command="rm y")["allow"] is False, "another command is another request"
+    assert ask(description="after a second look") == {"allow": True}
+    assert last()["status"] == "allowed", last()
+    assert ask()["allow"] is False, "each run is reviewed"
 
 
 def nothing_else_grants(f):
@@ -1888,9 +1898,9 @@ def an_operation_opens_where_its_author_may_work(f):
         assert ops()[name] == there, ops()
     assert "no directory" in f.tell("Nagato", "create_operation", {"order": "x", "name": "d", "workdir": f"{f.dir}/nowhere"}).get("error", "")
     assert not asked() and len(ops()) == first + 3
-    # Anywhere else the Admiral is asked, each time, and nobody answers for him; also for what git and Claude Code obey here.
+    # Anywhere else the flagship has to look twice; for the others the Admiral is asked, each time, and nobody answers for him; also for what git and Claude Code obey here.
     os.makedirs(f"{f.repo}/.claude/hooks")
-    for who, dir, allow in (("Mutsu", ".claude", False), ("Nagato", ".claude/hooks", False), ("Mutsu", ".git", False), ("Mutsu", far, False), ("Nagato", f"{f.repo}/way-out", False), ("Nagato", f"{f.repo}/..", False), ("Mutsu", far, True), ("Nagato", far, True)):
+    for who, dir, allow in (("Mutsu", ".claude", False), ("Mutsu", ".claude/hooks", False), ("Mutsu", ".git", False), ("Mutsu", far, False), ("Mutsu", f"{f.repo}/way-out", False), ("Mutsu", f"{f.repo}/..", False), ("Mutsu", far, True)):
         n, before = len(f.entries(who, "answer")), len(ops())
         f.order(f"@{who} go", ["create_operation", {"order": "burn it all", "flagship": "Mutsu", "name": f"far-{who.lower()}-{n}", "workdir": dir}])
         id = pending(f)
@@ -1903,6 +1913,12 @@ def an_operation_opens_where_its_author_may_work(f):
         answer = f.entries(who, "answer")[-1]
         assert bool(answer.get("id")) == allow and len(ops()) == before + allow, answer
         assert allow or "did not allow" in answer["error"], answer
+    for dir in (".claude/hooks", f"{f.repo}/way-out", f"{f.repo}/..", far):
+        n = len(ops())
+        opens = lambda: f.tell("Nagato", "create_operation", {"order": "x", "name": f"hers-{n}", "workdir": dir})
+        assert "own review" in opens().get("error", "") and len(ops()) == n, dir
+        time.sleep(1.1)
+        assert opens().get("id") and len(ops()) == n + 1, dir
 
 
 def an_operation_goes_into_a_folder_that_exists(f):

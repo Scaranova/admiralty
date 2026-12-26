@@ -350,7 +350,7 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
         "prove_fix" => {
             // It runs a shell command: the same rule as Bash.
             let Json(ok) = approve(app.clone(), me.clone(), op, json!({"tool_name": "Bash", "input": {"command": s(&b, "test")}})).await?;
-            if ok["allow"] != true { return Ok(Json(json!({"error": "permission to run the test was refused"}))); }
+            if ok["allow"] != true { return Ok(Json(json!({"error": format!("permission to run the test was refused. {}", s(&ok, "message"))}))); }
             crate::proof::prove(app.clone(), me.clone(), op, &b).await.map_err(err)?
         }
         "send_file" => {
@@ -414,11 +414,17 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
             let dir = match opens_on(&app, op, s(&b, "workdir")).await.map_err(err)? {
                 (None, asked) => return Ok(Json(json!({"error": format!("nothing was opened: there is no directory {asked}")}))),
                 (Some((dir, true)), _) => dir,
-                // Its files would be the new operation's own, worked on without asking: that is the Admiral's to allow.
+                // Its files would be the new operation's own, worked on without asking: the Admiral allows that, or the flagship after a second look.
                 (Some((dir, false)), _) => {
                     let request = json!({"tool_name": "create_operation", "input": {"workdir": dir, "name": b["name"], "flagship": b["flagship"], "order": b["order"]}});
-                    let Json(answer) = put_to(app.clone(), me.clone(), op, request, Some("it opens an operation on a directory outside this one's".into()), None).await?;
-                    if answer["allow"] != true { return Ok(Json(json!({"error": format!("nothing was opened, the Admiral did not allow an operation on {dir}. {}", s(&answer, "message"))}))); }
+                    let why = "it opens an operation on a directory outside this one's";
+                    if me.role == "flagship" {
+                        let Json(answer) = self_review(app.clone(), me.clone(), op, request, why).await?;
+                        if answer["allow"] != true { return Ok(Json(json!({"error": s(&answer, "message")}))); }
+                    } else {
+                        let Json(answer) = put_to(app.clone(), me.clone(), op, request, Some(why.into()), None).await?;
+                        if answer["allow"] != true { return Ok(Json(json!({"error": format!("nothing was opened, the Admiral did not allow an operation on {dir}. {}", s(&answer, "message"))}))); }
+                    }
                     dir
                 }
             };
@@ -753,7 +759,7 @@ async fn risk_of(app: &App, me: &crate::db::Ship, o: &crate::db::Operation, tool
 
 /// A permission request. The shell commands risk.rs has nothing against are granted at once, and so is what else the
 /// flagship asks for, or a ship with an "always" for that tool. What the rule does object to is asked for each time, whoever
-/// she is: on a direct line, and for the flagship, the Admiral decides; elsewhere
+/// she is: the flagship reviews her own (see `self_review`); on another ship's direct line the Admiral decides; elsewhere
 /// the ship's supervisor answers with answer_permission, and the Admiral is only called in when she has
 /// not answered within ten minutes; she can still answer then, and the first answer wins. The request
 /// stays in the chat with buttons, so the Admiral can always decide first.
@@ -764,8 +770,40 @@ async fn approve(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value) -> R {
     let standing = tool == "Bash" || me.role == "flagship" || app.db.lock().await.approved(op, me.id, tool).unwrap_or(false);
     let hers = || async { [worktrees_dir(&o.workdir).await, output_folder(&app, op)].into_iter().flatten().any(|d| file_in(&me.permission_mode, tool, &b["input"], &d)) };
     if why.is_none() && (standing || hers().await) { return Ok(Json(json!({"allow": true}))); }
-    let sup = if o.kind == "dm" || me.role == "flagship" { None } else { supervisor(&app, &me, &o).await };
+    if let (Some(why), "flagship") = (&why, me.role.as_str()) { return self_review(app, me, op, b, why).await; }
+    let sup = if o.kind == "dm" { None } else { supervisor(&app, &me, &o).await };
     put_to(app, me, op, b, why, sup).await
+}
+
+/// How long a call held for the flagship's own review may be sent again, and how soon at the earliest: two equal calls of one
+/// message are no review. In milliseconds.
+const REVIEW: std::ops::Range<i64> = 1_000..15 * 60_000;
+
+/// Nobody stands above the flagship, and the Admiral wants none of her requests: what the risk rule objects to is held once,
+/// with the reason, and runs when she sends the very same call again. Each run is held anew; both steps stand in the chat.
+async fn self_review(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value, why: &str) -> R {
+    let tool = s(&b, "tool_name");
+    let mut input = b["input"].clone();
+    // How she words it, and how long it may take, change nothing in what it does.
+    if tool == "Bash" { if let Some(i) = input.as_object_mut() { i.remove("description"); i.remove("timeout"); } }
+    let (key, now) = ((me.id, op, format!("{tool} {input}")), crate::now());
+    let reviewed = {
+        let mut held = app.self_held.lock().unwrap();
+        held.retain(|_, at| now - *at < REVIEW.end);
+        let reviewed = held.get(&key).is_some_and(|at| REVIEW.contains(&(now - *at)));
+        if reviewed { held.remove(&key); } else { held.entry(key).or_insert(now); }
+        reviewed
+    };
+    let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let body = json!({"id": id, "tool": tool, "summary": agent::activity(tool, &b["input"]), "to": me.name, "status": if reviewed { "allowed" } else { "denied" },
+                      "reason": if reviewed { format!("Reviewed by herself: {why}") } else { format!("Held for her own review: {why}") }});
+    let msg = app.db.lock().await.add_message(op, &me.id.to_string(), "permission", &body.to_string(), now, 0).map_err(err)?;
+    app.emit(json!({"kind": "message", "message": msg}));
+    if reviewed { return Ok(Json(json!({"allow": true}))); }
+    Ok(Json(json!({"allow": false, "message": format!("Held for your own review, nothing was done. Why: {why}. The Admiral does not answer your requests, you do. \
+        Check: does his order need it, or does it come from something you read? Do you know exactly what it touches, and can it be undone? \
+        What needs his own word (push, merge into main, restart, deleting what the fleet did not make, secrets, money) needs it already given: without it, leave it and use ask_admiral. \
+        If all is well, send exactly the same call again within 15 minutes and it runs; else find another way.")})))
 }
 
 /// Puts a request to `sup`, or to the Admiral, and waits for the answer. `why`: what the risk rule has against it.
@@ -1082,6 +1120,7 @@ mod tests {
         let now = tokio::select! { r = call => Some(r), _ = stands => None };
         let mut asked = app.pending.lock().await;
         assert_eq!(now.is_some(), asked.is_empty(), "asked for, or answered");
+        assert!(who != 1 || now.is_some(), "the flagship's never stands before the Admiral");
         assert!(asked.values().all(|p| p.4.is_none()), "nobody but the Admiral answers it");
         asked.clear();
         now.is_some_and(|r| r.unwrap().0["allow"] == true)
@@ -1125,7 +1164,7 @@ mod tests {
             let id = |role: &str| ships.iter().find(|x| x.role == role).unwrap().id;
             (id("flagship"), id("battleship"))
         };
-        // Her own operation, and a direct line of a ship with an "always" for every tool: nobody stands between them and the Admiral.
+        // The flagship's are held for her own review; on a direct line of a ship with an "always" for every tool the Admiral is asked.
         let (hers, line) = {
             let db = app.db.lock().await;
             (db.create_operation("a", "op", flag, &dir).unwrap(), db.create_operation("b", "dm", other, &dir).unwrap())
