@@ -215,6 +215,11 @@ Before 1.2.1 the program showed none: these names stand for commits.
   - a ship who opens an operation chooses its folder herself instead of asking you, and makes no new one while one fits;
   - what a ship writes after a review reaches whoever gave her the order, also when the order was closed before the review came back;
   - commits count as reviewed only once the escort has answered; `lan.sh` no longer claims that the firewall is on.
+- **1.3.1**:
+  - the flagship reviews her own risky requests instead of sending them to you: each is held once, with the reason, and runs
+    only if she sends exactly the same call again;
+  - long channels open at once: only the latest messages are drawn, older ones appear as you scroll up. The browser's own
+    search (Ctrl+F) finds only what is drawn.
 
 Flexible effort is off by default and needs no other build: turn it on at the start.
 
