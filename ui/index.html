@@ -685,9 +685,11 @@ $('pinbtn').onclick=()=>{const b=$('pins');b.hidden=!b.hidden;$('pinbtn').classL
 function jump(id){const l=$('log');let el=l.querySelector(`.msg[data-id="${id}"]`)
   // A pin of someone else while only her messages are shown: show all, then go there.
   if(!el&&EMBED?.only&&S.msgs.some(m=>m.id===id)){showOnly(false);el=l.querySelector(`.msg[data-id="${id}"]`)}
+  // With a page above it: drawing more during the way there would stop it short.
+  const i=S.msgs.findIndex(m=>m.id===id),from=S.from,to=i<0?from:pageFrom(i);if(to<from){older(to);el=l.querySelector(`.msg[data-id="${id}"]`)}
   if(!el)return
   const t=el.closest('.thr');if(t){(S.openThr??=new Set()).add(+t.dataset.thr);t.querySelector('.tb').hidden=false;thrSum(t)}
-  el.scrollIntoView({block:'center',behavior:'smooth'});el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash');clearTimeout(el.unflash);el.unflash=setTimeout(()=>el.classList.remove('flash'),1600)}
+  el.scrollIntoView({block:'center',behavior:to<from?'auto':'smooth'});el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash');clearTimeout(el.unflash);el.unflash=setTimeout(()=>el.classList.remove('flash'),1600)}
 document.addEventListener('click',e=>{const u=e.target.closest('[data-unpin]');if(u){e.stopPropagation();return api(`/api/operations/${S.cur}/pins/${u.dataset.unpin}`,{pinned:false})}
   const j=e.target.closest('[data-jump]');if(j){$('pins').hidden=true;$('pinbtn').classList.remove('on');return jump(+j.dataset.jump)}
   const p=e.target.closest('[data-pin]');if(p)return api(`/api/operations/${S.cur}/pins/${p.dataset.pin}`,{pinned:!S.pinned?.has(+p.dataset.pin)})
@@ -697,7 +699,26 @@ function downBtn(){const l=$('log'),b=$('tobottom'),far=l.scrollHeight-l.scrollT
   if(far<80)S.below=0;b.hidden=far<400;b.querySelector('.n').textContent=S.below?` · ${S.below} new`:'';b.classList.toggle('new',!!S.below)}
 $('log').addEventListener('scroll',downBtn,{passive:true})
 $('tobottom').onclick=()=>{const l=$('log');l.scrollTo({top:l.scrollHeight,behavior:'smooth'});S.below=0}
-function relog(){onlyBar();const l=$('log');l.innerHTML='';S.msgs.forEach(m=>place(m,l));S.below=0;requestAnimationFrame(downBtn)}
+// Only the latest messages are drawn, from S.from on: a long channel holds thousands. Scrolling up draws the earlier ones, a
+// page at a time. A page begins with a message, so no line of actions is cut in two.
+const PAGE=60,DRAWN=1500
+function pageFrom(i,page=PAGE){for(let n=0;i>0&&n<page;){const m=S.msgs[--i];if(m.kind!=='activity'&&shown(m))n++}return i}
+function relog(){onlyBar();const l=$('log');l.innerHTML='';S.from=pageFrom(S.msgs.length);S.msgs.slice(S.from).forEach(m=>place(m,l));S.below=0
+  requestAnimationFrame(()=>{older();downBtn()})}
+// Draws back to `to`; what is being read stays where it is. Without `to`: a page, when the top is near.
+function older(to){const l=$('log');if(!S.cur||!S.from||!S.msgs.length)return
+  if(to==null){if(!l.clientHeight||l.scrollTop>1000)return
+    // With threads each page redraws all, so each is larger than the one before.
+    to=pageFrom(S.from,S.compact?Math.max(PAGE,(S.msgs.length-S.from)/2):PAGE)}
+  if(to>=S.from)return
+  const below=l.scrollHeight-l.scrollTop,box=document.createElement('div'),old=S.msgs.slice(to,S.from);S.from=to
+  // An answer may belong under an order that only now appears: with threads, all is placed again.
+  if(S.compact){l.innerHTML='';S.msgs.slice(to).forEach(m=>place(m,l))}
+  else{old.forEach(m=>place(m,box));l.prepend(...box.childNodes)}
+  l.scrollTop=l.scrollHeight-below
+  // Folded threads or a filter may leave the page short: on until it scrolls.
+  if(S.from&&l.scrollTop<=1000)requestAnimationFrame(()=>older())}
+$('log').addEventListener('scroll',()=>older(),{passive:true})
 $('thrbtn').onclick=()=>{S.compact=!S.compact;try{localStorage.setItem('admiralty-threads',S.compact?'1':'')}catch(e){};$('thrbtn').classList.toggle('on',S.compact);relog()}
 try{S.compact=!!localStorage.getItem('admiralty-threads');$('thrbtn').classList.toggle('on',S.compact)}catch(e){}
 function addToLog(m,box){
@@ -815,7 +836,8 @@ document.addEventListener('click',e=>{const g=e.target.closest('[data-goto]');if
   if(b.dataset.perm)api(`/api/permissions/${b.dataset.perm}`,{allow:b.dataset.allow==='1',always:b.dataset.always==='1'})
   else api(`/api/operations/${S.cur}/messages`,{text:`@${b.dataset.answer} ${b.dataset.text}`})})
 async function open(id){if(EMBED&&id!==S.cur)EMBED.only=!!ship(EMBED.ship)&&id===EMBED.op&&S.ops.find(o=>o.id===id)?.kind==='op';if(id!==S.cur)S.psel=null;S.cur=id;S.pins=[];S.pinned=new Set();pinUI();document.body.classList.remove('nav');if(S.board)board(true);S.pendingDm=null;switchBox();S.unread.delete(id);delete S.pings[id];saveUnread();const o=op();$('title').innerHTML=o.kind==='dm'?'Direct line — '+esc(ship(o.flagship).name):ANCHOR+esc(o.name);tell()
-  S.msgs=await api(`/api/operations/${id}/messages`);relog();address();loadPins(true);refresh();$('log').scrollTop=1e9}
+  const got=await api(`/api/operations/${id}/messages`);if(S.cur!==id)return  // another channel was opened meanwhile
+  S.msgs=got;relog();address();loadPins(true);refresh();$('log').scrollTop=1e9}
 // Lines that act as buttons answer Enter and space, unless they do so by themselves.
 document.addEventListener('keydown',e=>{if(!e.defaultPrevented&&(e.key==='Enter'||e.key===' ')&&e.target.matches?.('[role=button]')){e.preventDefault();e.target.click()}})
 $('uref').onclick=e=>{e.stopPropagation();$('uat').textContent='…';api('/api/usage/refresh',{})}
@@ -959,7 +981,8 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
     if(v.kind==='message'&&v.message.op!==S.cur&&v.message.author!=='admiral'&&v.message.kind!=='activity'){const p=v.message.op;S.unread.add(p);if(callsMe(v.message))S.pings[p]=(S.pings[p]||0)+1;saveUnread();side()}
     if(v.kind==='brief')load()
     if(v.kind==='message'&&v.message.op===S.cur){const l=$('log'),end=v.message.author==='admiral'||l.scrollHeight-l.scrollTop-l.clientHeight<80
-      S.msgs.push(v.message);place(v.message,l);liven(v.message);if(end)l.scrollTop=1e9;else if(v.message.kind!=='activity'&&shown(v.message))S.below=(S.below||0)+1  // an older passage being read stays in place
+      S.msgs.push(v.message);if(end&&S.msgs.length-S.from>DRAWN)relog();else place(v.message,l)
+      liven(v.message);if(end)l.scrollTop=1e9;else if(v.message.kind!=='activity'&&shown(v.message))S.below=(S.below||0)+1  // an older passage being read stays in place
       downBtn()
       stage()}}}
 document.getElementById('logo').insertAdjacentHTML('afterbegin',KIKU)
