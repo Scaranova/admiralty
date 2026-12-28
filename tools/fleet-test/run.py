@@ -2266,6 +2266,55 @@ FINDING = {"FAKE_STEP_SAYS": "low: a.rs:1\nDO: " + json.dumps([["say", "Fixed it
 CLEAN = {"FAKE_STEP_SAYS": "RAS\nDO: " + json.dumps([["say", "Nothing to fix."]])}
 
 # Each test, with the switches its daemon runs with.
+def starts(f, ship):
+    """The processes she has had, each with the arguments it was started with."""
+    return [v["args"] for v in map(json.loads, open(f.log)) if v["ship"] == f.id[ship] and "args" in v]
+
+
+def state_of(f, ship):
+    return next((s["state"] for s in f.api("snapshot")["states"] if s["ship"] == f.id[ship] and s["op"] == f.op), None)
+
+
+def a_ship_long_on_standby_is_closed_and_resumed(f):
+    f.until(lambda: state_of(f, "Nagato") == "docked")
+    before = len(starts(f, "Nagato"))
+    f.order("take it up again")
+    f.until(lambda: any("take it up again" in t for t in f.got("Nagato")))
+    after = starts(f, "Nagato")
+    assert len(after) == before + 1 and "--resume" in after[-1], after[-1]
+    # Closed again later, and again there for him.
+    f.until(lambda: state_of(f, "Nagato") == "docked")
+    f.order("and once more")
+    f.until(lambda: any("and once more" in t for t in f.got("Nagato")))
+
+
+def a_ship_at_work_or_with_a_shell_is_not_closed(f):
+    f.until(lambda: state_of(f, "Nagato") == "docked")
+    f.order("run it", ["later", 3])
+    f.until(lambda: any("run it" in t for t in f.got("Nagato")))
+    f.until(lambda: state_of(f, "Nagato") == "standby")
+    time.sleep(1.8)
+    assert state_of(f, "Nagato") != "docked", "closed with a shell of hers running"
+    f.until(lambda: state_of(f, "Nagato") == "docked")
+    f.order("a long one", ["sleep", 2])
+    f.until(lambda: any("a long one" in t for t in f.got("Nagato")))
+    n = len(starts(f, "Nagato"))
+    time.sleep(1.5)
+    assert state_of(f, "Nagato") in ("thinking", "working") and len(starts(f, "Nagato")) == n
+    f.until(lambda: state_of(f, "Nagato") == "docked")
+
+
+def no_message_is_lost_when_a_ship_is_closed(f):
+    """Messages at every moment around the closing: each one arrives, once."""
+    for i in range(24):
+        f.order(f"note {i} of these")
+        time.sleep(0.05 + 0.037 * i)
+    f.until(lambda: all(any(f"note {i} of these" in t for t in f.got("Nagato")) for i in range(24)))
+    text = "\n".join(f.got("Nagato"))
+    assert all(text.count(f"note {i} of these") == 1 for i in range(24)), text
+    assert len(starts(f, "Nagato")) > 2, "never closed: nothing was tried"
+
+
 TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S": "2"}), (an_answer_in_time_stops_the_clock, {"ADMIRALTY_DECISION_S": "2.5"}),
          (an_answer_overtakes_the_wake_up, {"ADMIRALTY_DECISION_S": "1"}), (a_dangerous_question_waits_for_ever, {"ADMIRALTY_DECISION_S": "1"}),
          (a_plan_waits_for_his_go, {"ADMIRALTY_DECISION_S": "0.5"}), (the_clock_goes_on_after_a_restart, {"ADMIRALTY_DECISION_S": "3"}),
@@ -2334,6 +2383,9 @@ TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_aga
           (findings_sent_as_a_message_are_reported_too, {"FAKE_STEP_SENDS": FINDING["FAKE_STEP_SAYS"]}),
           (a_review_does_not_take_the_answer_of_a_shell, FINDING), (a_review_leaves_out_who_waits_for_no_shell, FINDING)]
 
+TESTS += [(test, {"ADMIRALTY_REST_S": s}) for test, s in ((a_ship_long_on_standby_is_closed_and_resumed, "0.6"),
+                                                          (a_ship_at_work_or_with_a_shell_is_not_closed, "0.6"), (no_message_is_lost_when_a_ship_is_closed, "0.2"))]
+
 
 def run(test, env):
     f, name = None, test.__name__ + (" (all switches on)" if ALL.items() <= env.items() else "") + (" (ladder)" if LADDER.items() <= env.items() else "")
@@ -2346,7 +2398,12 @@ def run(test, env):
     finally:
         if f:
             f.stop()
-            shutil.rmtree(f.dir)
+            # A ship's process may outlive the daemon for a moment, and write to its log meanwhile.
+            for last in (False, False, True):
+                shutil.rmtree(f.dir, ignore_errors=not last)
+                if not os.path.exists(f.dir):
+                    break
+                time.sleep(0.5)
 
 
 if __name__ == "__main__":

@@ -67,9 +67,10 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .stn .dot{position:relative;z-index:1;display:block;width:26px;height:26px;margin:0 auto 6px;border:3px solid var(--line2);border-radius:50%;background:var(--panel);color:var(--ink2);font-size:12px;font-weight:700}
 .stn .dot i{position:absolute;inset:0;display:grid;place-items:center;font-style:normal;line-height:1}.stn .dot .ck{opacity:0;color:#fff;font-size:14px}
 .stn.done .dot{background:var(--done);border-color:var(--done);transition:background-color .25s .7s,border-color .25s .7s}.stn.done .mk{opacity:0}.stn.done .ck{opacity:1;transition:opacity .25s .7s}
-.stn.going .dot{background:var(--going);border-color:var(--going);color:var(--on-gold);animation:going 2s ease-out infinite}
+.stn.going .dot{background:var(--going);border-color:var(--going);color:var(--on-gold)}
 .stn.blocked .dot{background:var(--panel);border-color:var(--red);color:var(--red)}.stn.out .dot{border-style:dashed}.stn.out .tx{color:var(--ink2)}
-@keyframes going{0%{box-shadow:0 0 0 0 #f0c63c88}70%,100%{box-shadow:0 0 0 9px #f0c63c00}}
+/* Motion that lasts follows the page's beat (BEAT, below), four steps a cycle: an endless CSS animation has the window redrawn at every refresh of the screen. */
+[data-beat="1"] .stn.going .dot{box-shadow:0 0 0 3px #f0c63c77}[data-beat="2"] .stn.going .dot{box-shadow:0 0 0 6px #f0c63c44}[data-beat="3"] .stn.going .dot{box-shadow:0 0 0 9px #f0c63c1c}
 .stn .tx{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}.stn .sub{display:block;font-size:var(--f0);color:var(--ink2)}.stn .sub b{color:var(--c);font-weight:400}
 .stn .crew{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px;margin-top:3px;font-size:var(--f0)}.hand{display:inline-flex;align-items:center;gap:4px}.hand .av{width:20px;height:20px;border-radius:6px;font-size:11px}.vert .stn .crew{justify-content:flex-start}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -105,7 +106,7 @@ header{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 16px;b
 .op .card.thinking,.op .card.working{border-color:var(--line2)}.op .card.waiting{border-color:var(--warn)}.op .card.error{border-color:var(--red)}
 .bust{width:112px;aspect-ratio:1;object-fit:cover;object-position:top;background:none!important;transition:transform .3s}
 .bust.none{background:linear-gradient(#fff2,#0004),var(--c)!important;border-radius:50% 50% var(--r2) var(--r2);width:72px}
-.bust.live{display:block;height:auto;animation:none!important}
+.bust.live{display:block;height:auto}
 .card b{font:700 15px/1.3 var(--serif);-webkit-text-stroke:var(--stroke)}
 .card .st{font-size:var(--f1);color:var(--ink2);text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card>div:not([class]){display:flex;flex-wrap:wrap;justify-content:center;gap:4px}.card .bdg{margin:0}
@@ -113,8 +114,9 @@ header{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 16px;b
 .card.thinking{--s:var(--think)}.card.working{--s:var(--work)}.card.waiting{--s:var(--warn)}.card.error{--s:var(--red)}
 #typing .sh,.card .st.sh{color:var(--warn)}
 #stage.dm .bust{width:100%}#stage.dm .bust.none{width:150px}#stage.dm .card b{font-size:22px}#stage.dm .card .st{max-width:none}
-.card.thinking .bust{animation:bob 1.4s ease-in-out infinite}.card.working .bust{animation:bob .6s ease-in-out infinite}
-@keyframes bob{50%{transform:translateY(-4px)}}
+.card.thinking .bust,.card.working .bust{transition:none}
+[data-beat="1"] .card.working .bust:not(.live),[data-beat="3"] .card.working .bust:not(.live){transform:translateY(-2px)}[data-beat="2"] .card.working .bust:not(.live){transform:translateY(-4px)}
+[data-beat="2"] .card.thinking .bust:not(.live),[data-beat="3"] .card.thinking .bust:not(.live){transform:translateY(-2px)}
 .info{font-size:var(--f1);text-align:center;line-height:1.6;margin-top:6px}.info .k{color:var(--ink2)}
 .acts2{display:flex;gap:4px}.acts2:empty{display:none}.acts2 button{padding:1px 8px;font-size:var(--f1)}
 .bdg{display:inline-flex;align-items:center;gap:4px;font-size:var(--f0);line-height:18px;padding:0 6px;border-radius:var(--r1);background:var(--panel2);color:var(--ink2);margin-left:6px;vertical-align:middle;white-space:nowrap}
@@ -181,9 +183,9 @@ div.av{color:var(--on-gold)}
 /* ---- Message box */
 #typing{height:24px;padding:2px 20px 0;font-size:var(--f1);line-height:20px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #typing b{color:var(--ink)}
-#typing i{display:inline-block;width:5px;height:5px;margin-right:3px;border-radius:50%;background:var(--ink);animation:blink 1.2s infinite}
-#typing i:nth-child(2){animation-delay:.2s}#typing i:nth-child(3){animation-delay:.4s;margin-right:8px}
-@keyframes blink{0%,60%,100%{opacity:.25}30%{opacity:1}}
+#typing i{display:inline-block;width:5px;height:5px;margin-right:3px;border-radius:50%;background:var(--ink);opacity:.25}
+#typing i:nth-child(3){margin-right:8px}
+[data-beat="0"] #typing i:nth-child(1),[data-beat="1"] #typing i:nth-child(2),[data-beat="2"] #typing i:nth-child(3){opacity:1}
 form{display:flex;align-items:center;gap:8px;margin:0 16px 16px;padding:5px;background:var(--panel);border:1px solid var(--line2);border-radius:var(--r3)}
 form:focus-within{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold)}
 textarea{flex:1;min-width:0;resize:none;height:44px;background:none;color:var(--ink);border:0;outline:0;padding:11px 12px;font:inherit}
@@ -406,10 +408,12 @@ new ResizeObserver(finPlan).observe($('board'))  // across or down, by the room 
 // ---- Gauges: engine-room dials of the 1940s, brass on grey paint.
 // Each dial holds one moving value; needle and figure are both drawn from it, so that they always agree.
 // A travel lasts as long as the refresh interval, plus a hair so that a late timer leaves no pause.
-const REFRESH=2000,TRAVEL=REFRESH+50,DIAL={},STILL=matchMedia('(prefers-reduced-motion: reduce)')
+const REFRESH=2000,TRAVEL=REFRESH+50,STEP=125,DIAL={},STILL=matchMedia('(prefers-reduced-motion: reduce)')
 // Dial angle for a fraction of the scale: the same mapping draws the graduations and the needle.
 const A=f=>-130+260*f
+// The needles move in steps, 8 a second: drawn at every refresh of the screen, they alone cost a third of a processor core.
 let frame=0
+const later=()=>{frame||=setTimeout(()=>move(performance.now()),STEP)}
 const human=n=>n>=1e6?(n/1e6).toFixed(n>=1e7?0:1)+'M':n>=1e3?(n/1e3).toFixed(n>=1e4?0:1)+'k':String(Math.round(n))
 function dial(id,{max,value,label,unit,fmt,red,big},mode){
   const svg=$(id),pt=(f,r)=>{const a=(A(f)-90)*Math.PI/180;return[100+r*Math.cos(a),100+r*Math.sin(a)].map(v=>v.toFixed(1))},
@@ -440,7 +444,7 @@ function dial(id,{max,value,label,unit,fmt,red,big},mode){
   if(snap||STILL.matches){d.to=known?value:null;d.moving=false;return paint(d,d.to)}
   if(value===d.to)return
   d.from=d.v;d.to=value;d.t0=performance.now();d.moving=true
-  frame||=requestAnimationFrame(move)}
+  later()}
 function paint(d,v){d.v=v
   const rot=`rotate(${A(v==null?0:Math.min(1.02,Math.max(0,v/d.max))).toFixed(2)}deg)`,txt=v==null?'–':d.fmt(v)
   if(d.rot!==rot)d.needle.style.transform=d.rot=rot
@@ -448,9 +452,9 @@ function paint(d,v){d.v=v
 function move(now){frame=0
   for(const d of Object.values(DIAL))if(d.moving){const p=Math.min(1,Math.max(0,(now-d.t0)/TRAVEL))
     paint(d,p<1?d.from+(d.to-d.from)*p:d.to);d.moving=p<1
-    if(d.moving)frame||=requestAnimationFrame(move)}}
+    if(d.moving)later()}}
 // Stops every travel where it is going.
-function settle(){cancelAnimationFrame(frame);frame=0
+function settle(){clearTimeout(frame);frame=0
   for(const d of Object.values(DIAL))if(d.moving){d.moving=false;paint(d,d.to)}}
 STILL.addEventListener('change',()=>{if(STILL.matches)settle()})
 const sum=n=>n[0]+n[1]+n[2]+n[3]
@@ -562,6 +566,12 @@ function expected(l){const ends=l.map(estimate),now=Date.now()
   if(ends.includes(null)){const t=now-Math.min(...l.map(x=>x.since));return (t<6e4?'just started':`for ${span(Math.floor(t/6e4)*6e4)}`)+', no estimate'}
   const left=Math.max(...ends)-now;return left>0?`about ${span(left)} left`:`${span(-left)} over the estimate`}
 setInterval(()=>typing(),30000)
+// The beat of what moves for as long as a ship works: four steps a cycle, and none when nothing on the page follows it.
+const BEAT=300
+let beat=0
+setInterval(()=>{const r=document.documentElement
+  if(document.hidden||STILL.matches||!document.querySelector('#typing i,.card.working,.card.thinking,.stn.going')){delete r.dataset.beat;return}
+  r.dataset.beat=beat=(beat+1)%4},BEAT)
 // Who is busy in this channel, above the input, as a chat shows who is typing.
 function typing(){
   const by=st=>S.ships.filter(s=>S.cur&&S.states[`${s.id}:${S.cur}`]?.state===st).map(s=>`<b>${esc(s.name)}</b>`),

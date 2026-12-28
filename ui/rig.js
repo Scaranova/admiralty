@@ -28,7 +28,7 @@ class Puppet{
     this.p={yaw:0,pitch:0,roll:0,close:0,bob:0,shake:0,talk:0,blush:0,happy:0}
     this.blinkAt=performance.now()+1500;this.blink=0;this.talkUntil=0;this.gaze={x:0,y:0,next:0}
     this.cur=null;this.prev=null;this.fade=1;this.fx=[];this.fxAt=0;this.ownFx=false
-    rigOf(name).then(r=>{this.rig=r||{}});all.add(this);this.setState('standby')}
+    rigOf(name).then(r=>{this.rig=r||{}});all.add(this);start();this.setState('standby')}
   async setState(st){
     if(st===this.state&&this.cur)return
     const was=this.state;this.state=st
@@ -189,13 +189,13 @@ Puppet.prototype.sprite=function(fx,t){
   else if(fx==='sweat'){const q=(t/1600)%1;Y=18*u+q*8*u;a=1-q*.6;s=.7}
   else s=1+.06*Math.sin(t/260)
   x.save();x.globalAlpha=a;x.drawImage(img,X,Y,sz*s*Math.min(1,k),sz*s/Math.max(1,k));x.restore();return true}
-// One loop for every puppet on the page; it rests while the tab is hidden.
-let last=0
+// One loop for every puppet on the page; it rests while the tab is hidden, and stops while there is none.
+let last=0,running=false
 function loop(t){if(t-last<31){requestAnimationFrame(loop);return}  // 30 frames a second are enough
   const dt=Math.min(.05,(t-(last||t))/1000);last=t
   if(!document.hidden)for(const p of all){if(!p.c.isConnected){all.delete(p);continue}if(p.c.offsetParent)p.tick(t,dt)}
-  requestAnimationFrame(loop)}
-requestAnimationFrame(loop)
+  if(all.size)requestAnimationFrame(loop);else running=false}
+function start(){if(!running){running=true;requestAnimationFrame(loop)}}
 // The page's handle: a puppet per canvas.
 window.Rig={has:n=>load(`portraits/${n}/default.png`).then(r=>r.ok),of:(c,name)=>c.puppet||(c.puppet=new Puppet(c,name)),
   each:(name,f)=>{for(const p of all)if(p.name===name)f(p)}}

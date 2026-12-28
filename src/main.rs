@@ -25,6 +25,7 @@ mod ladder;
 mod models;
 mod named;
 mod proof;
+mod rest;
 mod quick;
 mod hub;
 mod pause;
@@ -121,6 +122,8 @@ pub struct App {
     pub orders: std::sync::Mutex<HashMap<Key, Vec<String>>>,
     /// Shells still running after the ships' turns.
     pub shells: std::sync::Mutex<shells::Running>,
+    /// Ships whose process holds a timer (CronCreate), which would end with it.
+    pub timers: std::sync::Mutex<HashSet<Key>>,
     pub tokens: std::sync::Mutex<tokens::Tokens>,
     /// Where the files handed to the Admiral are kept, beside the database.
     pub files: std::path::PathBuf,
@@ -735,7 +738,7 @@ fn open_app(data: &str, home: String) -> anyhow::Result<Arc<App>> {
         paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
         pending: Mutex::default(), self_held: Default::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), ran_before: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), unread: Default::default(), lost: Default::default(), resuming: Default::default(), turn: Default::default(),
-        costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), ran: Default::default(), defaults: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), tokens: Default::default(),
+        costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), ran: Default::default(), defaults: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), timers: Default::default(), tokens: Default::default(),
         files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), climbed: Default::default(), review_fails: Default::default(), in_review: Default::default(), steps: Default::default(), owed: Default::default(), accepted: Default::default(), home,
     });
     Ok(app)
@@ -754,6 +757,7 @@ async fn serve() -> anyhow::Result<()> {
     let app = open_app(&data, home)?;
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
+    tokio::spawn(rest::watch(app.clone()));
     // Questions asked before a restart still wait for him.
     let questions = app.db.lock().await.questions()?;
     // Who had ordered the work: her report after deciding goes there.

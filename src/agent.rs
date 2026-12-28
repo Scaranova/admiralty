@@ -327,16 +327,29 @@ fn logged_effort(session: &str, id: &str) -> Option<String> {
     let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from)
         .or_else(|| Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".claude")))?;
     let name = format!("{session}.jsonl");
-    let path = std::fs::read_dir(config.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())?;
+    // One folder for each place Claude Code ever worked in: hundreds, looked through once for a session.
+    static FOUND: std::sync::Mutex<Option<std::collections::HashMap<String, std::path::PathBuf>>> = std::sync::Mutex::new(None);
+    let known = FOUND.lock().unwrap().as_ref().and_then(|f| f.get(session).cloned()).filter(|p| p.is_file());
+    let path = match known {
+        Some(p) => p,
+        None => {
+            let p = std::fs::read_dir(config.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())?;
+            FOUND.lock().unwrap().get_or_insert_default().insert(session.into(), p.clone());
+            p
+        }
+    };
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(1 << 20))).ok()?;
-    let mut tail = Vec::new();
-    file.read_to_end(&mut tail).ok()?;
-    String::from_utf8_lossy(&tail).lines().rev().filter(|l| l.contains(id)).find_map(|l| {
-        let v: Value = serde_json::from_str(l).ok()?;
-        if v["message"]["id"] != id { return None; }
-        v["effort"].as_str().map(String::from)
+    // Mostly among the last lines; further back only when they do not hold it.
+    [1u64 << 16, 1 << 20].into_iter().find_map(|back| {
+        file.seek(SeekFrom::Start(len.saturating_sub(back))).ok()?;
+        let mut tail = Vec::new();
+        file.read_to_end(&mut tail).ok()?;
+        String::from_utf8_lossy(&tail).lines().rev().filter(|l| l.contains(id)).find_map(|l| {
+            let v: Value = serde_json::from_str(l).ok()?;
+            if v["message"]["id"] != id { return None; }
+            v["effort"].as_str().map(String::from)
+        })
     })
 }
 
@@ -652,6 +665,9 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
         let _ = child.wait().await;
         reader_app.procs.lock().await.remove(&(ship.id, op));
         reader_app.own_answers.lock().unwrap().remove(&(ship.id, op));
+        reader_app.timers.lock().unwrap().remove(&(ship.id, op));
+        // Before what waited is handed to a new process, whose state it would cover.
+        reader_app.state(ship.id, op, "docked", "");
         // What she had not read is not read by the process that follows her.
         let unread = reader_app.unread.lock().unwrap().remove(&(ship.id, op));
         // Gone mid-turn: a pause repeats her orders when she wakes (the waiting ones are among them); otherwise
@@ -674,7 +690,6 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
             if pids.get(&(ship.id, op)).copied() == pid { pids.remove(&(ship.id, op)); }
         }
         reader_app.set_followed((ship.id, op), vec![]);
-        reader_app.state(ship.id, op, "docked", "");
         reader_app.attention_changed(); // her permission requests went with her
     });
     Ok(tx)
@@ -744,6 +759,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                     Some("thinking") => app.state(ship.id, op, "thinking", ""),
                     Some("tool_use") => {
                         let line = activity(c["name"].as_str().unwrap_or("?"), &c["input"]);
+                        if c["name"] == "CronCreate" { app.timers.lock().unwrap().insert((ship.id, op)); }
                         app.state(ship.id, op, "working", &line);
                         app.post(op, &ship.id.to_string(), "activity", &line).await;
                     }

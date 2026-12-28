@@ -221,6 +221,13 @@ Before 1.2.1 the program showed none: these names stand for commits.
     only if she sends exactly the same call again;
   - long channels open at once: only the latest messages are drawn, older ones appear as you scroll up. The browser's own
     search (Ctrl+F) finds only what is drawn.
+- **1.3.2**:
+  - lighter on the machine: the page moves in small steps, and only while a ship is at work, instead of redrawing at every
+    screen refresh;
+  - a ship an hour on standby has her process closed, and resumes her session at the next message (`ADMIRALTY_REST_S`);
+  - test builds take about 40 % less disk;
+  - a ship's permission request no longer waits for a busy flagship: a quick judge answers the clear ones;
+  - an answered request shows a green check or a red cross, and the ship list scrolls again.
 
 Flexible effort is off by default and needs no other build: turn it on at the start.
 
@@ -347,6 +354,8 @@ A desktop hotkey can open the window, e.g. on Hyprland: `bind = SUPER, A, exec, 
 - **"Always" is not a blank cheque**: it grants that tool for the rest of the operation, except what `src/risk.rs`
   objects to, which is asked for each time. For `Bash` it therefore changes nothing: harmless commands are free anyway.
   File tools are judged by the same rule as a shell command on the same file (secrets, settings, writing elsewhere).
+- A ship on standby for an hour has her `claude` process closed to free its memory (she is shown docked), and her next
+  message resumes her session; `ADMIRALTY_REST_S` sets the delay in seconds, `0` turns this off.
 - `/pause` stops every process carrying the `ADMIRALTY_CREW` mark, that is everything a ship started, including a
   long-lived server or `tmux` she may have launched.
 - Sent files are copies kept beside the database until the operation is cleared or deleted.

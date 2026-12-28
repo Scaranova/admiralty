@@ -1,6 +1,6 @@
 [package]
 name = "admiralty"
-version = "1.3.1"
+version = "1.3.2"
 edition = "2021"
 license = "MIT"
 description = "Command a team of Claude Code agents from a Discord-like chat"
@@ -19,3 +19,10 @@ notify-rust = "4.19.0"
 wry = "0.58.2"
 tao = "0.38.0"
 tower = "0.5"
+
+# Line numbers in a panic, and no more: each ship's worktree has a build of its own, and debug data was most of its size.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
