@@ -97,8 +97,9 @@ header{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 16px;b
 #wdbar{white-space:nowrap}#onlybar button{margin-left:auto;font-size:var(--f1);padding:2px 10px}
 /* ---- The crew: a column of its own in an operation; a direct line shows one large portrait. */
 #pane{flex:1;position:relative;min-height:0;display:flex}
-#stage{position:absolute;top:0;right:0;bottom:0;width:var(--sw,0px);display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px 12px;overflow-y:auto;pointer-events:none}
-#stage>*{pointer-events:auto}#stage.dm{justify-content:center}
+/* Beside the messages, not over them: each scrolls on its own, with its own bar. */
+#stage{flex:none;width:var(--sw,0px);display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px 12px;overflow-y:auto}
+#stage:empty{display:none}#stage.dm{justify-content:safe center}
 .card{display:flex;flex-direction:column;align-items:center;gap:4px;flex:none;width:100%}
 .op .card{padding:12px 8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r3)}
 .op .card.thinking,.op .card.working{border-color:var(--line2)}.op .card.waiting{border-color:var(--warn)}.op .card.error{border-color:var(--red)}
@@ -119,7 +120,8 @@ header{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 16px;b
 .bdg{display:inline-flex;align-items:center;gap:4px;font-size:var(--f0);line-height:18px;padding:0 6px;border-radius:var(--r1);background:var(--panel2);color:var(--ink2);margin-left:6px;vertical-align:middle;white-space:nowrap}
 .bdg svg{width:11px;height:11px}.bdg.rank{background:var(--tint);color:var(--gold)}.bdg.flag{background:#c23b2e33;color:var(--red)}.bdg svg,.bdg img{display:block}.bdg.ico{background:none;padding:0 2px;margin-left:2px}
 /* ---- Messages */
-#log{flex:1;overflow:auto;padding:16px 20px;padding-right:calc(var(--sw,0px) + 20px)}
+.vd{font-weight:700;white-space:nowrap}.vd.ok{color:var(--ok)}.vd.no{color:var(--red)}
+#log{flex:1;min-width:0;overflow:auto;padding:16px 20px}
 /* Seigaiha, the wave pattern, fading in at the foot. */
 #pane::before{content:"";position:absolute;inset:auto 0 0;height:160px;pointer-events:none;opacity:.5;
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='24'%3E%3Cdefs%3E%3Cg id='a' fill='%230a1322' stroke='%23243854'%3E%3Ccircle r='23.5'/%3E%3Ccircle r='16'/%3E%3Ccircle r='8.5'/%3E%3C/g%3E%3C/defs%3E%3Cuse href='%23a'/%3E%3Cuse href='%23a' x='48'/%3E%3Cuse href='%23a' x='24' y='12'/%3E%3Cuse href='%23a' y='24'/%3E%3Cuse href='%23a' x='48' y='24'/%3E%3Cuse href='%23a' x='24' y='36'/%3E%3C/svg%3E");
@@ -230,11 +232,11 @@ form button{display:flex;align-items:center;gap:8px;height:40px;padding:0 16px}
   #tools{width:100%;gap:0}#tools button{flex:1 1 0;min-width:0;flex-direction:column;gap:1px;padding:5px 0 3px;font-size:10px}#tools .i{width:18px;height:18px}
   #pinbtn .n:not(:empty){position:absolute;top:1px;left:calc(50% + 6px);font-size:9px;padding:0 4px}
   #pane{flex-direction:column}
-  #stage{order:-1;position:static;width:auto!important;flex:none;flex-direction:row;justify-content:flex-start!important;overflow-x:auto;overflow-y:hidden;padding:8px 10px;gap:8px;border-bottom:1px solid var(--line)}
+  #stage{order:-1;width:auto!important;flex:none;flex-direction:row;justify-content:flex-start!important;overflow-x:auto;overflow-y:hidden;padding:8px 10px;gap:8px;border-bottom:1px solid var(--line)}
   #stage .card{display:grid;grid-template-columns:auto auto;gap:0 10px;align-items:center;width:auto;padding:6px 12px 6px 8px;text-align:left}
   #stage .bust,#stage.dm .bust{width:40px;grid-row:1/9}#stage .bust.none{width:32px;height:36px}#stage.dm .card b,#stage .card b{font-size:var(--f3)}
   #stage .info,#stage .card>div:not([class]){display:none}#stage .card .st{max-width:140px;font-size:var(--f0);text-align:left}
-  #log{padding:10px 12px}
+  #log{padding:10px 12px;min-height:0}
   .acts,.thr,.notice{margin-left:0}
   #cols{grid-template-columns:minmax(0,1fr);padding:12px}#plans{padding:10px 12px 0}
   form{margin:0 8px 8px}#typing{padding:2px 14px 0}form button .t{display:none}form button{width:44px;padding:0;justify-content:center}
@@ -283,7 +285,9 @@ const EMBED=(()=>{const q=new URLSearchParams(location.search);if(q.get('embed')
   const id=k=>{const v=q.get(k);return v===null?null:/^[1-9]\d{0,14}$/.test(v)?+v:NaN}
   return{op:id('op'),ship:id('ship'),only:false,arrived:false}})()
 // Filtered to one ship: her messages, and the Admiral's that name her.
-const shown=m=>{if(!EMBED?.only)return true;const s=ship(EMBED.ship)
+// A supervisor's written answer to a request (src/verdict.rs) is for the daemon: the request itself shows the result.
+const verdict=m=>m.kind==='text'&&/^\d+$/.test(m.author)&&/^(\s*(GRANT \d+|REFUSE \d+: .+)\s*(\n|$))+$/.test(m.body)
+const shown=m=>{if(verdict(m))return false;if(!EMBED?.only)return true;const s=ship(EMBED.ship)
   return String(m.author)===String(EMBED.ship)||m.author==='admiral'&&!!s&&(m.body.match(/@\w+/g)||[]).some(n=>n.slice(1).toLowerCase()===s.name.toLowerCase())}
 const ship=id=>S.ships.find(s=>String(s.id)===String(id))
 const ST={standby:'Standby',docked:'Docked',thinking:'Thinking',working:'In action',waiting:'Awaiting orders',error:'Damaged'}
@@ -654,7 +658,7 @@ S.live=(()=>{try{return localStorage.getItem('admiralty-live')!=='0'}catch(e){re
 $('livebtn').classList.toggle('on',S.live)
 $('livebtn').onclick=()=>{S.live=!S.live;try{localStorage.setItem('admiralty-live',S.live?'1':'0')}catch(e){};$('livebtn').classList.toggle('on',S.live);stage()}
 // Live portraits react to what happens: she talks while her message arrives, smiles at a success.
-function liven(m){if(!S.live)return;const sh=ship(m.author)
+function liven(m){if(!S.live||verdict(m))return;const sh=ship(m.author)
   if(sh&&m.kind==='text')Rig.each(sh.name.toLowerCase(),p=>p.say(m.body))
   else if(sh)Rig.each(sh.name.toLowerCase(),p=>p.react('ping'))
   if(m.author==='system'&&/^(✅|🔴→🟢|⚓ .* merged)/u.test(m.body)){const n=(m.body.match(/@(\w+)/)||[])[1]
@@ -804,7 +808,8 @@ function render(m){
   if(m.kind==='permission'){const p=JSON.parse(m.body)
     body=`<div class="box"><div class="lbl">${ic('perm')}${p.to===s.name?'Her own review of a risky action':`Permission request${p.to&&p.to!=='Admiral'?` to @${esc(p.to)}`:''}`}</div><b>${esc(p.summary)}</b>${p.status==='pending'
       ?`<div class="btns"><button data-perm="${p.id}" data-allow="1">Allow</button><button class="ghost" data-perm="${p.id}" data-allow="1" data-always="1" title="Allow ${esc(p.tool)} for this ship in this channel from now on. What is risky is still asked for each time">Always</button><button class="ghost" data-perm="${p.id}" data-allow="0">Deny</button></div>`
-      :` — ${p.status==='allowed'?'allowed':p.status==='paused'?'stopped by the pause':p.status==='expired'?'expired: Admiralty was restarted':p.to===s.name?'not run yet':'denied'}${p.reason?` (${esc(p.reason)})`:''}`}</div>`}
+      :p.status==='allowed'?` <span class="vd ok">✓ Allowed</span>${p.reason?` (${esc(p.reason)})`:''}`:p.status==='denied'&&p.to!==s.name?` <span class="vd no">✗ Refused</span>${p.reason?` (${esc(p.reason)})`:''}`
+      :` — ${p.status==='paused'?'stopped by the pause':p.status==='expired'?'expired: Admiralty was restarted':'not run yet'}${p.reason?` (${esc(p.reason)})`:''}`}</div>`}
   if(m.kind==='question'){const q=JSON.parse(m.body)
     body=`<div class="box"><div class="lbl">${ic('ask')}Question</div><div class="md">${md(q.question)}</div><div class="btns">${(Array.isArray(q.options)?q.options:[]).map(o=>`<button class="ghost" data-answer="${esc(q.ship)}" data-text="${esc(o)} [question ${m.id}]">${esc(o)}</button>`).join('')}</div>${asked(q)}</div>`}
   if(m.kind==='file'){const f=JSON.parse(m.body),fs=f.files?.length?f.files:[f],many=fs.filter(x=>PIC.test(x.name)).length>1
@@ -978,7 +983,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
     if(['think','model','levels'].includes(v.kind))return
     if(v.kind==='message')notify(v.message)
     if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){const was=m.body;m.body=v.body;if(m.kind==='permission'&&!/"to":"Admiral"/.test(was))notify({...m,op:v.op??S.cur});const el=document.querySelector(`[data-id="${v.id}"]`);if(el)el.outerHTML=render(m)}}
-    if(v.kind==='message'&&v.message.op!==S.cur&&v.message.author!=='admiral'&&v.message.kind!=='activity'){const p=v.message.op;S.unread.add(p);if(callsMe(v.message))S.pings[p]=(S.pings[p]||0)+1;saveUnread();side()}
+    if(v.kind==='message'&&v.message.op!==S.cur&&v.message.author!=='admiral'&&v.message.kind!=='activity'&&!verdict(v.message)){const p=v.message.op;S.unread.add(p);if(callsMe(v.message))S.pings[p]=(S.pings[p]||0)+1;saveUnread();side()}
     if(v.kind==='brief')load()
     if(v.kind==='message'&&v.message.op===S.cur){const l=$('log'),end=v.message.author==='admiral'||l.scrollHeight-l.scrollTop-l.clientHeight<80
       S.msgs.push(v.message);if(end&&S.msgs.length-S.from>DRAWN)relog();else place(v.message,l)
