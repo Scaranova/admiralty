@@ -58,8 +58,8 @@ firewall /etc/ufw/ufw.conf
 echo "No login: anyone on this network can command the ships. Stop with Ctrl+C."
 echo
 
-# What the benchmark was run with, on unless set to 0 (docs/efficiency-switches.md): ADMIRALTY_CACHE_5M=0 ./lan.sh
-for switch in SHORT_TOOLS ONE_CALL_VERDICT CACHE_5M COMPACT_BY_DEBT COMPACT_AT_EXPIRY; do
+# The quick judge of requests, and what the benchmark was run with: on unless set to 0 (docs/efficiency-switches.md): ADMIRALTY_CACHE_5M=0 ./lan.sh
+for switch in QUICK_JUDGE SHORT_TOOLS ONE_CALL_VERDICT CACHE_5M COMPACT_BY_DEBT COMPACT_AT_EXPIRY; do
     name="ADMIRALTY_$switch"
     export "$name=${!name:-1}"
 done

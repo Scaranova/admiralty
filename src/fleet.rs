@@ -808,6 +808,7 @@ async fn self_review(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value, why:
 
 /// Puts a request to `sup`, or to the Admiral, and waits for the answer. `why`: what the risk rule has against it.
 async fn put_to(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value, why: Option<String>, sup: Option<crate::db::Ship>) -> R {
+    let objection = why.clone().unwrap_or_default();
     let why = why.map(|w| format!("Why it is asked: {w}\n")).unwrap_or_default();
     let id = app.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, mut rx) = oneshot::channel();
@@ -831,11 +832,24 @@ async fn put_to(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value, why: Opti
     app.emit(json!({"kind": "message", "message": msg}));
     if sup.is_none() { app.attention_changed(); }
     app.state(me.id, op, "waiting", &format!("asks @{to}: {summary}"));
+    // In a turn, she would read it only at its end. An answer that comes first (a button) ends the reading.
+    let mut early = None;
+    if let Some(x) = sup.as_ref().filter(|x| crate::switches::on(crate::switches::QUICK_JUDGE) && app.busy.lock().unwrap().contains(&(x.id, op))) {
+        let o = app.db.lock().await.operation(op).map_err(err)?.ok_or_else(|| err("no such operation"))?;
+        early = tokio::select! {
+            biased;
+            r = &mut rx => Some(r),
+            yes = crate::quick::grants(&app, &me, &o, s(&b, "tool_name"), &b["input"], &objection) =>
+                // Whoever takes it out of the list has settled it.
+                if yes && app.pending.lock().await.remove(&id).is_some() { Some(Ok((true, format!("Quick judge: @{} was busy", x.name)))) } else { None },
+        };
+    }
     match &sup {
+        _ if early.is_some() => {}
         Some(x) => crate::deliver(app.clone(), x.clone(), op, &me.name, &request).await.map_err(err)?,
         None => { if msg.calls != Some(false) { notify(&format!("{} requests permission", me.name), &summary) } }
     }
-    let answer = match tokio::time::timeout(std::time::Duration::from_secs(600), &mut rx).await {
+    let answer = if let Some(r) = early { r } else { match tokio::time::timeout(std::time::Duration::from_secs(600), &mut rx).await {
         Ok(r) => r,
         Err(_) => {
             // False when it was settled at this very moment.
@@ -847,7 +861,7 @@ async fn put_to(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value, why: Opti
             }
             rx.await
         }
-    };
+    } };
     // Dropped unanswered: she was stopped, and her state is no longer this request's to say.
     let stopped = answer.is_err();
     let (allow, reason) = answer.unwrap_or((false, "The ship was stopped.".into()));

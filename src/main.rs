@@ -25,6 +25,7 @@ mod ladder;
 mod models;
 mod named;
 mod proof;
+mod quick;
 mod hub;
 mod pause;
 mod review;

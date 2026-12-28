@@ -116,7 +116,8 @@ a web UI, and an optional desktop window.
   sandbox, and a script can do anything you can.
 - Claude Code permission requests appear in the chat with Allow / Always / Deny buttons.
 - In an operation, a ship asks her supervisor first (escorts and destroyers their escort leader, the others the
-  flagship), who answers in your place. You can still decide first, and the request comes back to you after ten
+  flagship), who answers in your place. While she is in the middle of a turn, a quick judge (a small model that can only
+  grant what is plainly fine) reads the request at once, and leaves the rest to her. You can still decide first, and the request comes back to you after ten
   minutes without an answer. On a direct line, you decide.
 
 **Control and cost**
@@ -227,7 +228,7 @@ Flexible effort is off by default and needs no other build: turn it on at the st
 ADMIRALTY_LADDER=1 ./lan.sh     # or in front of ./target/release/admiralty
 ```
 
-`./lan.sh` turns five cost switches on, the ones 1.2.0 is benchmarked with; `=0` turns one off (`ADMIRALTY_CACHE_5M=0 ./lan.sh`).
+`./lan.sh` turns on the quick judge of permission requests and five cost switches, the ones 1.2.0 is benchmarked with; `=0` turns one off (`ADMIRALTY_CACHE_5M=0 ./lan.sh`).
 Started directly, `./target/release/admiralty` has every switch off unless you set it.
 The five were measured together: no gain is proven for any single one. No run had a real pause, so
 `ADMIRALTY_COMPACT_AT_EXPIRY` and the five-minute cache are untested there. If anything looks odd, turn off

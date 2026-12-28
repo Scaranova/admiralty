@@ -15,6 +15,9 @@ pub const SHORT_TOOLS_LIST: &str = "Bash,Read,Edit,Write,ToolSearch,TaskStop,Web
 /// Supervisors answer permission requests with a line of text (verdict.rs).
 pub const ONE_CALL_VERDICT: &str = "ADMIRALTY_ONE_CALL_VERDICT";
 
+/// A request to a supervisor who is in a turn is read at once by a small model, which may grant it (quick.rs).
+pub const QUICK_JUDGE: &str = "ADMIRALTY_QUICK_JUDGE";
+
 /// A ship at work on an order is compacted when it ends rather than in the middle (agent.rs, auto_compact).
 pub const COMPACT_ON_ORDER_END: &str = "ADMIRALTY_COMPACT_ON_ORDER_END";
 

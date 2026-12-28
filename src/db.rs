@@ -534,9 +534,13 @@ impl Db {
 
     /// The last messages of one kind a ship wrote in an operation, newest first.
     pub fn last_of_kind(&self, op: i64, ship: i64, kind: &str, max: i64) -> Result<Vec<Message>> {
+        self.last_of_kind_by(op, &ship.to_string(), kind, max)
+    }
+
+    pub fn last_of_kind_by(&self, op: i64, author: &str, kind: &str, max: i64) -> Result<Vec<Message>> {
         let mut s = self.0.prepare("SELECT id,op,author,kind,body,at,COALESCE(thread,0),calls FROM messages
             WHERE op=? AND author=? AND kind=? ORDER BY id DESC LIMIT ?")?;
-        let v = s.query_map(params![op, ship.to_string(), kind, max], |r| Ok(Message { id: r.get(0)?, op: r.get(1)?, author: r.get(2)?,
+        let v = s.query_map(params![op, author, kind, max], |r| Ok(Message { id: r.get(0)?, op: r.get(1)?, author: r.get(2)?,
             kind: r.get(3)?, body: r.get(4)?, at: r.get(5)?, thread: r.get(6)?, calls: r.get::<_, Option<i64>>(7)?.map(|c| c != 0) }))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }

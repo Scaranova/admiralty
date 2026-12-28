@@ -513,6 +513,57 @@ def a_text_verdict_grants(f):
     assert len([t for t in f.got("Nagato") if "GRANT" in t]) == 1
 
 
+def judged_quickly(f, command, *nagato):
+    """@Mutsu asks while @Nagato is in a turn of three seconds: how often the quick judge was called, and the answer."""
+    f.order("@Mutsu join")
+    f.idle()
+    f.order("@Nagato go", ["sleep", 3])
+    f.until(lambda: any(s["state"] == "thinking" for s in f.api("snapshot")["states"]))
+    f.order("@Mutsu go", ["approve", {"tool_name": "Bash", "input": {"command": command}}])
+
+
+calls = lambda f: [a for a in f.entries("nobody", "args") if any("quick judge" in x for x in a)]
+
+
+def a_busy_supervisor_keeps_nobody_waiting(f):
+    judged_quickly(f, "rm x")
+    f.until(lambda: f.entries("Mutsu", "answer"))
+    assert any(s["state"] == "thinking" and s["ship"] == f.id["Nagato"] for s in f.api("snapshot")["states"]), "it waited for her turn"
+    assert f.entries("Mutsu", "answer")[-1]["allow"] is True and len(calls(f)) == 1
+    f.idle()
+    assert not [t for t in f.got("Nagato") if "Permission request" in t], f.got("Nagato")
+    v = json.loads(f.sql("SELECT body FROM messages WHERE kind='permission'")[0][0])
+    assert v["status"] == "allowed" and "Quick judge" in v["reason"], v
+    # Free, she answers herself.
+    f.order("@Mutsu go", ["approve", RM])
+    f.until(lambda: [t for t in f.got("Nagato") if "Permission request" in t])
+    f.until(lambda: len(f.entries("Mutsu", "answer")) == 2)
+    assert len(calls(f)) == 1
+
+
+def what_the_quick_judge_leaves_goes_to_her(f):
+    judged_quickly(f, "rm x")
+    f.until(lambda: f.entries("Mutsu", "answer"))
+    assert f.entries("Mutsu", "answer")[-1] == {"allow": False, "message": "Denied by @Nagato: no need"} and len(calls(f)) == 1
+    f.idle()
+
+
+def a_push_is_never_put_to_the_quick_judge(f):
+    judged_quickly(f, "git push origin main")
+    f.until(lambda: f.entries("Mutsu", "answer"))
+    assert f.entries("Mutsu", "answer")[-1]["allow"] is False and not calls(f)
+    f.idle()
+
+
+def a_button_is_quicker_than_the_quick_judge(f):
+    judged_quickly(f, "rm x")
+    f.api(f"permissions/{pending(f)}", {"allow": False})
+    f.until(lambda: f.entries("Mutsu", "answer"))
+    assert f.entries("Mutsu", "answer")[-1]["allow"] is False
+    f.idle()
+    assert not [t for t in f.got("Nagato") if "Permission request" in t], f.got("Nagato")
+
+
 def a_loose_verdict_does_not(f):
     r = f.tell("Mutsu", "approve", RM)
     assert r["allow"] is False and r["message"] == "Denied by @Nagato: no need", r
@@ -2247,6 +2298,11 @@ TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S":
          (edits_in_the_worktrees_are_granted, {}), (a_second_daemon_leaves_the_database_alone, {}), (tools_are_as_shipped, {}), (night_watch_has_a_plan, {}), (night_watch_calls_only_for_reports, {}), (tools_are_few, {"ADMIRALTY_SHORT_TOOLS": "1"}), (every_named_ship_is_started, {}), (named_ships_are_not_started, {"ADMIRALTY_NAMED_NO_START": "1"}), (a_rebased_step_is_reviewed_from_the_main_line, {}), (a_report_arrives_whole, {}), (a_report_with_the_order_still_open_says_so, {}), (an_order_closed_by_its_ship_recalls_the_plan_step, {}), (an_order_is_under_way_until_it_is_done, {}), (an_open_order_is_told_when_nothing_goes_on, {}), (an_old_question_does_not_hide_an_open_order, {}), (nobody_is_told_to_close_an_order_in_review, {"FAKE_OFFICER_S": "2"}), (the_output_folder_needs_no_permission, {}), (a_request_does_not_lose_the_report, {}), (model_is_kept, {}), (an_effort_ends_with_its_order, {}), (an_unchosen_effort_follows_the_model, {}), (an_unchosen_effort_does_not_judge_at_low, {}), (a_light_model_does_not_judge, {**ON, "FAKE_VERDICTS": '["GRANT {id}"]'}), (spending_is_recorded, {}),
          (steps_are_reviewed_once, {"FAKE_OFFICER_S": "2"})]
 LADDER = {"ADMIRALTY_LADDER": "1"}
+QUICK = {**ON, "ADMIRALTY_QUICK_JUDGE": "1", "FAKE_VERDICTS": '["REFUSE {id}: no need"]'}
+TESTS += [(a_busy_supervisor_keeps_nobody_waiting, {**QUICK, "FAKE_OFFICER_SAYS": "GRANT"}),
+          *[(what_the_quick_judge_leaves_goes_to_her, {**QUICK, "FAKE_OFFICER_SAYS": t}) for t in ("LEAVE: unsure", "GRANT, I think", "")],
+          (a_push_is_never_put_to_the_quick_judge, {**QUICK, "FAKE_OFFICER_SAYS": "GRANT"}),
+          (a_button_is_quicker_than_the_quick_judge, {**QUICK, "FAKE_OFFICER_SAYS": "GRANT", "FAKE_OFFICER_S": "2"})]
 FAULTS = {"FAKE_OFFICER_SAYS": "1. high start:1 broken"}
 # The ladder changes nothing that these check.
 TESTS += [(test, {**env, **LADDER}) for test, env in TESTS]

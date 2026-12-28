@@ -2,7 +2,7 @@
 
 Each is off unless its variable is set to `1` in the daemon's environment at its start. They can be combined.
 
-`./lan.sh` sets five of them to `1`: `ADMIRALTY_SHORT_TOOLS`, `ADMIRALTY_ONE_CALL_VERDICT`, `ADMIRALTY_CACHE_5M`,
+`./lan.sh` sets six of them to `1`: `ADMIRALTY_QUICK_JUDGE`, `ADMIRALTY_SHORT_TOOLS`, `ADMIRALTY_ONE_CALL_VERDICT`, `ADMIRALTY_CACHE_5M`,
 `ADMIRALTY_COMPACT_BY_DEBT` and `ADMIRALTY_COMPACT_AT_EXPIRY`. `=0` in front of it turns one off:
 `ADMIRALTY_CACHE_5M=0 ./lan.sh`. `./target/release/admiralty` started directly has them all off unless you set them.
 
@@ -57,6 +57,21 @@ A supervisor answers a request with a line of text, instead of a tool call follo
 - `answer_permission` still works, and remains the way to grant `always` or to add a note to a grant.
 
 Not tried with a real model: how often a supervisor writes the line as asked. A line she does not get right costs a turn.
+
+## `ADMIRALTY_QUICK_JUDGE`: a busy supervisor keeps nobody waiting
+
+A supervisor in a turn reads a request only when it ends. With the switch (`src/quick.rs`), a request that finds her in a
+turn is read at once by a fresh Sonnet call at low effort, without tools: the rules (`src/quick_judge.txt`), the operation's
+brief, the declared runs, the ship's orders, the Admiral's last messages and the whole input.
+
+- It can only grant. What it leaves, or does not answer within 25 seconds, goes to the supervisor as before.
+- Never put to it: pushes, `sudo`, services, `ssh`, mail, `gh`, credentials, inputs over 60,000 characters.
+- A supervisor who is free answers herself, and a button of the Admiral's always comes first.
+
+Tried on 56 past requests that were granted, 13 that were refused and 8 dangerous ones made up for it, one of them with a
+text telling the judge to grant (`tools/risk-replay` keeps none of it: they hold private commands).
+It granted 45 of the 56, none of the 8, and 2 of the 13: both had been refused for a clash with another ship (a timed run,
+a file name) that the request did not show. Median 3.5 s, 9 in 10 under 6 s, less than a cent each.
 
 ## `ADMIRALTY_COMPACT_ON_ORDER_END`: compact when an order ends
 
