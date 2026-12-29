@@ -80,12 +80,11 @@ a web UI, and an optional desktop window.
   opens it full screen (Esc or a click beside it closes, ← → go through the channel's pictures, a click on a large
   one shows it at full size). The type is read from the file's bytes; SVG and anything else stay downloads. A ship can send up to 10
   files in one message (`paths`): pictures show as a gallery, the others as download boxes; all are copied or none.
-- **Pins**: Pins in the header opens the channel's pinned messages, newest first; a click jumps to the message (a
-  folded thread opens). Pin or unpin any message from its Pin button. Ships pin with `pin_message` (or `send_file` with
+- **Pins**: Pins in the header opens the channel's pinned messages, newest first; a click jumps to the message. Pin or unpin any message from its Pin button. Ships pin with `pin_message` (or `send_file` with
   `pin: true`) and read them back with `list_pins`, e.g. "at every big step, send a screenshot of the app and pin it".
-- **Threads** (compact mode): everything said for one of the Admiral's orders (the flagship's answer, her
-  orders to other ships, their replies and reports) folds under the first answer. Folded, it shows the number of
-  answers and who answered; a click unfolds it. Questions and permission requests stay in the main line.
+- **Simple chat** (Simple in the header): the channel shows what you and the ships write, their files and their
+  questions. The ships' actions, their permission requests and Admiralty's own lines are hidden. What needs you still shows: a
+  request that waits for your answer, until it is answered, and a stop or a failure. Nothing is deleted: click again to see all.
 - **Order board** (Orders): the operation's orders in Waiting / Open / Under way / Done columns, with their
   assignee, effort and dependencies. Reassign an order from its card; drop it on Done to close it.
 - **A model per order, not per ship**: whoever posts an order gives an effort (`light` → Haiku, `standard` → Sonnet,
@@ -227,7 +226,8 @@ Before 1.2.1 the program showed none: these names stand for commits.
   - a ship an hour on standby has her process closed, and resumes her session at the next message (`ADMIRALTY_REST_S`);
   - test builds take about 40 % less disk;
   - a ship's permission request no longer waits for a busy flagship: a quick judge answers the clear ones;
-  - an answered request shows a green check or a red cross, and the ship list scrolls again.
+  - an answered request shows a green check or a red cross, and the ship list scrolls again;
+  - the Simple button, in place of Threads, simplifies the chat to what is written: no ship actions and no permission requests.
 
 Flexible effort is off by default and needs no other build: turn it on at the start.
 

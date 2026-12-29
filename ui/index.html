@@ -165,8 +165,6 @@ div.av{color:var(--on-gold)}
 .msg:hover .pinme,.pinme:focus-visible{display:block}.msg .pinme:hover{border-color:var(--gold)}.msg .pinned{margin-left:6px;color:var(--gold)}.msg .pinned .i{width:13px;height:13px;vertical-align:-2px}
 .msg.flash{animation:flash 1.6s ease-out}@media (prefers-reduced-motion:reduce){.msg.flash{background:var(--tint);outline:2px solid var(--gold)}}@keyframes flash{0%,30%{background:var(--tint)}100%{background:transparent}}
 /* Compact mode: the answers to an order fold under it. */
-.thr{margin:2px 0 10px 50px}.thr .ts{cursor:pointer;font-size:var(--f1);color:var(--ink2);display:inline-flex;gap:6px;align-items:center;padding:3px 10px;border:1px solid var(--line);border-radius:var(--r2);background:var(--panel);user-select:none}
-.thr .ts:hover{color:var(--ink);border-color:var(--gold)}.thr .tb{border-left:2px solid var(--line);margin:6px 0 0 6px;padding-left:14px}
 /* Pictures: several in one message make a gallery, other files follow. The file box shows only if a picture cannot. */
 .attw{margin-top:6px}.attw:not(.bad) .file{display:none}.attw.bad .att{display:none}
 .att{display:block;max-width:min(420px,100%);max-height:320px;border-radius:var(--r2);cursor:zoom-in;border:1px solid var(--line)}
@@ -239,7 +237,7 @@ form button{display:flex;align-items:center;gap:8px;height:40px;padding:0 16px}
   #stage .bust,#stage.dm .bust{width:40px;grid-row:1/9}#stage .bust.none{width:32px;height:36px}#stage.dm .card b,#stage .card b{font-size:var(--f3)}
   #stage .info,#stage .card>div:not([class]){display:none}#stage .card .st{max-width:140px;font-size:var(--f0);text-align:left}
   #log{padding:10px 12px;min-height:0}
-  .acts,.thr,.notice{margin-left:0}
+  .acts,.notice{margin-left:0}
   #cols{grid-template-columns:minmax(0,1fr);padding:12px}#plans{padding:10px 12px 0}
   form{margin:0 8px 8px}#typing{padding:2px 14px 0}form button .t{display:none}form button{width:44px;padding:0;justify-content:center}
   #mention{left:8px;bottom:70px;max-width:calc(100% - 16px)}
@@ -254,7 +252,7 @@ body.embed header{min-height:0;padding:4px 8px}body.embed #tools{width:100%}
 </style>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6ZM12 13v7"/></symbol><symbol id="i-live" viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20c.8-3.6 3.8-5.5 7.500-5.500s6.700 1.900 7.500 5.500"/></symbol><symbol id="i-threads" viewBox="0 0 24 24"><path d="M5 5h14M5 5v11a2 2 0 0 0 2 2h3M5 11h5M13 11h6M13 18h6"/></symbol><symbol id="i-board" viewBox="0 0 24 24"><path d="M4 5h4.500v14H4zM10 5h4.500v9H10zM16 5h4v6h-4z"/></symbol><symbol id="i-compact" viewBox="0 0 24 24"><path d="M12 3v6M9 6.500 12 9l3-2.500M12 21v-6M9 17.500 12 15l3 2.500M4 12h16"/></symbol><symbol id="i-clear" viewBox="0 0 24 24"><path d="M14 4 9.500 11M7 10l6 4-2 6c-3 0-6-1-8-3 2-1.500 3-4 4-7ZM16 20h5M17 16h4"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5.500h6L11 8h10v11H3z"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3.500-6.500L4 12ZM11.500 13.500 20 4"/></symbol><symbol id="i-office" viewBox="0 0 24 24"><path d="M4 20h16M6 20V10h12v10M9 10V6h6v4M12 6V3M9.500 13.500h1M13.500 13.500h1M11 20v-3h2v3"/></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></symbol><symbol id="i-perm" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></symbol><symbol id="i-ask" viewBox="0 0 24 24"><path d="M4 5h16v11H11l-4 4v-4H4zM12 13.500v.1M10 8.500a2 2 0 1 1 2.700 1.900c-.5.2-.7.500-.7 1"/></symbol></svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6ZM12 13v7"/></symbol><symbol id="i-live" viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20c.8-3.6 3.8-5.5 7.500-5.500s6.700 1.900 7.500 5.500"/></symbol><symbol id="i-talk" viewBox="0 0 24 24"><path d="M4 5h16v11h-9l-4 4v-4H4zM8 9h8M8 12h5"/></symbol><symbol id="i-board" viewBox="0 0 24 24"><path d="M4 5h4.500v14H4zM10 5h4.500v9H10zM16 5h4v6h-4z"/></symbol><symbol id="i-compact" viewBox="0 0 24 24"><path d="M12 3v6M9 6.500 12 9l3-2.500M12 21v-6M9 17.500 12 15l3 2.500M4 12h16"/></symbol><symbol id="i-clear" viewBox="0 0 24 24"><path d="M14 4 9.500 11M7 10l6 4-2 6c-3 0-6-1-8-3 2-1.500 3-4 4-7ZM16 20h5M17 16h4"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5.500h6L11 8h10v11H3z"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3.500-6.500L4 12ZM11.500 13.500 20 4"/></symbol><symbol id="i-office" viewBox="0 0 24 24"><path d="M4 20h16M6 20V10h12v10M9 10V6h6v4M12 6V3M9.500 13.500h1M13.500 13.500h1M11 20v-3h2v3"/></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></symbol><symbol id="i-perm" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></symbol><symbol id="i-ask" viewBox="0 0 24 24"><path d="M4 5h16v11H11l-4 4v-4H4zM12 13.500v.1M10 8.500a2 2 0 1 1 2.700 1.900c-.5.2-.7.500-.7 1"/></symbol></svg>
 <aside>
   <h1 id="logo">Admiralty<span class="jp" lang="ja" aria-hidden="true">鎮守府</span></h1>
   <div id="usage" class="box2"><div class="uh" id="utog" title="Show or hide the gauges" role="button" tabindex="0" aria-expanded="false" aria-controls="upanel"><span class="arr">▸</span>Plan usage<button id="uref" title="Ask for the current figures">⟳</button><span id="uat"></span></div><div id="ubars">unknown yet</div>
@@ -270,7 +268,7 @@ body.embed header{min-height:0;padding:4px 8px}body.embed #tools{width:100%}
   <p id="ver" hidden></p>
 </aside>
 <main>
-  <header><button class="ghost" id="menu" title="Operations" aria-label="Operations"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button><span id="title">Naval base — awaiting orders</span><span id="tools" hidden><button class="ghost" id="pinbtn" title="Pinned messages of this channel"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span class="t">Pins</span><span class="n"></span></button><button class="ghost" id="livebtn" title="Live portraits: the ships move, blink, look at the cursor and talk"><svg class="i" aria-hidden="true"><use href="#i-live"/></svg><span class="t">Live</span></button><button class="ghost" id="thrbtn" title="Compact mode: the answers to an order fold under it"><svg class="i" aria-hidden="true"><use href="#i-threads"/></svg><span class="t">Threads</span></button><button class="ghost" id="boardbtn" title="The orders of this channel, by state, and the operations plan"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg><span class="t">Orders</span></button><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays"><svg class="i" aria-hidden="true"><use href="#i-compact"/></svg><span class="t">Compact</span></button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context"><svg class="i" aria-hidden="true"><use href="#i-clear"/></svg><span class="t">Clear</span></button><button class="ghost" id="del" title="Delete this channel"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg><span class="t">Delete</span></button></span></header>
+  <header><button class="ghost" id="menu" title="Operations" aria-label="Operations"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button><span id="title">Naval base — awaiting orders</span><span id="tools" hidden><button class="ghost" id="pinbtn" title="Pinned messages of this channel"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span class="t">Pins</span><span class="n"></span></button><button class="ghost" id="livebtn" title="Live portraits: the ships move, blink, look at the cursor and talk"><svg class="i" aria-hidden="true"><use href="#i-live"/></svg><span class="t">Live</span></button><button class="ghost" id="simplebtn" title="Simple chat: only the messages. Hides the ships' actions, their permission requests and Admiralty's own lines. What waits for you still shows"><svg class="i" aria-hidden="true"><use href="#i-talk"/></svg><span class="t">Simple</span></button><button class="ghost" id="boardbtn" title="The orders of this channel, by state, and the operations plan"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg><span class="t">Orders</span></button><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays"><svg class="i" aria-hidden="true"><use href="#i-compact"/></svg><span class="t">Compact</span></button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context"><svg class="i" aria-hidden="true"><use href="#i-clear"/></svg><span class="t">Clear</span></button><button class="ghost" id="del" title="Delete this channel"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg><span class="t">Delete</span></button></span></header>
   <div id="paused" hidden><span></span><button>Resume</button></div>
   <div id="onlybar" hidden><span></span><button class="ghost" type="button"></button></div>
   <div id="wdbar">Home port <input id="wd"></div>
@@ -289,7 +287,11 @@ const EMBED=(()=>{const q=new URLSearchParams(location.search);if(q.get('embed')
 // Filtered to one ship: her messages, and the Admiral's that name her.
 // A supervisor's written answer to a request (src/verdict.rs) is for the daemon: the request itself shows the result.
 const verdict=m=>m.kind==='text'&&/^\d+$/.test(m.author)&&/^(\s*(GRANT \d+|REFUSE \d+: .+)\s*(\n|$))+$/.test(m.body)
-const shown=m=>{if(verdict(m))return false;if(!EMBED?.only)return true;const s=ship(EMBED.ship)
+// Simple chat: what the ships and the Admiral say, files and questions. A request that waits for him still shows until it
+// is answered, and so do the lines of Admiralty's that tell him something has stopped.
+const simple=m=>m.kind==='activity'?false:m.kind==='permission'?/"status":"pending"/.test(m.body)&&/"to":"Admiral"/.test(m.body)
+  :m.author!=='system'||/@admiral\b|the Admiral|reports damage|^(⛔|⏸|▶ Fleet)/iu.test(m.body)
+const shown=m=>{if(verdict(m)||S.simple&&!simple(m))return false;if(!EMBED?.only)return true;const s=ship(EMBED.ship)
   return String(m.author)===String(EMBED.ship)||m.author==='admiral'&&!!s&&(m.body.match(/@\w+/g)||[]).some(n=>n.slice(1).toLowerCase()===s.name.toLowerCase())}
 const ship=id=>S.ships.find(s=>String(s.id)===String(id))
 const ST={standby:'Standby',docked:'Docked',thinking:'Thinking',working:'In action',waiting:'Awaiting orders',error:'Damaged'}
@@ -654,16 +656,7 @@ function refresh(){stage();side();board();finPlan();$('boardbtn').hidden=!S.cur;
 // Tool activity folds into one collapsed line per ship between two messages.
 const actSummary=(g,last)=>{const n=g.querySelectorAll('.act').length
   return `⚙ ${esc(ship(g.dataset.ship)?.name||'')} · ${n} action${n>1?'s':''} · ${esc(last)}`}
-// Compact mode: a message of a thread goes under the order that opened it, if that order is on screen.
-function place(m,l){if(!shown(m))return;const root=S.compact&&m.thread&&l.querySelector(`.msg[data-id="${m.thread}"]`)
-  if(!root)return addToLog(m,l)
-  let t=l.querySelector(`.thr[data-thr="${m.thread}"]`)
-  if(!t){root.insertAdjacentHTML('afterend',`<div class="thr" data-thr="${m.thread}"><div class="ts" role="button" tabindex="0"></div><div class="tb" hidden></div></div>`);t=root.nextElementSibling
-    t.querySelector('.ts').onclick=()=>{const o=S.openThr??=new Set(),id=m.thread;o.has(id)?o.delete(id):o.add(id);t.querySelector('.tb').hidden=!o.has(id);thrSum(t);if(o.has(id))t.scrollIntoView({block:'nearest',behavior:'smooth'})}}
-  const tb=t.querySelector('.tb');tb.hidden=!S.openThr?.has(m.thread);addToLog(m,tb);thrSum(t)}
-function thrSum(t){const tb=t.querySelector('.tb'),msgs=[...tb.querySelectorAll(':scope>.msg')],acts=tb.querySelectorAll('.act').length
-  const who=[...new Set(msgs.map(x=>x.querySelector('.who')?.textContent).filter(Boolean))]
-  t.querySelector('.ts').innerHTML=`${tb.hidden?'▸':'▾'} ${msgs.length} answer${msgs.length===1?'':'s'}${who.length?' · '+who.map(n=>mention(n)||esc(n)).join(' '):''}${acts?` · ${acts} action${acts>1?'s':''}`:''}`}
+const place=(m,l)=>{if(shown(m))addToLog(m,l)}
 S.live=(()=>{try{return localStorage.getItem('admiralty-live')!=='0'}catch(e){return true}})()
 $('livebtn').classList.toggle('on',S.live)
 $('livebtn').onclick=()=>{S.live=!S.live;try{localStorage.setItem('admiralty-live',S.live?'1':'0')}catch(e){};$('livebtn').classList.toggle('on',S.live);stage()}
@@ -695,14 +688,13 @@ function pinPanel(){const box=$('pins'),ps=S.pins||[]
     return `<div class="pn" data-jump="${m.id}" role="button" tabindex="0"><div class="hd"><b style="color:${esc(s.color||'var(--ink)')}">${esc(s.name)}</b>${new Date(m.at).toLocaleString()} · pinned by ${esc(who)}<button class="u" data-unpin="${m.id}" title="Unpin">✕</button></div>${tx}</div>`}).join('')
     :'<div class="none">Nothing pinned here yet. Pin a message with its Pin button, or ask a ship to pin her milestones.</div>')}
 $('pinbtn').onclick=()=>{const b=$('pins');b.hidden=!b.hidden;$('pinbtn').classList.toggle('on',!b.hidden);if(!b.hidden)pinUI()}
-// Jump to a pinned message: a folded thread opens, the message is centred and flashes.
+// Jump to a pinned message: it is centred and flashes.
 function jump(id){const l=$('log');let el=l.querySelector(`.msg[data-id="${id}"]`)
   // A pin of someone else while only her messages are shown: show all, then go there.
   if(!el&&EMBED?.only&&S.msgs.some(m=>m.id===id)){showOnly(false);el=l.querySelector(`.msg[data-id="${id}"]`)}
   // With a page above it: drawing more during the way there would stop it short.
   const i=S.msgs.findIndex(m=>m.id===id),from=S.from,to=i<0?from:pageFrom(i);if(to<from){older(to);el=l.querySelector(`.msg[data-id="${id}"]`)}
   if(!el)return
-  const t=el.closest('.thr');if(t){(S.openThr??=new Set()).add(+t.dataset.thr);t.querySelector('.tb').hidden=false;thrSum(t)}
   el.scrollIntoView({block:'center',behavior:to<from?'auto':'smooth'});el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash');clearTimeout(el.unflash);el.unflash=setTimeout(()=>el.classList.remove('flash'),1600)}
 document.addEventListener('click',e=>{const u=e.target.closest('[data-unpin]');if(u){e.stopPropagation();return api(`/api/operations/${S.cur}/pins/${u.dataset.unpin}`,{pinned:false})}
   const j=e.target.closest('[data-jump]');if(j){$('pins').hidden=true;$('pinbtn').classList.remove('on');return jump(+j.dataset.jump)}
@@ -722,19 +714,24 @@ function relog(){onlyBar();const l=$('log');l.innerHTML='';S.from=pageFrom(S.msg
 // Draws back to `to`; what is being read stays where it is. Without `to`: a page, when the top is near.
 function older(to){const l=$('log');if(!S.cur||!S.from||!S.msgs.length)return
   if(to==null){if(!l.clientHeight||l.scrollTop>1000)return
-    // With threads each page redraws all, so each is larger than the one before.
-    to=pageFrom(S.from,S.compact?Math.max(PAGE,(S.msgs.length-S.from)/2):PAGE)}
+    to=pageFrom(S.from)}
   if(to>=S.from)return
   const below=l.scrollHeight-l.scrollTop,box=document.createElement('div'),old=S.msgs.slice(to,S.from);S.from=to
-  // An answer may belong under an order that only now appears: with threads, all is placed again.
-  if(S.compact){l.innerHTML='';S.msgs.slice(to).forEach(m=>place(m,l))}
-  else{old.forEach(m=>place(m,box));l.prepend(...box.childNodes)}
+  old.forEach(m=>place(m,box));l.prepend(...box.childNodes)
   l.scrollTop=l.scrollHeight-below
-  // Folded threads or a filter may leave the page short: on until it scrolls.
+  // A filter may leave the page short: on until it scrolls.
   if(S.from&&l.scrollTop<=1000)requestAnimationFrame(()=>older())}
 $('log').addEventListener('scroll',()=>older(),{passive:true})
-$('thrbtn').onclick=()=>{S.compact=!S.compact;try{localStorage.setItem('admiralty-threads',S.compact?'1':'')}catch(e){};$('thrbtn').classList.toggle('on',S.compact);relog()}
-try{S.compact=!!localStorage.getItem('admiralty-threads');$('thrbtn').classList.toggle('on',S.compact)}catch(e){}
+$('simplebtn').onclick=()=>{S.simple=!S.simple;try{localStorage.setItem('admiralty-simple',S.simple?'1':'')}catch(e){};$('simplebtn').classList.toggle('on',S.simple);relog();$('log').scrollTop=1e9}
+try{S.simple=!!localStorage.getItem('admiralty-simple');$('simplebtn').classList.toggle('on',S.simple)}catch(e){}
+// A message that changed: drawn again, taken away, or put in its place when the filter now lets it through.
+function redraw(m){const l=$('log'),el=l.querySelector(`.msg[data-id="${m.id}"]`);if(!shown(m))return el?.remove()
+  if(el){el.outerHTML=render(m);return}
+  if(!S.simple||S.msgs.indexOf(m)<S.from)return
+  const end=l.scrollHeight-l.scrollTop-l.clientHeight<80,next=[...l.querySelectorAll(':scope>.msg')].find(x=>+x.dataset.id>m.id)
+  if(next)next.insertAdjacentHTML('beforebegin',render(m));else addToLog(m,l)
+  if(end)l.scrollTop=1e9;else S.below=(S.below||0)+1
+  downBtn()}
 function addToLog(m,box){
   if(m.kind!=='activity'){box.insertAdjacentHTML('beforeend',render(m));return}
   // Two ships acting in turn keep one line each, until a message comes between.
@@ -992,7 +989,7 @@ function connect(){const ws=new WebSocket(`ws://${location.host}/ws`)
     if(['state','model','think','tasks','levels'].includes(v.kind)&&v.op===S.cur)levelsSoon()
     if(['think','model','levels'].includes(v.kind))return
     if(v.kind==='message')notify(v.message)
-    if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){const was=m.body;m.body=v.body;if(m.kind==='permission'&&!/"to":"Admiral"/.test(was))notify({...m,op:v.op??S.cur});const el=document.querySelector(`[data-id="${v.id}"]`);if(el)el.outerHTML=render(m)}}
+    if(v.kind==='update'&&v.op===S.cur){const m=S.msgs.find(m=>m.id===v.id);if(m){const was=m.body;m.body=v.body;if(m.kind==='permission'&&!/"to":"Admiral"/.test(was))notify({...m,op:v.op??S.cur});redraw(m)}}
     if(v.kind==='message'&&v.message.op!==S.cur&&v.message.author!=='admiral'&&v.message.kind!=='activity'&&!verdict(v.message)){const p=v.message.op;S.unread.add(p);if(callsMe(v.message))S.pings[p]=(S.pings[p]||0)+1;saveUnread();side()}
     if(v.kind==='brief')load()
     if(v.kind==='message'&&v.message.op===S.cur){const l=$('log'),end=v.message.author==='admiral'||l.scrollHeight-l.scrollTop-l.clientHeight<80
