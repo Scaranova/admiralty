@@ -149,17 +149,21 @@ pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
         let shells = app.shells.lock().unwrap();
         let busy = app.busy.lock().unwrap();
         let inbox = app.inbox.lock().unwrap();
-        let mut keys: Vec<Key> = states.keys().chain(shells.keys()).copied().collect();
+        let mut broken = app.broken.lock().unwrap().clone();
+        let mut keys: Vec<Key> = states.keys().chain(shells.keys()).chain(broken.keys()).copied().collect();
         keys.sort_unstable(); keys.dedup();
         let ships: Vec<Stopped> = keys.into_iter().filter_map(|k| {
             let (state, doing) = states.get(&k).cloned().unwrap_or_default();
             // Waiting for the Admiral's answer is no work; waiting for a permission is, also with a question of hers open.
             let midturn = matches!(state.as_str(), "thinking" | "working") || state == "waiting" && (!asked.contains(&k) || busy.contains(&k));
+            // A turn that broke off waits to be taken up again (lookout.rs): /resume does that.
+            let broke = broken.remove(&k).filter(|b| b.kind != crate::lookout::Kind::Other);
+            let midturn = midturn || broke.is_some();
             let left: Vec<String> = shells.get(&k).map(|(a, b)| a.iter().chain(b).map(|s| s.label.clone()).collect()).unwrap_or_default();
             (midturn || !left.is_empty()).then(|| Stopped { ship: k.0, op: k.1, doing, shells: left,
                 // Also whoever wrote to her during the turn: she reads that on waking, among her orders.
-                reply_to: agent::recipients([reply.get(&k).map_or("", String::as_str)].into_iter().chain(inbox.get(&k).into_iter().flatten().map(|m| m.0.as_str()))).join(","),
-                orders: orders.get(&k).cloned().unwrap_or_default(), midturn })
+                reply_to: agent::recipients([broke.as_ref().map_or("", |b| b.reply_to.as_str()), reply.get(&k).map_or("", String::as_str)].into_iter().chain(inbox.get(&k).into_iter().flatten().map(|m| m.0.as_str()))).join(","),
+                orders: { let mut l = broke.map(|b| b.orders).unwrap_or_default(); for o in orders.get(&k).into_iter().flatten() { if !l.contains(o) { l.push(o.clone()); } } l }, midturn })
         }).collect();
         let mut ops: Vec<i64> = ships.iter().map(|s| s.op).collect();
         ops.sort_unstable(); ops.dedup();
@@ -173,6 +177,7 @@ pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
     };
     // Written before anything is stopped. If that fails, nothing is.
     if let Err(e) = app.save_pause().await { *app.paused.lock().unwrap() = None; return Err(e); }
+    app.broken.lock().unwrap().clear();
     app.emit(json!({"kind": "paused", "at": app.paused_at()}));
     let keys: Vec<Key> = app.states.lock().unwrap().keys().copied().collect();
     // The ships first, so that none reacts to the loss of her shells; then whatever they left running.
@@ -199,7 +204,7 @@ pub async fn pause(app: &Arc<App>) -> anyhow::Result<String> {
 }
 
 /// An order without the context that came with it, which would take the place of the order here.
-fn clip(line: &str) -> String {
+pub fn clip(line: &str) -> String {
     let t = &crate::context::without_block(line);
     if t.chars().count() > ORDER_CHARS { t.chars().take(ORDER_CHARS).collect::<String>() + "…" } else { t.into() }
 }

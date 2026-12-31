@@ -165,6 +165,7 @@ impl Db {
                     "CREATE TABLE IF NOT EXISTS approvals(op INTEGER, ship INTEGER, tool TEXT, PRIMARY KEY(op, ship, tool))",
                     "CREATE TABLE IF NOT EXISTS retired(id INTEGER PRIMARY KEY)",
                     "CREATE TABLE IF NOT EXISTS pause(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT)",
+                    "CREATE TABLE IF NOT EXISTS under_way(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT, at INTEGER)",
                     "CREATE TABLE IF NOT EXISTS seen(ship INTEGER, op INTEGER, message INTEGER, PRIMARY KEY(ship, op))",
                     "CREATE INDEX IF NOT EXISTS messages_of ON messages(op, author, kind, id)"] {
             let _ = c.execute(sql, []);
@@ -544,6 +545,19 @@ impl Db {
             kind: r.get(3)?, body: r.get(4)?, at: r.get(5)?, thread: r.get(6)?, calls: r.get::<_, Option<i64>>(7)?.map(|c| c != 0) }))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
+
+    /// What was under way when it was last written down, and when that was (supervision.rs).
+    pub fn under_way(&self) -> Result<Option<(String, i64)>> {
+        Ok(self.0.query_row("SELECT body,at FROM under_way", [], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    pub fn set_under_way(&self, body: &str) -> Result<()> {
+        self.0.execute("INSERT OR REPLACE INTO under_way(id,body,at) VALUES(1,?,?)", params![body, crate::now()])?;
+        Ok(())
+    }
+
+    /// The number of the newest order.
+    pub fn last_task(&self) -> Result<i64> { Ok(self.0.query_row("SELECT COALESCE(MAX(id),0) FROM tasks", [], |r| r.get(0))?) }
 
     pub fn set_pause(&self, body: Option<&str>) -> Result<()> {
         match body {

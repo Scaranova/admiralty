@@ -22,6 +22,7 @@ mod fleet;
 mod guard;
 mod knowledge;
 mod ladder;
+mod lookout;
 mod models;
 mod named;
 mod proof;
@@ -32,6 +33,7 @@ mod pause;
 mod review;
 mod risk;
 mod shells;
+mod supervision;
 mod switches;
 mod tokens;
 mod verdict;
@@ -86,6 +88,14 @@ pub struct App {
     /// Ships in the middle of a turn, and what reached them meanwhile (sender, line): handed over together when
     /// the turn ends, instead of being slipped into it, where the newer message overshadowed the older one.
     pub busy: std::sync::Mutex<std::collections::HashSet<Key>>,
+    /// When each ship's process last wrote anything, and the turns that broke off (lookout.rs).
+    pub signs: std::sync::Mutex<HashMap<Key, std::time::Instant>>,
+    pub broken: std::sync::Mutex<HashMap<Key, lookout::Broken>>,
+    /// The last calls of each ship in her turn, and what the supervision did (supervision.rs).
+    pub acts: std::sync::Mutex<HashMap<Key, std::collections::VecDeque<u64>>>,
+    pub watched: std::sync::Mutex<supervision::Log>,
+    /// Permission requests by the call they are for, as Claude Code numbers it.
+    pub calls: std::sync::Mutex<HashMap<String, i64>>,
     pub inbox: std::sync::Mutex<HashMap<Key, Vec<(String, String)>>>,
     /// Questions whose wake-up is in her process, and not yet seen to be read (decisions.rs), each with the lines that
     /// Claude Code still has to answer itself in front of it.
@@ -370,7 +380,7 @@ async fn snapshot(State(app): S) -> R {
     let briefs: HashMap<String, String> = db.operations().map_err(err)?.into_iter()
         .filter_map(|o| db.brief(o.id).ok().filter(|b| !b.is_empty()).map(|b| (o.id.to_string(), b))).collect();
     Ok(Json(json!({"ships": db.ships().map_err(err)?, "operations": db.operations().map_err(err)?, "briefs": briefs,
-                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "night_watch_plans": night_watch::snapshot(&db), "thinks": app.thinks.lock().unwrap().iter().map(|((s, o), t)| json!({"ship": s, "op": o, "think": t})).collect::<Vec<_>>(), "models": app.models.lock().unwrap().iter().map(|((s, o), m)| json!({"ship": s, "op": o, "model": m})).collect::<Vec<_>>(), "shells": app.running(), "tokens": app.tokens_snapshot(), "version": version()})))
+                   "states": states, "worktrees": worktrees, "costs": costs, "one_shot_costs": *app.one_shot_costs.lock().unwrap(), "service": service, "home": app.home, "usage": *app.usage.lock().unwrap(), "paused": app.paused_at(), "night_watch_plans": night_watch::snapshot(&db), "thinks": app.thinks.lock().unwrap().iter().map(|((s, o), t)| json!({"ship": s, "op": o, "think": t})).collect::<Vec<_>>(), "models": app.models.lock().unwrap().iter().map(|((s, o), m)| json!({"ship": s, "op": o, "model": m})).collect::<Vec<_>>(), "troubles": supervision::troubles(&app).into_iter().map(|((s, o), t)| json!({"ship": s, "op": o, "trouble": t})).collect::<Vec<_>>(), "shells": app.running(), "tokens": app.tokens_snapshot(), "version": version()})))
 }
 
 /// Asks the plan usage with the cheapest possible call (Haiku, one word, no tools, no MCP).
@@ -593,6 +603,7 @@ pub async fn stop_ships(app: &App, op: i64) -> anyhow::Result<()> {
         if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
         app.procs.lock().await.remove(&(s, op));
         app.inbox.lock().unwrap().remove(&(s, op));  // stopped on purpose: nothing waits for her
+        app.broken.lock().unwrap().remove(&(s, op));
         review::forget_steps(app, (s, op));
         app.wanted.lock().unwrap().remove(&(s, op));
         app.given.lock().unwrap().remove(&(s, op));
@@ -659,6 +670,7 @@ pub async fn recall_ship(app: Arc<App>, op: i64, ship: i64, by: &str) -> R {
     if let Some(pid) = pid { let _ = tokio::process::Command::new("kill").arg(pid.to_string()).status().await; }
     app.procs.lock().await.remove(&(ship, op));
     app.inbox.lock().unwrap().remove(&(ship, op));  // stopped on purpose: nothing waits for her
+    app.broken.lock().unwrap().remove(&(ship, op));
     review::forget_steps(&app, (ship, op));
     app.wanted.lock().unwrap().remove(&(ship, op));
     app.given.lock().unwrap().remove(&(ship, op));
@@ -737,7 +749,7 @@ fn open_app(data: &str, home: String) -> anyhow::Result<Arc<App>> {
     let app = Arc::new(App {
         paused: std::sync::Mutex::new(paused), orders: Default::default(), db: Mutex::new(db), events: broadcast::channel(1024).0, procs: Mutex::default(),
         states: Default::default(), worktrees: Default::default(), locks: Mutex::default(),
-        pending: Mutex::default(), self_held: Default::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), ran_before: Default::default(), unreported: Default::default(), busy: Default::default(), inbox: Default::default(), unread: Default::default(), lost: Default::default(), resuming: Default::default(), turn: Default::default(),
+        pending: Mutex::default(), self_held: Default::default(), budget_warned: Mutex::default(), idle_talk: Default::default(), next_id: AtomicI64::new(now()), held: Default::default(), asked: Default::default(), last_text: Default::default(), reply_to: Default::default(), ran_before: Default::default(), unreported: Default::default(), busy: Default::default(), signs: Default::default(), broken: Default::default(), acts: Default::default(), watched: Default::default(), calls: Default::default(), inbox: Default::default(), unread: Default::default(), lost: Default::default(), resuming: Default::default(), turn: Default::default(),
         costs: Default::default(), one_shot_costs: Default::default(), pids: Default::default(), asides: Default::default(), context: Default::default(), meters: Default::default(), ran: Default::default(), defaults: Default::default(), compacting: Default::default(), compaction_rows: Default::default(), usage: Default::default(), shells: Default::default(), timers: Default::default(), tokens: Default::default(),
         files: std::path::Path::new(&data).with_file_name("files"), hub_key: guard::new_key(), models: Default::default(), threads: Default::default(), wanted: Default::default(), given: Default::default(), own_answers: Default::default(), to_judge: Default::default(), order_ended: Default::default(), compacted: Default::default(), told: Default::default(), set_efforts: Default::default(), thinks: Default::default(), climbed: Default::default(), review_fails: Default::default(), in_review: Default::default(), steps: Default::default(), owed: Default::default(), accepted: Default::default(), home,
     });
@@ -755,6 +767,11 @@ async fn serve() -> anyhow::Result<()> {
     });
     let ui = std::env::var("ADMIRALTY_UI").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/ui").into());
     let app = open_app(&data, home)?;
+    #[cfg(not(test))]
+    shells::stop_orphans().await;
+    supervision::restore(&app).await;
+    tokio::spawn(supervision::journal(app.clone()));
+    tokio::spawn(supervision::keep(app.clone()));
     tokio::spawn(probe_usage(app.clone()));
     tokio::spawn(shells::watch(app.clone()));
     tokio::spawn(rest::watch(app.clone()));

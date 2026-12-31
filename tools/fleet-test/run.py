@@ -2315,6 +2315,182 @@ def no_message_is_lost_when_a_ship_is_closed(f):
     assert len(starts(f, "Nagato")) > 2, "never closed: nothing was tried"
 
 
+def texts(f, ship):
+    return "\n".join(f.got(ship))
+
+
+def online(f):
+    """What the lookout tries before it starts a ship again; the daemon was given its port."""
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("127.0.0.1", int(f.env["ANTHROPIC_BASE_URL"].rsplit(":", 1)[1])))
+    s.listen(50)
+    return s
+
+
+def a_turn_that_broke_off_is_taken_up_again(f):
+    """The network fails in the middle of an order: nothing happens until it is back, then she goes on by herself."""
+    f.tell("Nagato", "post_task", {"title": "FRAGILE work", "summary": "work", "assignee": "Mutsu"}, idle=False)
+    f.until(lambda: state_of(f, "Mutsu") == "error")
+    time.sleep(1)
+    assert "broke off" not in texts(f, "Mutsu"), "started again without a network"
+    status = f.tell("Nagato", "fleet_status", {}, idle=False)
+    mutsu = next(s for s in status["fleet"] if s["name"] == "Mutsu")
+    assert "takes it up again" in mutsu["trouble"], mutsu
+    with online(f):
+        f.until(lambda: "Your last turn broke off" in texts(f, "Mutsu"))
+        # Her orders come with it, and her report goes to who gave them.
+        assert "FRAGILE work" in f.got("Mutsu")[-1], f.got("Mutsu")[-1]
+        f.until(lambda: "[Mutsu] Report: ok" in texts(f, "Nagato"))
+        time.sleep(1)
+    assert texts(f, "Mutsu").count("Your last turn broke off") == 2, texts(f, "Mutsu")
+    lines = [b for b, in f.sql("select body from messages where author='system'")]
+    assert sum("reports damage" in b for b in lines) == 1 and sum("takes up her work again" in b for b in lines) == 1, lines
+
+
+def a_ship_whose_process_died_goes_on(f):
+    f.tell("Nagato", "post_task", {"title": "FATAL work", "summary": "work", "assignee": "Mutsu"}, idle=False)
+    f.until(lambda: "her process ended" in texts(f, "Mutsu"))
+    assert "FATAL work" in f.got("Mutsu")[-1]
+    f.until(lambda: "[Mutsu] Report: ok" in texts(f, "Nagato"))
+    # Recalled in the middle of a turn: that was on purpose.
+    f.order("@Mutsu hold", ["sleep", 30])
+    f.until(lambda: "hold" in f.got("Mutsu")[-1])
+    f.api(f"operations/{f.op}/recall/{f.id['Mutsu']}", {})
+    n = len(f.got("Mutsu"))
+    time.sleep(1.5)
+    assert len(f.got("Mutsu")) == n and state_of(f, "Mutsu") == "docked", f.got("Mutsu")[n:]
+
+
+def an_error_that_does_not_pass_is_told(f):
+    f.tell("Nagato", "post_task", {"title": "FRAGILE work", "summary": "work", "assignee": "Mutsu"}, idle=False)
+    f.until(lambda: "The turn of @Mutsu broke off" in texts(f, "Nagato"))
+    time.sleep(1)
+    assert "Your last turn broke off" not in texts(f, "Mutsu")
+    assert texts(f, "Nagato").count("The turn of @Mutsu broke off") == 1
+
+
+def a_late_grant_does_not_show_her_at_work(f):
+    """What stopped a ship for a night: her request outlived her turn, and the answer to it marked her as working."""
+    ask = {"tool_name": "Bash", "input": {"command": "rm -rf /nowhere/x"}, "tool_use_id": "t1"}
+    f.api(f"operations/{f.op}/messages", {"text": "@Mutsu FRAGILE\nDO: " + json.dumps([["ask", ask]])})
+    number = lambda: next((json.loads(b)["id"] for b, in f.sql("select body from messages where kind='permission'")), None)
+    f.until(number)
+    f.until(lambda: state_of(f, "Mutsu") == "error")
+    # Her request closed with the call, not by the grant.
+    f.until(lambda: f.entries("Mutsu", "asked"))
+    assert f.entries("Mutsu", "asked")[0]["allow"] is False
+    answer = f.tell("Nagato", "answer_permission", {"id": number(), "allow": True}, idle=False)
+    assert "already answered" in answer["error"], answer
+    time.sleep(0.5)
+    assert state_of(f, "Mutsu") == "error", state_of(f, "Mutsu")
+
+
+def a_ship_without_a_sign_of_life_is_reported(f):
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "hold\nDO: " + json.dumps([["sleep", 5]])}, idle=False)
+    f.until(lambda: "@Mutsu is marked at work, but has given no sign of life" in texts(f, "Nagato"))
+    mutsu = next(s for s in f.tell("Nagato", "fleet_status", {}, idle=False)["fleet"] if s["name"] == "Mutsu")
+    assert "no sign of life" in mutsu["trouble"] and mutsu["minutes_without_sign"] == 0, mutsu
+    # Her turn ends well: nothing more to say of her.
+    f.until(lambda: "[Mutsu] Report: ok" in texts(f, "Nagato"))
+    mutsu = next(s for s in f.tell("Nagato", "fleet_status", {}, idle=False)["fleet"] if s["name"] == "Mutsu")
+    assert mutsu["trouble"] is None, mutsu
+
+
+def a_silent_flagship_is_started_again(f):
+    f.order("a hang", ["sleep", 60])
+    f.until(lambda: "Your last turn broke off" in texts(f, "Nagato"))
+    assert "a hang" in f.got("Nagato")[-1] and "--resume" in starts(f, "Nagato")[-1]
+
+
+def calls_to_him(f):
+    return [b for b, in f.sql("select body from messages where author='system'") if b.startswith("🆘 @Admiral")]
+
+
+def a_silent_ship_is_started_again(f):
+    """Her flagship was told and did nothing about it."""
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "paint the hull\nDO: " + json.dumps([["sleep", 60]])}, idle=False)
+    f.until(lambda: "Your last turn broke off" in texts(f, "Mutsu"))
+    assert "paint the hull" in f.got("Mutsu")[-1] and "@Mutsu is marked at work" in texts(f, "Nagato")
+
+
+def a_ship_going_round_in_circles_is_reported_once(f):
+    do = lambda different: "\nDO: " + json.dumps([["calls", [16, different, 0.02]], ["sleep", 1.5]])
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "go on" + do(2)}, idle=False)
+    f.until(lambda: "@Mutsu seems to go round in circles" in texts(f, "Nagato"))
+    f.until(lambda: "[Mutsu] Report: ok" in texts(f, "Nagato"))
+    f.tell("Nagato", "send_message", {"to": "Atago", "text": "go on" + do(16)}, idle=False)
+    f.until(lambda: "[Atago] Report: ok" in texts(f, "Nagato"))
+    assert texts(f, "Nagato").count("round in circles") == 1, texts(f, "Nagato")
+
+
+def a_turn_that_never_ends_is_reported(f):
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "go on\nDO: " + json.dumps([["calls", [80, 80, 0.1]]])}, idle=False)
+    f.until(lambda: "@Mutsu has been in the same turn" in texts(f, "Nagato"))
+    mutsu = next(s for s in f.tell("Nagato", "fleet_status", {}, idle=False)["fleet"] if s["name"] == "Mutsu")
+    assert mutsu["trouble"] is None and mutsu["minutes_in_turn"] == 0, mutsu
+
+
+def gone(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as s:
+            return s.read().rsplit(") ", 1)[1][0] == "Z"
+    except OSError:
+        return True
+
+
+def a_stop_of_admiralty_loses_no_turn(f, stop=lambda f: f.stop()):
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "paint the hull\nDO: " + json.dumps([["sleep", 60]])}, idle=False)
+    f.tell("Nagato", "send_message", {"to": "Atago", "text": "test\nDO: " + json.dumps([["later", 60]])}, idle=False)
+    f.until(lambda: "[Atago] Report: ok" in texts(f, "Nagato"))
+    time.sleep(1)
+    pid = [v["pid"] for v in map(json.loads, open(f.log)) if v["ship"] == f.id["Mutsu"]][-1]
+    stop(f)
+    f.start()
+    assert gone(pid), "two processes in one conversation"
+    f.until(lambda: "Admiralty itself was stopped" in texts(f, "Mutsu"))
+    assert "paint the hull" in f.got("Mutsu")[-1] and "--resume" in starts(f, "Mutsu")[-1]
+    # She was on standby, and waited for a command that ended with the daemon.
+    f.until(lambda: "these may have ended with it: tests" in texts(f, "Atago"))
+    # Nagato had nothing under way.
+    assert "Admiralty itself" not in texts(f, "Nagato")
+
+
+def a_crash_of_admiralty_loses_no_turn(f):
+    a_stop_of_admiralty_loses_no_turn(f, lambda f: (f.p.kill(), f.p.wait()))
+
+
+def a_ship_that_dies_on_standby_does_not_wait_for_ever(f):
+    """Her command in the background was to wake her, and went with her process."""
+    f.tell("Nagato", "send_message", {"to": "Mutsu", "text": "test\nDO: " + json.dumps([["later", 60], ["die", 1]])}, idle=False)
+    f.until(lambda: "her process ended, and with it: tests" in texts(f, "Mutsu"))
+
+
+def the_status_says_that_somebody_watches(f):
+    time.sleep(1)
+    answer = json.dumps(f.api(f"operations/{f.op}/messages", {"text": "/status all"}))
+    assert "**Supervision**: on, last look" in answer, answer
+
+
+def an_order_left_lying_is_reported_once(f):
+    f.tell("Nagato", "post_task", {"title": "paint", "summary": "paint", "assignee": "Mutsu"})
+    f.until(lambda: "is open on the board, but she has been on standby" in texts(f, "Nagato"))
+    # Told, and nothing came of it: the Admiral hears of it, once as well.
+    f.until(lambda: calls_to_him(f))
+    time.sleep(2)
+    assert texts(f, "Nagato").count("is open on the board, but") == 1 and len(calls_to_him(f)) == 1, calls_to_him(f)
+
+
+def a_pause_keeps_what_broke_off(f):
+    f.tell("Nagato", "post_task", {"title": "FRAGILE work", "summary": "work", "assignee": "Mutsu"}, idle=False)
+    f.until(lambda: state_of(f, "Mutsu") == "error")
+    f.order("/pause")
+    f.until(lambda: state_of(f, "Mutsu") == "docked")
+    f.order("/resume")
+    f.until(lambda: "The whole fleet was paused" in texts(f, "Mutsu"))
+    assert "FRAGILE work" in f.got("Mutsu")[-1]
+
+
 TESTS = [(a_question_without_an_answer_is_decided_once, {"ADMIRALTY_DECISION_S": "2"}), (an_answer_in_time_stops_the_clock, {"ADMIRALTY_DECISION_S": "2.5"}),
          (an_answer_overtakes_the_wake_up, {"ADMIRALTY_DECISION_S": "1"}), (a_dangerous_question_waits_for_ever, {"ADMIRALTY_DECISION_S": "1"}),
          (a_plan_waits_for_his_go, {"ADMIRALTY_DECISION_S": "0.5"}), (the_clock_goes_on_after_a_restart, {"ADMIRALTY_DECISION_S": "3"}),
@@ -2385,6 +2561,19 @@ TESTS += [(no_tool_can_be_called_in_another_ships_name, {}), (a_ship_started_aga
 
 TESTS += [(test, {"ADMIRALTY_REST_S": s}) for test, s in ((a_ship_long_on_standby_is_closed_and_resumed, "0.6"),
                                                           (a_ship_at_work_or_with_a_shell_is_not_closed, "0.6"), (no_message_is_lost_when_a_ship_is_closed, "0.2"))]
+
+OFFLINE = lambda: {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port()}"}
+TESTS += [(a_ship_whose_process_died_goes_on, {"ADMIRALTY_LOOKOUT_S": "6", "FAKE_DIE_ON": "for you: FATAL"}),
+          (a_turn_that_broke_off_is_taken_up_again, {**OFFLINE(), "ADMIRALTY_LOOKOUT_S": "6", "FAKE_ERROR_ON": "for you: FRAGILE", "FAKE_ERRORS": "2"}),
+          (an_error_that_does_not_pass_is_told, {"ADMIRALTY_LOOKOUT_S": "6", "FAKE_ERROR_ON": "for you: FRAGILE", "FAKE_ERROR": "Invalid API key"}),
+          (a_late_grant_does_not_show_her_at_work, {**OFFLINE(), "ADMIRALTY_LOOKOUT_S": "60", "FAKE_ERROR_ON": "FRAGILE"}),
+          (a_ship_without_a_sign_of_life_is_reported, {"ADMIRALTY_LOOKOUT_S": "3.5"}), (a_silent_flagship_is_started_again, {"ADMIRALTY_LOOKOUT_S": "1.5"}),
+          (an_order_left_lying_is_reported_once, {"ADMIRALTY_LOOKOUT_S": "1"}),
+          (a_silent_ship_is_started_again, {"ADMIRALTY_LOOKOUT_S": "1.5"}), (a_ship_going_round_in_circles_is_reported_once, {"ADMIRALTY_LOOKOUT_S": "6"}),
+          (a_turn_that_never_ends_is_reported, {"ADMIRALTY_LOOKOUT_S": "1.2"}), (a_stop_of_admiralty_loses_no_turn, {"ADMIRALTY_LOOKOUT_S": "6"}),
+          (a_crash_of_admiralty_loses_no_turn, {"ADMIRALTY_LOOKOUT_S": "6"}), (a_ship_that_dies_on_standby_does_not_wait_for_ever, {"ADMIRALTY_LOOKOUT_S": "6"}),
+          (the_status_says_that_somebody_watches, {"ADMIRALTY_LOOKOUT_S": "3"}),
+          (a_pause_keeps_what_broke_off, {**OFFLINE(), "ADMIRALTY_LOOKOUT_S": "60", "FAKE_ERROR_ON": "for you: FRAGILE"})]
 
 
 def run(test, env):

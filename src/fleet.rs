@@ -132,7 +132,9 @@ pub fn roster(app: &App, db: &crate::db::Db, op: i64, states: &HashMap<(i64, i64
             .map(|m| m.body.chars().take(300).collect::<String>());
         json!({"name": x.name, "class": x.class, "role": x.role, "in_operation": st.is_some(),
                "state": st.map(|v| &v.0), "doing": st.map(|v| &v.1).filter(|d| !d.is_empty()),
-               "shells": app.shells_line(x.id, op), "last_message": last, "workdir": wt.get(&(x.id, op)),
+               "shells": app.shells_line(x.id, op), "trouble": crate::lookout::trouble(app, (x.id, op)),
+               "minutes_in_turn": crate::supervision::turn_age(app, (x.id, op)).map(|d| d.as_secs() / 60),
+               "minutes_without_sign": crate::lookout::silence(app, (x.id, op)).map(|d| d.as_secs() / 60), "last_message": last, "workdir": wt.get(&(x.id, op)),
                "model": app.models.lock().unwrap().get(&(x.id, op)), "think": app.thinks.lock().unwrap().get(&(x.id, op))})
     }).collect())
 }
@@ -174,7 +176,7 @@ async fn reassign(app: &App, op: i64, id: i64, to: &crate::db::Ship) -> anyhow::
 }
 
 /// Orders waiting on others are handed over once every prerequisite is done.
-async fn release_waiting(app: &Arc<App>, op: i64) {
+pub async fn release_waiting(app: &Arc<App>, op: i64) {
     let tasks = app.db.lock().await.tasks(op).unwrap_or_default();
     let done: Vec<String> = tasks.iter().filter(|t| t["status"] == "done").map(|t| t["id"].to_string()).collect();
     for t in tasks.iter().filter(|t| t["status"] == "waiting") {
@@ -441,12 +443,16 @@ pub async fn hub(State(app): S, ConnectInfo(peer): ConnectInfo<std::net::SocketA
                 let db = app.db.lock().await;
                 (db.operations().map_err(err)?, crate::elsewhere::run_lines(&db, op).map_err(err)?)
             };
+            let troubles = crate::supervision::troubles(&app);
+            let names: HashMap<i64, String> = app.db.lock().await.ships().map_err(err)?.into_iter().map(|x| (x.id, x.name)).collect();
             let folders: Vec<String> = folders(&ops).into_iter().map(|f| f.0).collect();
             json!({"folders": folders, "operations": ops.into_iter()
                 .map(|o| {
                     let mut v = json!({"name": o.name, "kind": o.kind, "status": o.status, "folder": o.folder});
                     let here: Vec<&String> = runs.iter().filter(|r| r.0 == o.id).map(|r| &r.1).collect();
                     if !here.is_empty() { v["declared_runs"] = json!(here); }
+                    let stuck: Vec<String> = troubles.iter().filter(|(k, _)| k.1 == o.id).map(|(k, t)| format!("@{}: {t}", names.get(&k.0).map_or("?", String::as_str))).collect();
+                    if !stuck.is_empty() { v["trouble"] = json!(stuck); }
                     v
                 }).collect::<Vec<_>>()})
         }
@@ -826,6 +832,8 @@ async fn put_to(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value, why: Opti
         Grant what her order needs; refuse what is destructive, irreversible, outside this operation's \
         scope or outside its working directories. {PERMISSION_TAIL}") };
     app.pending.lock().await.insert(id, (tx, op, me.id, s(&b, "tool_name").to_string(), sup.as_ref().map(|x| x.id), request.clone()));
+    let call = s(&b, "tool_use_id").to_string();
+    if !call.is_empty() { app.calls.lock().unwrap().insert(call.clone(), id); }
     let mut to = sup.as_ref().map(|x| x.name.clone()).unwrap_or_else(|| "Admiral".into());
     let mut body = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "status": "pending", "to": to});
     let msg = app.db.lock().await.add_message(op, &me.id.to_string(), "permission", &body.to_string(), crate::now(), 0).map_err(err)?;
@@ -862,9 +870,10 @@ async fn put_to(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value, why: Opti
             rx.await
         }
     } };
-    // Dropped unanswered: she was stopped, and her state is no longer this request's to say.
+    app.calls.lock().unwrap().remove(&call);
+    // Dropped unanswered: she was stopped, or went on without it; her state is no longer this request's to say.
     let stopped = answer.is_err();
-    let (allow, reason) = answer.unwrap_or((false, "The ship was stopped.".into()));
+    let (allow, reason) = answer.unwrap_or((false, "Never answered: the ship was stopped, or went on without it.".into()));
     let done = json!({"id": id, "tool": s(&b, "tool_name"), "summary": summary, "to": to,
                       "status": if allow { "allowed" } else { "denied" }, "reason": reason});
     let _ = app.db.lock().await.update_message(msg.id, &done.to_string());
@@ -873,6 +882,13 @@ async fn put_to(app: Arc<App>, me: crate::db::Ship, op: i64, b: Value, why: Opti
     if !stopped { app.state(me.id, op, if allow { "working" } else { "thinking" }, ""); }
     Ok(Json(json!({"allow": allow, "message": if reason.is_empty() { "Denied.".to_string() } else { reason }})))
 }
+
+/// Her call is over without an answer: a later one would grant nothing, and must not show her at work.
+/// True when it was still waiting for one.
+pub async fn void(app: &App, id: i64) -> bool { app.pending.lock().await.remove(&id).is_some() }
+
+/// The same for all she asked in a turn that ended.
+pub async fn void_requests(app: &App, ship: i64, op: i64) { app.pending.lock().await.retain(|_, p| p.1 != op || p.2 != ship); }
 
 /// What a second answer is told, or one to a request that went with its ship.
 const SETTLED: &str = "already answered, or closed with its ship: nothing changed";

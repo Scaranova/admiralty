@@ -66,7 +66,8 @@ your turn. Never poll (no list_tasks / fleet_status / read loops while waiting):
 reach you automatically and wake you. Verify once, at the end. \
 Command tools (create_operation, reassign_task, broadcast, set_brief, recall_ship, close/delete_operation) belong to the flagship, \
 the battleships and the escort leader (for her cruisers and destroyers). To check on a ship, read fleet_status (state, current action, last message) rather than \
-messaging her: it costs her nothing. \
+messaging her: it costs her nothing. Before you tell anyone that a ship is at work, look there at `trouble`, `minutes_without_sign` and `minutes_in_turn` (list_operations shows `trouble` in other operations): \
+\"working\" alone proves nothing. A message to a stuck ship waits for ever: recall_ship first, then send_message. \
 Battleships and destroyers work in their own git worktree when the \
 operation is in a repository: work in small steps, commit each one and call checkpoint so an escort reviews \
 the delta while you continue; fix exactly what she reports and nothing more; once finished, with the tests run, tell the flagship the branch; the Admiral merges. \
@@ -259,18 +260,34 @@ then handle EVERY other one, in order, and say what you did for each:", mail.len
 /// Her turn is over, and all that its end brings is done: she is free, and what reached her meanwhile is handed over.
 fn flush(app: Arc<App>, ship: Ship, op: i64) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
-        let mail = {
+        let mut mail = {
             let mut busy = app.busy.lock().unwrap();
             busy.remove(&(ship.id, op));
             app.inbox.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default()
         };
         if mail.is_empty() { return; }
+        // What broke off before goes with it, first.
+        if let Some(first) = crate::lookout::with_mail(&app, (ship.id, op)).await { mail.insert(0, first); }
         let to = recipients(mail.iter().map(|m| m.0.as_str()));
         let text = batch(&mail, crate::switches::on(crate::switches::ONE_CALL_VERDICT));
         app.orders.lock().unwrap().insert((ship.id, op), mail.iter().map(|m| m.1.clone()).collect());
         let key = (ship.id, op);
         if say(app.clone(), ship, op, &to.join(","), &text, mail.iter().all(|m| is_report(&m.1))).await.is_err() { crate::review::forget_steps(&app, key); }
     })
+}
+
+/// Frees a ship who is in no turn although she counts as in one, and hands over what waited. `lost`: work of hers went with it.
+pub async fn release(app: &Arc<App>, ship: Ship, op: i64, lost: bool) {
+    let key = (ship.id, op);
+    if lost {
+        let waiting: Vec<String> = app.inbox.lock().unwrap().get(&key).into_iter().flatten().map(|m| m.1.clone()).collect();
+        let left = app.orders.lock().unwrap().remove(&key).unwrap_or_default().into_iter().filter(|l| !waiting.contains(l)).collect();
+        let to = app.reply_to.lock().unwrap().get(&key).cloned().unwrap_or_default();
+        app.procs.lock().await.remove(&key);
+        app.state(ship.id, op, "docked", "");
+        crate::lookout::broke_off(app, key, "her process was gone", crate::lookout::Kind::Died, &to, left);
+    }
+    flush(app.clone(), ship, op).await;
 }
 
 /// A message as she reads it ("[Atago] Report: …") that is a report.
@@ -470,6 +487,7 @@ async fn say(app: Arc<App>, ship: Ship, op: i64, reply_to: &str, text: &str, rep
     let mid_turn = !app.busy.lock().unwrap().insert(key);
     let mut claim = Claim(&app, key, !mid_turn);
     app.meters.lock().unwrap().entry(key).or_default().began = Some(std::time::Instant::now());
+    app.signs.lock().unwrap().insert(key, std::time::Instant::now());
     let current = app.models.lock().unwrap().get(&key).cloned();
     // `ship` may come from a process started on another model: her own is in the database.
     let (own, mut work, mut thinking, open) = {
@@ -657,15 +675,26 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
     tokio::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(l)) = lines.next_line().await {
+            reader_app.signs.lock().unwrap().insert((ship.id, op), std::time::Instant::now());
             if let Ok(v) = serde_json::from_str::<Value>(&l) {
                 if v["type"] == "result" { reader_app.record(ship.id, op, "turn", resumed, &v).await; }
                 handle(&reader_app, &ship, op, &v).await;
             }
         }
         let _ = child.wait().await;
-        reader_app.procs.lock().await.remove(&(ship.id, op));
-        reader_app.own_answers.lock().unwrap().remove(&(ship.id, op));
-        reader_app.timers.lock().unwrap().remove(&(ship.id, op));
+        // Not recalled, nor closed on standby: she died in the middle of a turn.
+        let key = (ship.id, op);
+        let hers = reader_app.pids.lock().unwrap().get(&key).copied() == pid;
+        // Also in a turn that no message began (a shell of hers had ended).
+        let at_work = reader_app.busy.lock().unwrap().contains(&key)
+            && reader_app.states.lock().unwrap().get(&key).is_some_and(|s| matches!(s.0.as_str(), "thinking" | "working" | "waiting"));
+        let died = hers && (at_work || reader_app.turn.lock().unwrap().contains_key(&key));
+        reader_app.procs.lock().await.remove(&key);
+        let own = reader_app.own_answers.lock().unwrap().remove(&key).unwrap_or_default();
+        let timer = reader_app.timers.lock().unwrap().remove(&key);
+        // What was to wake her from her standby, gone with the process.
+        let awaited: Vec<String> = reader_app.shells.lock().unwrap().get(&key).into_iter().flat_map(|s| s.0.iter().map(|x| x.label.clone())).collect();
+        let forsaken = hers && !died && (timer || !awaited.is_empty());
         // Before what waited is handed to a new process, whose state it would cover.
         reader_app.state(ship.id, op, "docked", "");
         // What she had not read is not read by the process that follows her.
@@ -681,6 +710,18 @@ async fn spawn(app: Arc<App>, ship: Ship, op: i64) -> anyhow::Result<mpsc::Sende
             // Its line would stay in her orders until a turn's result, and count as delivered. Her other orders stay.
             if let Some(v) = reader_app.orders.lock().unwrap().get_mut(&(ship.id, op)) { v.retain(|l| !crate::decisions::woken(l).is_some_and(|id| ids.contains(&id))); }
             crate::review::steps_answered(&reader_app, &ship, op, None, "").await;
+            let left = reader_app.orders.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default();
+            if forsaken || died && (!left.is_empty() || own.is_empty()) {
+                let waiting: Vec<String> = reader_app.inbox.lock().unwrap().get(&(ship.id, op)).into_iter().flatten().map(|m| m.1.clone()).collect();
+                let quiet = reader_app.unreported.lock().unwrap().contains(&(ship.id, op));
+                let to = if quiet { String::new() } else { reader_app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default() };
+                reader_app.orders.lock().unwrap().remove(&(ship.id, op));
+                reader_app.turn.lock().unwrap().remove(&(ship.id, op));
+                let left: Vec<String> = left.into_iter().filter(|l| !waiting.contains(l)).collect();
+                let what: Vec<String> = awaited.into_iter().chain(timer.then(|| "a timer you had set".into())).collect();
+                let why = if what.is_empty() { "her process ended".into() } else { format!("her process ended, and with it: {}", what.join("; ")) };
+                crate::lookout::broke_off(&reader_app, (ship.id, op), &why, crate::lookout::Kind::Died, &to, left);
+            }
             for id in ids { reader_app.lost.lock().unwrap().entry(id).or_insert(true); }
             flush(reader_app.clone(), ship.clone(), op).await;
         }
@@ -720,6 +761,13 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                 app.told.lock().unwrap().entry((ship.id, op)).or_default().compacted();
             }
             compaction_done(app, ship, op, meta).await;
+        }
+        // A call that has its result needs no permission any more: Claude Code gives up on a request after half an hour.
+        Some("user") => {
+            for c in v["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "tool_result") {
+                let id = app.calls.lock().unwrap().remove(c["tool_use_id"].as_str().unwrap_or(""));
+                if let Some(id) = id { if crate::fleet::void(app, id).await { app.state(ship.id, op, "thinking", ""); } }
+            }
         }
         // The answer to a /model line is Claude Code's, not hers.
         Some("assistant") if v["message"]["model"] == "<synthetic>" => {}
@@ -761,6 +809,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
                         let line = activity(c["name"].as_str().unwrap_or("?"), &c["input"]);
                         if c["name"] == "CronCreate" { app.timers.lock().unwrap().insert((ship.id, op)); }
                         app.state(ship.id, op, "working", &line);
+                        if v["parent_tool_use_id"].is_null() { crate::supervision::acted(app, (ship.id, op), c["name"].as_str().unwrap_or(""), &c["input"]); }
                         app.post(op, &ship.id.to_string(), "activity", &line).await;
                     }
                     _ => {}
@@ -785,10 +834,20 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             }
             // What belongs to this turn is taken before anything that takes time. She counts as busy until flush: a message
             // that arrives meanwhile waits for it, instead of having its own marks used up here.
-            app.orders.lock().unwrap().remove(&(ship.id, op));
+            app.acts.lock().unwrap().remove(&(ship.id, op));
+            let told = app.orders.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
             let quiet = app.unreported.lock().unwrap().remove(&(ship.id, op));
             let froms = if quiet { String::new() } else { app.reply_to.lock().unwrap().get(&(ship.id, op)).cloned().unwrap_or_default() };
             let (text, sent, climbs) = app.turn.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
+            // Before anything that takes time, too: whoever looks meanwhile sees that it broke off.
+            let first = if v["is_error"] == true {
+                let e = v["result"].as_str().unwrap_or("error");
+                // What reached her meanwhile is handed over on its own (flush).
+                let waiting: Vec<String> = app.inbox.lock().unwrap().get(&(ship.id, op)).into_iter().flatten().map(|m| m.1.clone()).collect();
+                crate::lookout::broke_off(app, (ship.id, op), e, crate::lookout::kind_of(e), &froms, told.into_iter().filter(|l| !waiting.contains(l)).collect())
+            } else { crate::lookout::ended_well(app, (ship.id, op), quiet); true };
+            // A request of this turn can be answered no more, unless a scout of hers still runs.
+            if v["is_error"] == true || !app.shells.lock().unwrap().contains_key(&(ship.id, op)) { crate::fleet::void_requests(app, ship.id, op).await; }
             // What was sent before this end may have been answered in this turn (the Admiral breaking in).
             behind_compactions(app, (ship.id, op), false);
             let judged = app.to_judge.lock().unwrap().remove(&(ship.id, op)).unwrap_or_default();
@@ -831,7 +890,7 @@ async fn handle(app: &Arc<App>, ship: &Ship, op: i64, v: &Value) {
             crate::review::told(app, ship, op);
             let last = app.last_text.lock().unwrap().clone();
             if ship.role == "flagship" && last.0 == ship.id && last.2 { crate::notify(&ship.name, &last.1); }
-            if v["is_error"] == true {
+            if v["is_error"] == true && first {
                 let e = v["result"].as_str().unwrap_or("error");
                 let may_notify = app.post(op, "system", "text", &format!("{} reports damage: {e}", ship.name)).await;
                 if may_notify { crate::notify(&format!("{} damaged", ship.name), e); }

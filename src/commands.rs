@@ -183,11 +183,12 @@ async fn status(app: &App) -> anyhow::Result<String> {
         for (x, (st, detail)) in here {
             let st = match st.as_str() { "waiting" => "**awaits you**", "working" => "in action", other => other };
             s.push(format!("- @{}: {st}{}", x.name, if detail.is_empty() { String::new() } else { format!(" · {detail}") }));
+            if let Some(t) = crate::lookout::trouble(app, (x.id, o.id)) { s.push(format!("  - ⚠ {t}")); }
         }
         for x in &ships { if let Some(l) = app.shells_line(x.id, o.id) { s.push(format!("- @{}: {l}", x.name)); } }
         s.extend(runs.iter().filter(|r| r.0 == o.id).map(|r| r.1.clone()));
     }
-    let plan = format!("{}**Plan usage**: {}", paused_line(app), app.usage_line());
+    let plan = format!("{}**Supervision**: {}\n**Plan usage**: {}", paused_line(app), crate::supervision::line(app), app.usage_line());
     let plan = format!("{plan}\n{}", crate::version());
     Ok(if s.is_empty() { format!("No operation under way.\n\n{plan}") } else { format!("{}\n\n{plan}", s.join("\n")) })
 }
@@ -239,6 +240,7 @@ async fn recap(app: &App, o: &Operation) -> anyhow::Result<String> {
         line += &format!(" · {}", v["model"].as_str().unwrap_or(&x.model));
         if let Some(t) = v["think"].as_str() { line += &format!(", effort {t}"); }
         if let Some(l) = v["shells"].as_str() { line += &format!(" · {l}"); }
+        if let Some(t) = v["trouble"].as_str() { line += &format!(" · ⚠ {t}"); }
         s.push(line);
     }
     if s.len() == 1 { s.push("- no ship has joined yet".into()); }

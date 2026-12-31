@@ -227,6 +227,8 @@ Before 1.2.1 the program showed none: these names stand for commits.
   - test builds take about 40 % less disk;
   - a ship's permission request no longer waits for a busy flagship: a quick judge answers the clear ones;
   - an answered request shows a green check or a red cross, and the ship list scrolls again;
+  - the supervision: a ship whose turn broke off (network, limit, crash, restart of Admiralty) takes it up again by herself, a
+    silent one is started again, and one that circles or idles on an open order is reported (`ADMIRALTY_LOOKOUT_S`);
   - the Simple button, in place of Threads, simplifies the chat to what is written: no ship actions and no permission requests.
 
 Flexible effort is off by default and needs no other build: turn it on at the start.
@@ -356,6 +358,27 @@ A desktop hotkey can open the window, e.g. on Hyprland: `bind = SUPER, A, exec, 
   File tools are judged by the same rule as a shell command on the same file (secrets, settings, writing elsewhere).
 - A ship on standby for an hour has her `claude` process closed to free its memory (she is shown docked), and her next
   message resumes her session; `ADMIRALTY_REST_S` sets the delay in seconds, `0` turns this off.
+- **The supervision** (`src/lookout.rs`, `src/supervision.rs`) looks at every ship each half minute, so that none stands still
+  unnoticed. It costs no tokens while all is well. The delays:
+  - a turn broken off by the network, the server or a usage limit, or because her process died, is taken up again by itself
+    with its orders, once the server answers (for a limit: a try every half hour). So is a ship on standby whose process died
+    with the command or timer that was to wake her. Any other error is told to the flagship, and after 30 minutes to the Admiral;
+  - what is under way is written to the database every two seconds: after a stop, crash or restart of Admiralty itself, without
+    `/pause`, the ships take up their work again. After six attempts without a finished turn they stop, and the flagship is told;
+  - a ship at work whose process shows nothing for 15 minutes is reported to the flagship. After 30 minutes she is started again
+    with her orders (after an hour if a command of hers still runs), the flagship too; the Admiral is called when it keeps happening;
+  - a ship who repeats the same few actions (12 in a row, 3 different at most) is reported, and so is a turn that lasts an hour,
+    then two, four…;
+  - an open order whose ship is on standby for 30 minutes with nothing running (2 hours with a command in the background) is
+    reported to the flagship, and to the Admiral if it has still not moved after as long again. A ship is asked to look at a
+    command in the background that runs for more than 2¼ hours;
+  - a state that contradicts the facts for 3 minutes ("at work" without a turn or a process, a message that nothing hands over)
+    is put right, and a line in the chat says so;
+  - the supervision itself is watched: should it die or hang, it is started again;
+  - ⚠ on the ship's card, `fleet_status`, `list_operations` and `/status` name the trouble; `/status all` says when it last looked.
+
+  `ADMIRALTY_LOOKOUT_S` sets the 15 minutes in seconds, the other delays follow; `0` turns all of this off. Nothing watches a
+  machine that is off, or an Admiralty that nobody starts again.
 - `/pause` stops every process carrying the `ADMIRALTY_CREW` mark, that is everything a ship started, including a
   long-lived server or `tmux` she may have launched.
 - Sent files are copies kept beside the database until the operation is cleared or deleted.

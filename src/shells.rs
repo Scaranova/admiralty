@@ -63,6 +63,27 @@ pub fn crew() -> Vec<u32> {
     marked().into_iter().map(|p| p.pid).filter(|p| *p != std::process::id()).collect()
 }
 
+/// Ends the ships' own processes that an earlier run of this daemon left behind (not the commands they started): each would
+/// write in the same conversation as the one that follows it. Only for a daemon that holds its port and has started none.
+#[cfg(not(test))]
+pub async fn stop_orphans() {
+    let left = || tokio::task::spawn_blocking(|| marked().into_iter().filter(|p| p.cmd.contains("--permission-prompt-tool mcp__admiralty__approve"))
+        .map(|p| p.pid.to_string()).collect::<Vec<_>>());
+    for signal in ["-TERM", "-KILL"] {
+        for n in 0..20 {
+            let pids = left().await.unwrap_or_default();
+            if pids.is_empty() { return; }
+            if n == 0 { let _ = tokio::process::Command::new("kill").arg(signal).args(&pids).stderr(std::process::Stdio::null()).status().await; }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    }
+}
+
+/// When the oldest command under this process began (not her hub, nor a server of hers): in milliseconds.
+pub fn oldest_command(pid: u32) -> Option<i64> {
+    marked().into_iter().filter(|p| p.parent == pid && ["bash", "sh", "zsh"].contains(&p.cmd.split(' ').next().unwrap_or("").rsplit('/').next().unwrap_or(""))).map(|p| p.since).min()
+}
+
 /// Marked processes whose parent is not: what outlived the ship's own process tree.
 fn detached(all: Vec<Proc>, ships: &HashSet<u32>) -> HashMap<Key, Vec<Shell>> {
     let pids: HashSet<u32> = all.iter().map(|p| p.pid).collect();

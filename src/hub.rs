@@ -45,7 +45,7 @@ fn tools_for(flagship: bool, ladder: bool) -> Value {
          "inputSchema": s(json!({"to": {"type": "string"}, "text": {"type": "string"}, "effort": effort(), "think": think()}), &["to", "text"])},
         {"name": "set_effort", "description": "Set how hard a ship thinks from her next turn on (low, medium, high, xhigh, max): yourself by default; another ship (name) if you are the flagship or a battleship. Lower it for routine work or when the Admiral's plan usage runs high (see fleet_status), raise it before subtle work. It goes before what her open orders asked for, until a new order asks for an effort.",
          "inputSchema": s(json!({"think": think(), "name": {"type": "string", "description": "another ship's name; omit for yourself"}}), &["think"])},
-        {"name": "fleet_status", "description": "Ships in this operation, their state and working directory (worktree), and the whole fleet roster.",
+        {"name": "fleet_status", "description": "Ships in this operation, their state and working directory (worktree), and the whole fleet roster. trouble: why a ship may be stuck; minutes_without_sign: since when a ship in a turn has shown nothing (over 10: look closer).",
          "inputSchema": s(json!({}), &[])},
         {"name": "post_task", "description": "Add an order to this operation's board, optionally assigned to a ship (she is told). With `after` (order ids) it waits and is handed over automatically when those are done.",
          "inputSchema": s(json!({"title": {"type": "string", "description": "the whole order, as the ship must receive it"}, "summary": summary(),

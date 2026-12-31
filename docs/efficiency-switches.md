@@ -9,7 +9,8 @@ Each is off unless its variable is set to `1` in the daemon's environment at its
 `tools/fleet-test/run.py` runs the daemon with each of them against a stand-in for Claude Code, without spending a token.
 What every turn cost is in the table `spending` (see `src/tokens.rs`), for the comparison.
 
-One setting needs no switch: **`ADMIRALTY_REST_S`**, the seconds of standby after which a ship's `claude` process is closed
+Two settings need no switch. **`ADMIRALTY_LOOKOUT_S`** (900 by default, `0` for never; `src/lookout.rs`,
+`src/supervision.rs`) is how long a ship at work may be silent before her flagship is told; the other delays of the supervision follow. **`ADMIRALTY_REST_S`** is the seconds of standby after which a ship's `claude` process is closed
 (3600 by default, `0` for never; `src/rest.rs`). Each holds about 100 MB. Her next message starts it again on the same
 session. After an hour the prompt cache has run out in any case. A ship who waits for the Admiral or for a review, runs a
 shell or has set a timer (`CronCreate`) keeps her process.
