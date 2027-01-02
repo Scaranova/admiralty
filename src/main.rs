@@ -23,6 +23,7 @@ mod guard;
 mod knowledge;
 mod ladder;
 mod lookout;
+mod machine;
 mod models;
 mod named;
 mod proof;
@@ -788,6 +789,7 @@ async fn serve() -> anyhow::Result<()> {
     let router = Router::new()
         .route("/api/snapshot", get(snapshot))
         .route("/api/usage/refresh", post(refresh_usage))
+        .route("/api/machine", get(machine::machine))
         .route("/api/attention", get(attention::attention))
         .route("/api/commands", get(command_list))
         .route("/api/operations", post(new_operation))

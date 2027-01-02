@@ -36,7 +36,9 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .fold.drop .fh,#ops.drop{outline:1px dashed var(--gold)}
 #newop{color:var(--ink);border:1px solid var(--line);margin-top:4px}#newop:hover{border-color:var(--gold)}
 #wg{font-size:10px;color:var(--ink2);margin-top:20px}
-#ver{position:sticky;bottom:-12px;margin:auto -12px -12px;padding:8px 12px;background:var(--deck);color:var(--ink2);font-size:var(--f0);text-align:center}
+#foot{position:sticky;bottom:-12px;margin:auto -12px -12px;padding:8px 12px;background:var(--deck);color:var(--ink2);font-size:var(--f0)}#ver{margin:0;text-align:center}
+#sys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:6px}#sys[hidden]{display:none}#sys p{margin:0;display:flex;justify-content:space-between;white-space:nowrap}#sys b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+#sys .bar{height:3px;background:var(--line);border-radius:2px;margin-top:3px;overflow:hidden}#sys .bar i{display:block;height:100%;width:0;border-radius:2px;background:var(--done);transition:width .4s}#sys .warm i{background:var(--going)}#sys .hot i{background:var(--red)}
 .pfp{width:24px;height:24px;border-radius:var(--r2);display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none;object-fit:cover;object-position:top}
 .anc{width:1em;height:1em;flex:none;vertical-align:-.14em;margin-right:4px;opacity:.85}.item .anc{width:16px;height:16px;margin:0}
 /* ---- Plan usage and the operations plans */
@@ -265,7 +267,7 @@ body.embed header{min-height:0;padding:4px 8px}body.embed #tools{width:100%}
   <h2>Operations</h2><div id="ops"></div>
   <h2 style="--flag:var(--flag-k)">Direct line</h2><div id="dms"></div>
   <p id="wg" hidden>Class icons: World of Warships © Wargaming. This work is unofficial and is not endorsed by Wargaming.</p>
-  <p id="ver" hidden></p>
+  <div id="foot"><div id="sys" hidden><div id="sys-cpu"><p>CPU<b>…</b></p><div class="bar"><i></i></div></div><div id="sys-ram"><p>RAM<b>…</b></p><div class="bar"><i></i></div></div><div id="sys-temp"><p>Temp<b>…</b></p><div class="bar"><i></i></div></div></div><p id="ver" hidden></p></div>
 </aside>
 <main>
   <header><button class="ghost" id="menu" title="Operations" aria-label="Operations"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button><span id="title">Naval base — awaiting orders</span><span id="tools" hidden><button class="ghost" id="pinbtn" title="Pinned messages of this channel"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span class="t">Pins</span><span class="n"></span></button><button class="ghost" id="livebtn" title="Live portraits: the ships move, blink, look at the cursor and talk"><svg class="i" aria-hidden="true"><use href="#i-live"/></svg><span class="t">Live</span></button><button class="ghost" id="simplebtn" title="Simple chat: only the messages. Hides the ships' actions, their permission requests and Admiralty's own lines. What waits for you still shows"><svg class="i" aria-hidden="true"><use href="#i-talk"/></svg><span class="t">Simple</span></button><button class="ghost" id="boardbtn" title="The orders of this channel, by state, and the operations plan"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg><span class="t">Orders</span></button><button class="ghost" id="compact" title="Summarise the ships' context to cut token use; the thread stays"><svg class="i" aria-hidden="true"><use href="#i-compact"/></svg><span class="t">Compact</span></button><button class="ghost" id="clear" title="Forget this conversation: messages, orders and the ships' context"><svg class="i" aria-hidden="true"><use href="#i-clear"/></svg><span class="t">Clear</span></button><button class="ghost" id="del" title="Delete this channel"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg><span class="t">Delete</span></button></span></header>
@@ -484,6 +486,24 @@ function gauges(mode){
     +(rows.map(([id,n])=>{const s=ship(id);return row(`<b>${s?esc(s.name):'One-shot officers'}</b>`,human(n))+`<div class="bar"><b style="width:${Math.max(2,100*n/top)}%;background:${esc(s?.color||'#9aa')}"></b></div>`}).join('')||'No tokens spent yet.')
     +`<h3>Since the start</h3>`+row('Total',`<b>${human(T)}</b>`)+row('Read again from cache',human(tot[2]))+row('New input',human(tot[0]+tot[1]))+row('Written',human(tot[3]))}
 setInterval(()=>{if(!document.hidden)gauges('tick')},REFRESH)
+/* The machine: asked for only while the page is seen. A daemon older than this page does not know the address: the line stays hidden. */
+let cpuWas=null,sysTimer=0
+function meter(k,share,text,tip,warm,hot){const e=$('sys-'+k);e.hidden=share==null;if(share==null)return
+  e.title=tip;e.className=share>=hot?'hot':share>=warm?'warm':'';e.querySelector('b').textContent=text;e.querySelector('.bar i').style.width=Math.min(100,share)+'%'}
+async function machine(){clearTimeout(sysTimer);if(EMBED||document.hidden)return
+  let wait=4000
+  try{const r=await fetch('/api/machine');if(!r.ok)throw 0
+    const m=await r.json(),c=m.cpu,g=n=>(n/1048576).toFixed(1)
+    if(c&&cpuWas&&c[1]>cpuWas[1]){const v=100*(c[0]-cpuWas[0])/(c[1]-cpuWas[1]);meter('cpu',v,Math.round(v)+'%','Processor in use, all cores together',70,90)}
+    else if(c)wait=1000;else meter('cpu')
+    cpuWas=c
+    const q=m.memory;if(q){const v=100*q[0]/q[1];meter('ram',v,Math.round(v)+'%',`Memory in use: ${g(q[0])} of ${g(q[1])} GiB`,75,90)}else meter('ram')
+    const t=m.temperature;meter('temp',t,Math.round(t)+'°C','Temperature of the processor',75,90)
+    $('sys').hidden=!c&&!q&&t==null
+  }catch{$('sys').hidden=true;cpuWas=null;wait=30000}
+  clearTimeout(sysTimer);sysTimer=setTimeout(machine,wait)}
+machine()
+document.addEventListener('visibilitychange',()=>{cpuWas=null;machine()})
 document.addEventListener('visibilitychange',()=>{if(document.hidden)settle();else gauges('snap')})
 function saveUnread(){if(EMBED)return;badge();try{localStorage.setItem('admiralty-unread',JSON.stringify([...S.unread]));localStorage.setItem('admiralty-pings',JSON.stringify(S.pings))}catch(e){}}
 // Unread channels: a white dot, or a red badge with the number of messages that call the Admiral.

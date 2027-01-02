@@ -125,6 +125,8 @@ a web UI, and an optional desktop window.
   delivered, questions still waiting). Messages sent meanwhile wait for the resume.
 - Plan usage in the side panel (5-hour window and week). Click it for gauges: tokens per minute, tokens written,
   share of the 5-hour window left, and its pace ("holds until the reset" or "empty at 16:40").
+- The machine at the foot of the side panel: processor, memory and processor temperature (Linux; yellow when high, red
+  when very high). Read only while the page is seen.
 - Order board (**Orders** in a channel's header): waiting, open, under way (from the moment its ship takes it up until it is
   done, also while she waits for a run or a review) and done.
 - Operations plans, at the foot of the order board: each `/night-watch` opens its own, with the channel and time of the call.
